@@ -1,6 +1,6 @@
 # Central London data
 
-© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived map files `london.bin` and `homes.bin` are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The derived map files `london.bin`, `tiles.bin`, `metro.bin` and `homes.bin` are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 The input was [Geofabrik's Greater London extract](https://download.geofabrik.de/europe/united-kingdom/england/greater-london.html) with OSM replication timestamp 2026-12-20T21:21:20Z and SHA-256 `44e5847a31edf39ba33bda9dc57d99d9b45a17ae1d4835cb408190011b9efa1b`. The viewer and simulations work offline.
 
@@ -13,7 +13,17 @@ curl -fL https://download.geofabrik.de/europe/united-kingdom/england/greater-lon
 .tools/geo-env/bin/python scripts/london.py .tools/london.osm.pbf
 ```
 
-The importer approximates local metres east and south of 51.51° N, 0.11° W using 69,400 and 111,200 metres per degree. It clips the scene to 7.2 km by 5 km, simplifies geometry at 2.5 m and rounds coordinates to metres. It includes water, parks, selected roads and bridges, and buildings of at least 75 m². Height comes from OSM height or storey count where available, otherwise a deterministic estimate. The depots are fictional.
+## Geometry and coverage
+
+The local projection approximates metres east and south of 51.51° N, 0.11° W with 69,400 and 111,200 metres per degree. The 18 km by 11 km extract spans x = −7,000 to 11,000 m and z = −5,500 to 5,500 m. Geometry is simplified at 1.6 m and rounded to whole metres. Terrain is flat.
+
+- Building outlines of at least 70 m² and parts of at least 12 m² are extruded with interior rings for courtyards. Ground-level parts cut away overlapping outlines. The six custom landmarks replace their OSM shells and associated parts. Small structures, underground features and construction sites may be absent.
+- Heights use mapped height and minimum height tags in metres or imperial units, then level counts at 3.2 m per storey with roof allowance where available. The fallback adds 8–14 m based on the feature ID. Heights are capped at 320 m. Roofs are flat and complex building parts can overlap.
+- Roads use tagged widths, lane counts or class defaults. Selected surface railways, station platforms, bridges, water, wooded areas and parks provide context. The vertical offsets of these surfaces are illustrative.
+
+## Offline files
 
 - `london.bin` starts with a little-endian u32 vertex count followed by zlib-compressed triangles. Each vertex stores x, z and height as little-endian i16 values followed by one palette byte.
-- `homes.bin` contains 128 little-endian i16 coordinate pairs sampled from mapped buildings with street and house number tags. The sample excludes the simulated Parliament zone and a buffer. These points represent potential delivery stops, including commercial premises.
+- `tiles.bin` lists 198 one-kilometre cells in row-major order from the northwest. Each 14-byte record stores vertex count, minimum x and z, maximum x and z, and maximum height in little-endian `IhhhhH` format. Polygons are assigned by bounding-box centre. The bounds cover their full geometry for camera culling.
+- `metro.bin` stores 1,024 unique little-endian i16 coordinate pairs. The seeded sample uses interior points from buildings of at least 95 m² with street and house number tags, rounded to metres. It includes commercial premises. Candidates lie within x = −5,500 to 9,500 m and z = −4,400 to 4,400 m, outside the buffered [simulation restrictions](../../docs/restrictions.md) with a 40 m margin. These are simulated delivery targets, not exact entrance locations.
+- `homes.bin` retains the 128 destinations from the original central London extract for the five-hub stress control. The importer deliberately leaves this fixed sample unchanged.

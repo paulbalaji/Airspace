@@ -73,13 +73,13 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
         const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
-        const pos = screen(camera, d.pos, d.altitude + 40);
+        const pos = screen(camera, d.pos, d.altitude);
         if (inside(@as(i32, @intFromFloat(pos.x)) - 10, @as(i32, @intFromFloat(pos.y)) - 10, 20, 20)) hovered = id;
-        const dest = screen(camera, d.target, 40);
+        const dest = screen(camera, d.target, d.altitude);
         if (routes) {
             var previous = pos;
             for (d.route.waypoints[d.route.index..d.route.len]) |turn| {
-                const p = screen(camera, turn, 40);
+                const p = screen(camera, turn, d.altitude);
                 r.DrawLineEx(previous, p, 1.4, r.Fade(tint, 0.55));
                 previous = p;
             }
@@ -90,7 +90,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
             r.DrawCircleV(pos, 2.2, tint);
             continue;
         }
-        const next = screen(camera, d.route.next(d.target), d.altitude + 40);
+        const next = screen(camera, d.route.next(d.target), d.altitude);
         const angle = std.math.atan2(next.y - pos.y, next.x - pos.x) * 180 / std.math.pi;
         if (camera.fovy < 21) {
             for ([_]f32{ -1, 1 }) |dx| for ([_]f32{ -1, 1 }) |dy| {
@@ -105,7 +105,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
         r.DrawPoly(pos, 3, 6, angle, tint);
     }
     for (s.depots[0..Model.hubs], 0..) |a, i| {
-        const pos = screen(camera, a, 45);
+        const pos = screen(camera, a, 25);
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
         r.DrawLine(x, y, x, y - 36, c(mint));
@@ -147,11 +147,23 @@ fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
         }
     }
     if (r.IsKeyPressed(r.KEY_H)) view.* = .{};
+    // Landmark views share the same local coordinates as the city mesh.
+    const views = [_]Orbit{
+        .{ .pivot = .{ -6.72, 0.73, 7.40 }, .yaw = 1.15, .elevation = 18, .zoom = 12 },
+        .{ .pivot = .{ 16.35, 1.4, 6.22 }, .yaw = 0.62, .elevation = 15, .zoom = 9 },
+        .{ .pivot = .{ 20.59, 0.95, -4.98 }, .yaw = 1.18, .elevation = 20, .zoom = 12 },
+        .{ .pivot = .{ 8, 0.5, -4.2 }, .yaw = -0.39, .elevation = 25, .zoom = 13 },
+        .{ .pivot = .{ 24.04, 0.34, 4.99 }, .yaw = 1.27, .elevation = 17, .zoom = 11 },
+        .{ .pivot = .{ -10.11, 0.45, 10.34 }, .yaw = 1.0, .elevation = 17, .zoom = 16 },
+    };
+    for (views, 0..) |preset, i| if (r.IsKeyPressed(r.KEY_ONE + @as(i32, @intCast(i)))) {
+        view.* = preset;
+    };
     const scale = base / view.zoom;
     const b = view.basis();
     const V = @Vector(3, f32);
     const target = view.pivot + b.right * @as(V, @splat(140 * scale)) - b.up * @as(V, @splat(71.5 * scale));
-    return .{ .position = vec(target + b.back * @as(V, @splat(100))), .target = vec(target), .up = vec(b.up), .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
+    return .{ .position = vec(target + b.back * @as(V, @splat(250))), .target = vec(target), .up = vec(b.up), .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
 }
 
 fn sidebar(s: anytype, left: i32, height: i32) bool {
@@ -256,6 +268,7 @@ fn viewer(comptime Model: type) bool {
     var speed: usize = 1;
     var acc: f32 = 0;
     var graphs = false;
+    var hide_overlays = false;
     const speeds = [_]f32{ 1, 5, 20, 60 };
     while (!r.WindowShouldClose()) {
         const w = r.GetScreenWidth();
@@ -278,6 +291,7 @@ fn viewer(comptime Model: type) bool {
         }
         const s = if (simulated) &t.state else live;
         if (r.IsKeyPressed(r.KEY_SPACE)) paused = !paused;
+        if (r.IsKeyPressed(r.KEY_M)) hide_overlays = !hide_overlays;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
         if (r.IsKeyPressed(r.KEY_G)) graphs = !graphs;
         if (r.IsKeyPressed(r.KEY_R)) {
@@ -337,10 +351,11 @@ fn viewer(comptime Model: type) bool {
         }
         const cam = mapCamera(&view, w, h, dragging);
         r.BeginMode3D(cam);
-        city.draw(s.depots[0..Model.hubs]);
-        drawZones(Model);
+        city.draw(s.depots[0..Model.hubs], cam, view.basis().right);
+        @import("landmarks.zig").draw();
+        if (!hide_overlays) drawZones(Model);
         r.EndMode3D();
-        flights(cam, s, routes);
+        if (!hide_overlays) flights(cam, s, routes);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
@@ -372,11 +387,15 @@ fn viewer(comptime Model: type) bool {
         if (button(if (simulated) 337 else 106, h - 50, 80, "Routes", routes)) routes = !routes;
         if (button(if (simulated) 433 else 201, h - 50, 107, "Charts   G", false)) graphs = true;
         label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
-        rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
-        label(30, 92, 15, gold, "Outbound");
-        label(128, 92, 15, 0x8ebaff, "Returning");
-        label(224, 92, 15, 0xff8585, "No fly zone");
-        if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
+        if (hide_overlays) {
+            label(22, 87, 15, white, "M   Show flights     /     1 to 6   Landmarks");
+        } else {
+            rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
+            label(30, 92, 15, gold, "Outbound");
+            label(128, 92, 15, 0x8ebaff, "Returning");
+            label(224, 92, 15, 0xff8585, "No fly zone");
+            if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
+        }
         if (sidebar(s, left, h)) return true;
         if (simulated) t.edited();
     }

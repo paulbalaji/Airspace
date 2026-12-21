@@ -1,4 +1,5 @@
 """Build the offline London map from the Geofabrik Greater London PBF."""
+import re
 import random
 import struct
 import zlib
@@ -13,7 +14,7 @@ from shapely.geometry import Polygon, LineString
 from shapely.geometry.polygon import orient
 
 OUT = Path(__file__).resolve().parents[1] / 'src' / 'data'
-BOUNDS = shapely.box(-3600, -2500, 3600, 2500)
+BOUNDS = shapely.box(-7000, -5500, 11000, 5500)
 
 
 def local(node):
@@ -21,23 +22,34 @@ def local(node):
 
 
 def extract(source):
-    roads = {'primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified'}
+    roads = {'primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified', 'motorway', 'pedestrian', 'living_street'}
     processor = (osmium.FileProcessor(source).with_areas()
                  .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA | osmium.osm.WAY))
-                 .with_filter(osmium.filter.KeyFilter('building', 'natural', 'leisure', 'highway', 'waterway')))
+                 .with_filter(osmium.filter.KeyFilter('building', 'building:part', 'natural', 'leisure', 'landuse', 'railway', 'highway', 'waterway')))
     for obj in processor:
         tags = obj.tags
         if obj.is_way():
-            if tags.get('highway') not in roads or 'tunnel' in tags:
+            if tags.get('tunnel', 'no') != 'no' or tags.get('location') == 'underground':
+                continue
+            if tags.get('railway') in ('rail', 'light_rail', 'subway', 'tram'):
+                kind = 'rail'
+            elif tags.get('highway', '').split('_link')[0] in roads:
+                kind = 'bridge' if 'bridge' in tags else 'road'
+            else:
                 continue
             ring = obj.nodes
-            kind = 'bridge' if 'bridge' in tags else 'road'
         else:
-            if 'building' in tags:
+            if tags.get('building:part', 'no') != 'no':
+                kind = 'part'
+            elif tags.get('building', 'no') != 'no':
                 kind = 'building'
+            elif tags.get('railway') == 'platform':
+                kind = 'platform'
+            elif tags.get('natural') == 'wood' or tags.get('landuse') == 'forest':
+                kind = 'forest'
             elif tags.get('natural') == 'water' or tags.get('waterway') == 'riverbank':
                 kind = 'water'
-            elif tags.get('leisure') in ('park', 'garden'):
+            elif tags.get('leisure') in ('park', 'garden', 'pitch', 'common') or tags.get('landuse') in ('grass', 'recreation_ground', 'cemetery'):
                 kind = 'park'
             else:
                 continue
@@ -45,7 +57,7 @@ def extract(source):
             if not ring:
                 continue
         x, z = local(ring[0])
-        if kind != 'water' and (abs(x) > 3700 or abs(z) > 2600):
+        if kind in ('building', 'part') and (abs(x-2000) > 9700 or abs(z) > 6200):
             continue
         if obj.is_way():
             geom = LineString(list(map(local, ring)))
@@ -67,62 +79,137 @@ def polygons(geometry):
             yield from polygons(part)
 
 
-def height_of(tags, seed):
-    try:
-        if 'height' in tags:
-            return float(tags['height'].rstrip(' m'))
-        if 'building:levels' in tags:
-            return float(tags['building:levels']) * 3.3
-    except ValueError:
-        pass
-    return 9 + seed % 18
+# The renderer supplies more detailed models for these OSM footprints.
+LANDMARKS = {9918978, 62221474, 247114296, 408137748, 738323974,
+             735305482, 735305492, 735305574, 735305582, 735315948}
+ROAD_WIDTH = {'motorway': 17, 'trunk': 16, 'primary': 14, 'secondary': 11,
+              'tertiary': 9, 'residential': 6, 'pedestrian': 5, 'living_street': 5}
+
+
+def metres(value):
+    match = re.fullmatch(r"""(\d+(?:\.\d+)?)\s*(m|metres?|meters?|ft|feet|'|")?(?:\s*(\d+)")?""",
+                         value.strip().lower().replace(',', '.'))
+    if not match:
+        return None
+    n = float(match[1])
+    if match[2] in ("ft", "feet", "'"):
+        return n * .3048 + int(match[3] or 0) * .0254
+    return n * .0254 if match[2] == '"' else n
+
+
+def heights(tags, ident):
+    low = metres(tags.get('min_height', '')) or 3.2 * (metres(tags.get('building:min_level', '')) or 0)
+    high = metres(tags.get('height', ''))
+    if not high:
+        floors = metres(tags.get('building:levels', ''))
+        roof = metres(tags.get('roof:height', '')) or 3 * (metres(tags.get('roof:levels', '')) or 0)
+        high = floors * 3.2 + roof if floors else low + 8 + ident % 7
+    return round(min(low, 319)), round(min(high, 320))
+
+
+def destinations(candidates):
+    from restrictions import zones
+    mask = shapely.union_all([Polygon(zone).buffer(40) for zone in zones])
+    shapely.prepare(mask)
+    homes = sorted(set(candidates))
+    random.Random(91).shuffle(homes)
+    valid = [point for point in homes if not mask.covers(shapely.Point(point))]
+    assert len(valid) >= 1024
+    (OUT / 'metro.bin').write_bytes(b''.join(struct.pack('<hh', *point) for point in valid[:1024]))
 
 
 def build(features):
-    vertices = bytearray()
+    tiles = [bytearray() for _ in range(18 * 11)]
     pack = struct.Struct('<hhhB').pack
     addresses = []
-    count = 0
+    buildings, parts, courtyards = 0, 0, 0
+    features = list(features)
+    landmark_mask = shapely.union_all([geom for _, i, _, geom in features if i in LANDMARKS])
+    shapely.prepare(landmark_mask)
+    # Only trim a shell where a mapped part starts on the ground.
+    bases = [geom for kind, i, tags, geom in features if kind == 'part' and
+             geom.area >= 12 and tags.get('location') != 'underground' and
+             tags.get('building') != 'construction' and heights(tags, i)[0] == 0 and
+             heights(tags, i)[1] > 0 and geom.is_valid]
+    tree = shapely.STRtree(bases)
     for kind, ident, tags, geom in features:
-        if kind == 'building':
-            if geom.area < 75:
+        low = 0
+        if kind in ('building', 'part'):
+            if ident in LANDMARKS or geom.area < (12 if kind == 'part' else 70):
                 continue
-            h = round(min(320, max(4, height_of(tags, ident))))
-            tint = 4 if h > 60 else 5 + ident % 3
-            count += 1
-            if 'addr:housenumber' in tags and 'addr:street' in tags:
-                pt = geom.representative_point()
-                x, z = round(pt.x), round(pt.y)
-                if abs(x) <= 2400 and abs(z) <= 1440 and not (-1240 <= x <= -820 and 830 <= z <= 1380):
-                    addresses.append((x, z))
-        elif kind in ('road', 'bridge'):
-            geom = geom.simplify(2).buffer(9 if kind == 'bridge' else 5, cap_style=2, join_style=2)
-            h, tint = (3, 3) if kind == 'bridge' else (0, 2)
+            if tags.get('location') == 'underground' or tags.get('building') == 'construction':
+                continue
+            low, h = heights(tags, ident)
+            if h <= low:
+                continue
+            tint = 14 if h > 100 else 4 if h > 55 else 5 + ident % 3
+            if not geom.is_valid:
+                geom = geom.buffer(0)
+            if kind == 'part':
+                if landmark_mask.covers(geom.representative_point()):
+                    continue
+                parts += 1
+            else:
+                if geom.area >= 95 and 'addr:housenumber' in tags and 'addr:street' in tags:
+                    pt = geom.representative_point()
+                    x, z = round(pt.x), round(pt.y)
+                    if -5500 <= x <= 9500 and abs(z) <= 4400:
+                        addresses.append((x, z))
+                indices = tree.query(geom, predicate='intersects')
+                if len(indices):
+                    geom = geom.difference(shapely.union_all(tree.geometries[indices]))
+                    if geom.is_empty:
+                        continue
+                buildings += 1
+        elif kind in ('road', 'bridge', 'rail'):
+            road = tags.get('highway', '')
+            lanes = metres(tags.get('lanes', ''))
+            width = metres(tags.get('width', '')) or (3.4 * lanes if lanes else ROAD_WIDTH.get(road, 7))
+            if kind == 'rail':
+                width, tint = 3.5, 10
+            else:
+                tint = 3 if kind == 'bridge' else 11 if ROAD_WIDTH.get(road, 0) >= 11 else 2
+            geom = geom.simplify(2).buffer(max(1.5, min(16, width / 2)), cap_style=2, join_style=2)
+            h = 5 if tags.get('bridge', 'no') != 'no' else 2 if kind == 'rail' else 1
         else:
-            h, tint = (2, 0) if kind == 'water' else (1, 1)
+            h, tint = {'water': (3, 0), 'park': (0, 1), 'forest': (1, 13), 'platform': (4, 12)}[kind]
         if not geom.is_valid:
             geom = geom.buffer(0)
-        geom = geom.intersection(BOUNDS).simplify(2.5)
-        for poly in polygons(geom):
+        if not BOUNDS.contains(geom):
+            geom = geom.intersection(BOUNDS)
+        for poly in polygons(geom.simplify(1.6)):
+            xmin, zmin, xmax, zmax = poly.bounds
+            col = min(17, int((xmin + xmax + 14000) / 2000))
+            row = min(10, int((zmin + zmax + 11000) / 2000))
+            vertices = tiles[row * 18 + col]
             points, ends = [], []
             for ring in [poly.exterior, *poly.interiors]:
                 coords = [(round(x), round(z)) for x, z in ring.coords]
                 points.extend(coords[:-1])
                 ends.append(len(points))
-                if kind == 'building':
+                if kind in ('building', 'part'):
                     for a, b in zip(coords, coords[1:]):
+                        if a == b:
+                            continue
                         side = 8 if a[1] > b[1] else 9
-                        low_a, low_b = pack(*a, 0, side), pack(*b, 0, side)
+                        low_a, low_b = pack(*a, low, side), pack(*b, low, side)
                         top_a, top_b = pack(*a, h, side), pack(*b, h, side)
                         vertices.extend(low_a + top_a + top_b + low_a + top_b + low_b)
+            courtyards += len(ends) - 1
             indices = mapbox_earcut.triangulate_float64(np.array(points, dtype='f8'), np.array(ends, dtype='u4'))
             for index in reversed(indices):
                 vertices.extend(pack(*points[index], h, tint))
 
-    homes = random.Random(91).sample(sorted(set(addresses)), 128)
-    (OUT / 'homes.bin').write_bytes(b''.join(struct.pack('<hh', *point) for point in homes))
+    destinations(addresses)
+    meta = bytearray()
+    for tile in tiles:
+        xyz = np.frombuffer(tile, dtype='<i2,<i2,<i2,u1')
+        meta.extend(struct.pack('<IhhhhH', len(xyz), xyz['f0'].min(), xyz['f1'].min(),
+                                xyz['f0'].max(), xyz['f1'].max(), xyz['f2'].max()))
+    vertices = b''.join(tiles)
+    print(buildings, 'buildings,', parts, 'parts,', courtyards, 'holes,', len(vertices)//7, 'vertices', flush=True)
+    (OUT / 'tiles.bin').write_bytes(meta)
     (OUT / 'london.bin').write_bytes(struct.pack('<I', len(vertices)//7) + zlib.compress(vertices, 6))
-    print(count, 'buildings,', len(vertices)//21, 'triangles')
 
 
 if __name__ == '__main__':

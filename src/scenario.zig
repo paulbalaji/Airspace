@@ -21,3 +21,26 @@ pub fn addresses() [128]Point {
 // Unity LondonSnapshot_SMALL, reflected north/south and translated to the map.
 pub const campuses = [_]Point{ p(518.135, -1813.64), p(570, 1384) };
 pub const campus_names = [_][:0]const u8{ "C2  City University", "C3  South Bank" };
+
+// Simulated depots near clusters of mapped delivery locations. Ordered
+// west to east for the fleet overview, in metres from the map origin.
+pub const metro_depots = [_]Point{
+    p(-5140, -2360), p(-5100, -3600), p(-3960, -4000), p(-2220, -3650),
+    p(-900, -1400),  p(680, -2440),   p(700, 1400),    p(690, 4040),
+    p(2580, -1370),  p(2990, 1510),   p(3120, -3550),  p(3220, 3900),
+    p(4610, -1600),  p(5200, -3740),  p(5610, -430),   p(5640, 3780),
+    p(7060, -2300),  p(7450, 2950),   p(8650, -3830),  p(8840, 3640),
+};
+pub const metro_names = [_][:0]const u8{
+    "Paddington",   "Maida Vale",  "St John's Wood", "Camden",
+    "Bloomsbury",   "Clerkenwell", "South Bank",     "Kennington",
+    "Spitalfields", "Bermondsey",  "Dalston",        "Peckham",
+    "Whitechapel",  "Hackney",     "Limehouse",      "Deptford",
+    "Bow",          "Greenwich",   "Stratford",      "East Greenwich",
+};
+pub fn metroAddresses() [1024]Point {
+    const bytes = @embedFile("data/metro.bin");
+    var points: [1024]Point = undefined;
+    for (&points, 0..) |*a, i| a.* = p(@floatFromInt(std.mem.readInt(i16, bytes[i * 4 ..][0..2], .little)), @floatFromInt(std.mem.readInt(i16, bytes[i * 4 + 2 ..][0..2], .little)));
+    return points;
+}

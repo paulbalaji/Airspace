@@ -28,7 +28,7 @@ pub const Orbit = struct {
     }
     pub fn scroll(self: *Orbit, wheel: f32, dx: f32, dy: f32, base: f32) void {
         const anchor = self.ground(dx, dy, base / self.zoom);
-        self.zoom = std.math.clamp(self.zoom * @exp(wheel * 0.09), 0.65, 8);
+        self.zoom = std.math.clamp(self.zoom * @exp(wheel * 0.09), 0.23, 18);
         self.pivot += anchor - self.ground(dx, dy, base / self.zoom);
     }
 };
