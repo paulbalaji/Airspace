@@ -10,7 +10,7 @@ pub const Orbit = struct {
     zoom: f32 = 1,
 
     pub fn rotate(self: *Orbit, dx: f32, dy: f32) void {
-        self.yaw += dx * 0.006;
+        self.yaw -= dx * 0.006;
         self.elevation = std.math.clamp(self.elevation + dy * 0.25, 6, 90);
     }
     pub fn basis(self: Orbit) struct { right: Vec, up: Vec, back: Vec } {
@@ -49,4 +49,13 @@ test "camera stays orthogonal and cursor zoom preserves the ground point at both
         try std.testing.expectApproxEqAbs(@as(f32, 1.5), @reduce(.Add, delta * b.right), 0.0001);
         try std.testing.expectApproxEqAbs(@as(f32, -2.4), @reduce(.Add, delta * b.up), 0.0001);
     }
+}
+
+test "dragging right moves the near side of the map right without tilting" {
+    var o = Orbit{ .yaw = 0 };
+    o.rotate(40, 0);
+    try std.testing.expect(o.basis().right[2] > 0);
+    try std.testing.expectEqual(48, o.elevation);
+    o.rotate(-40, 0);
+    try std.testing.expectEqual(0, o.yaw);
 }
