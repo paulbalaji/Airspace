@@ -201,15 +201,29 @@ def build(features):
                 vertices.extend(pack(*points[index], h, tint))
 
     destinations(addresses)
-    meta = bytearray()
+    print(buildings, 'buildings,', parts, 'parts,', courtyards, 'holes', flush=True)
+    write_tiles(tiles)
+
+
+def write_tiles(tiles):
+    meta, data = bytearray(), bytearray()
     for tile in tiles:
-        xyz = np.frombuffer(tile, dtype='<i2,<i2,<i2,u1')
-        meta.extend(struct.pack('<IhhhhH', len(xyz), xyz['f0'].min(), xyz['f1'].min(),
+        # Preserve the first occurrence of each position/colour pair so
+        # neighbouring triangles also have neighbouring indices.
+        records = np.frombuffer(tile, dtype='V7')
+        unique, first, inverse = np.unique(records, return_index=True, return_inverse=True)
+        if len(unique) > 65536:
+            raise ValueError('A London tile exceeds raylib’s 16-bit index range')
+        order = first.argsort()
+        vertices = unique[order].view('u1').reshape(-1, 7)
+        indices = order.argsort()[inverse].astype('<u2')
+        xyz = np.frombuffer(vertices, dtype='<i2,<i2,<i2,u1')
+        meta.extend(struct.pack('<IIhhhhH', len(unique), len(indices), xyz['f0'].min(), xyz['f1'].min(),
                                 xyz['f0'].max(), xyz['f1'].max(), xyz['f2'].max()))
-    vertices = b''.join(tiles)
-    print(buildings, 'buildings,', parts, 'parts,', courtyards, 'holes,', len(vertices)//7, 'vertices', flush=True)
+        data.extend(np.diff(vertices, axis=0, prepend=np.zeros((1, 7), 'u1')).tobytes())
+        data.extend(np.diff(indices, prepend=np.uint16(0)).tobytes())
     (OUT / 'tiles.bin').write_bytes(meta)
-    (OUT / 'london.bin').write_bytes(struct.pack('<I', len(vertices)//7) + zlib.compress(vertices, 6))
+    (OUT / 'london.bin').write_bytes(zlib.compress(data, 6))
 
 
 if __name__ == '__main__':
