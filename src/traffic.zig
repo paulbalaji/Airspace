@@ -85,11 +85,13 @@ pub fn plan(a: Point, b: Point) Route {
 pub const separation = 8;
 pub fn Grid(comptime n: usize) type {
     const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(n * 2, 16));
-    const Slot = struct { pos: Point, layer: usize, returning: bool, next: usize };
+    // Every stored index, including the empty sentinel n, fits this range.
+    const Index = std.math.IntFittingRange(0, n);
+    const Slot = struct { pos: Point, layer: Index, returning: bool, next: Index };
     return struct {
-        head: [buckets]usize = @splat(n),
+        head: [buckets]Index = @splat(n),
         slots: [n]Slot = undefined,
-        occupied_by: [n]usize = @splat(n),
+        occupied_by: [n]Index = @splat(n),
 
         fn bucket(x: i32, z: i32, returning: bool) usize {
             const a: u32 = @bitCast(x);
@@ -118,7 +120,7 @@ pub fn Grid(comptime n: usize) type {
                     if (slot.returning != returning) continue;
                     const dx = pos.x - slot.pos.x;
                     const dz = pos.z - slot.pos.z;
-                    if (dx * dx + dz * dz < separation * separation) self.occupied_by[slot.layer] = id;
+                    if (dx * dx + dz * dz < separation * separation) self.occupied_by[slot.layer] = @intCast(id);
                 }
             };
             const base: f32 = if (returning) 63 else 60;
@@ -126,8 +128,8 @@ pub fn Grid(comptime n: usize) type {
             var layer: usize = if (preferred < n and self.occupied_by[preferred] != id) preferred else 0;
             while (self.occupied_by[layer] == id) layer += 1;
             const hash = bucket(x >> 1, z >> 1, returning);
-            self.slots[id] = .{ .pos = pos, .layer = layer, .returning = returning, .next = self.head[hash] };
-            self.head[hash] = id;
+            self.slots[id] = .{ .pos = pos, .layer = @intCast(layer), .returning = returning, .next = self.head[hash] };
+            self.head[hash] = @intCast(id);
             return base + 6 * @as(f32, @floatFromInt(layer));
         }
     };
