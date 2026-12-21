@@ -32,7 +32,8 @@ zig build sharing -Doptimize=ReleaseFast > sharing.csv
 
 | Control | Action |
 | --- | --- |
-| Left drag, right drag, scroll | Pan, orbit, zoom |
+| Left drag, scroll | Pan, zoom toward the pointer |
+| Right drag or Shift + left drag | Rotate horizontally and tilt vertically from 6° to overhead |
 | Hover over an aircraft | Inspect its route, payload, charge and altitude |
 | T | Switch between real time and simulated time |
 | Left / right arrow | Move ten seconds in simulated mode |

@@ -120,30 +120,33 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
         number(x + 10, y + 71, 14, white, "{d:.2} kg   /   {s}", .{ d.payload, @tagName(d.order.tier) });
     }
 }
-const View = struct {
-    yaw: f32 = 0.28,
-    zoom: f32 = 1,
-    x: f32 = 0,
-    z: f32 = 0,
-    fn camera(self: *View, w: i32, h: i32, dragging: bool) r.Camera3D {
-        const dx = @sin(self.yaw);
-        const dz = @cos(self.yaw);
-        const scale = @max(58 / @as(f32, @floatFromInt(w - 280)), 37 / @as(f32, @floatFromInt(h - 273))) / self.zoom;
-        if (!dragging and inside(0, 66, w - 280, h - 273)) {
-            self.zoom = std.math.clamp(self.zoom * @exp(r.GetMouseWheelMove() * 0.09), 0.7, 5);
-            const delta = r.GetMouseDelta();
-            if (r.IsMouseButtonDown(1)) self.yaw += delta.x * 0.006;
-            if (r.IsMouseButtonDown(0)) {
-                self.x -= scale * (dz * delta.x + dx * delta.y * 1.35);
-                self.z -= scale * (-dx * delta.x + dz * delta.y * 1.35);
-            }
+const Orbit = @import("orbit.zig").Orbit;
+fn vec(a: @Vector(3, f32)) r.Vector3 {
+    return .{ .x = a[0], .y = a[1], .z = a[2] };
+}
+fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
+    const width: f32 = @floatFromInt(w - 280);
+    const height: f32 = @floatFromInt(h - 273);
+    const base = @max(58 / width, 37 / height);
+    if (!dragging and inside(0, 66, w - 280, h - 273)) {
+        const mouse = r.GetMousePosition();
+        const delta = r.GetMouseDelta();
+        const wheel = r.GetMouseWheelMove();
+        if (wheel != 0) view.scroll(wheel, mouse.x - width / 2, mouse.y - 66 - height / 2, base);
+        const primary = r.IsMouseButtonDown(r.MOUSE_BUTTON_LEFT);
+        if (r.IsMouseButtonDown(r.MOUSE_BUTTON_RIGHT) or (primary and r.IsKeyDown(r.KEY_LEFT_SHIFT))) {
+            view.rotate(delta.x, delta.y);
+        } else if (primary) {
+            view.pivot = view.ground(-delta.x, -delta.y, base / view.zoom);
         }
-        if (r.IsKeyPressed(r.KEY_H)) self.* = .{};
-        const x = self.x + (140 * dz + 96 * dx) * scale;
-        const z = self.z + (96 * dz - 140 * dx) * scale;
-        return .{ .position = .{ .x = x + dx * 55, .y = 61, .z = z + dz * 55 }, .target = .{ .x = x, .y = 0, .z = z }, .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
     }
-};
+    if (r.IsKeyPressed(r.KEY_H)) view.* = .{};
+    const scale = base / view.zoom;
+    const b = view.basis();
+    const V = @Vector(3, f32);
+    const target = view.pivot + b.right * @as(V, @splat(140 * scale)) - b.up * @as(V, @splat(71.5 * scale));
+    return .{ .position = vec(target + b.back * @as(V, @splat(100))), .target = vec(target), .up = vec(b.up), .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
+}
 
 fn sidebar(s: anytype, left: i32, height: i32) bool {
     const Model = @TypeOf(s.*);
@@ -240,7 +243,7 @@ fn viewer(comptime Model: type) bool {
     var simulated = true;
     var dragging = false;
     var target = t.tick;
-    var view = View{};
+    var view = Orbit{};
     var paused = false;
     var other_paused = false;
     var routes = Model.thesis;
@@ -326,7 +329,7 @@ fn viewer(comptime Model: type) bool {
             graphs = charts.draw(s, w, h);
             continue;
         }
-        const cam = view.camera(w, h, dragging);
+        const cam = mapCamera(&view, w, h, dragging);
         r.BeginMode3D(cam);
         city.draw(s.depots[0..Model.hubs]);
         r.EndMode3D();

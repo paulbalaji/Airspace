@@ -98,4 +98,5 @@ test "both London campuses can route to and from every destination" {
 
 test {
     _ = @import("timeline.zig");
+    _ = @import("orbit.zig");
 }
