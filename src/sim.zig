@@ -175,7 +175,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         docks: [slots]Dock = @splat(.{}),
         pads_per_depot: usize = if (metro) per_hub / 6 else (n + 29) / 30,
         weather: Weather = .calm,
-        energy_used: f64 = 0,
         depots: [slots]Point,
         homes: [stops]Point,
         drones: [n]Drone = undefined,
@@ -188,8 +187,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         transfers: u32 = 0,
         transferred_deliveries: u32 = 0,
         dropped: u32 = 0,
-        revenue: f32 = 0,
-        total_seconds: f64 = 0,
         policy: Policy = .fcfs,
         rate: f32 = 30,
         random: std.Random.DefaultPrng = std.Random.DefaultPrng.init(724),
@@ -215,11 +212,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             result.rate = if (thesis) 60.0 / 11.0 else if (metro) 3000 else n;
             result.random = std.Random.DefaultPrng.init(42);
             return result;
-        }
-
-        pub fn meanDeliverySeconds(self: *const Self) f32 {
-            if (self.delivered == 0) return 0;
-            return @floatCast(self.total_seconds / @as(f64, @floatFromInt(self.delivered)));
         }
 
         pub fn active(self: *const Self) usize {
@@ -372,7 +364,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         const used = travel / velocity * (speed / @as(f32, range)) * (if (thesis) 1 else self.weather.power(drone.payload));
                         drone.battery = @max(0, drone.battery - used);
                         stats.energy += used;
-                        self.energy_used += used;
                         if (travel < distance) {
                             drone.pos.x += (next.x - drone.pos.x) * travel / distance;
                             drone.pos.z += (next.z - drone.pos.z) * travel / distance;
@@ -388,8 +379,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                                     stats.revenue += value;
                                     self.delivered += 1;
                                     if (drone.order.transferred) self.transferred_deliveries += 1;
-                                    self.total_seconds += duration;
-                                    self.revenue += value;
                                     drone.state = .returning;
                                     drone.target = origin;
                                     drone.payload = 0;
@@ -437,7 +426,7 @@ test "delivery recorded once, then return and recharge" {
     try std.testing.expectEqual(1, sim.active());
     for (0..10) |_| sim.step(1);
     try std.testing.expectEqual(1, sim.delivered);
-    try std.testing.expectEqual(11, sim.meanDeliverySeconds());
+    try std.testing.expectEqual(11, sim.stats[0].delivery_seconds);
     try std.testing.expectEqual(State.returning, sim.drones[0].state);
     try std.testing.expectEqual(address, sim.drones[0].pos);
     for (0..10) |_| sim.step(1);
@@ -483,7 +472,7 @@ test "seeded arrivals replay and all orders are accounted for" {
         b.step(0.25);
     }
     try std.testing.expect(a.delivered > 0);
-    try std.testing.expectEqual(a.revenue, b.revenue);
+    try std.testing.expectEqualDeep(a.stats, b.stats);
     try std.testing.expectEqual(a.requested, b.requested);
     var pending = a.queued;
     for (a.drones) |drone| {
@@ -508,10 +497,11 @@ test "wind changes speed and payload raises outbound energy only" {
     try std.testing.expectEqual(0, sim.drones[0].payload);
     sim.step(1);
     try std.testing.expectEqual(151, sim.drones[0].pos.x);
-    try std.testing.expectEqual(sim.revenue, sim.stats[0].revenue);
+    try std.testing.expectEqual(20, sim.stats[0].revenue);
     try std.testing.expectEqual(16, sim.stats[0].delivery_seconds);
     try std.testing.expectEqual(2, sim.stats[0].wait_seconds);
-    try std.testing.expectApproxEqAbs(sim.energy_used, @as(f64, sim.stats[0].energy), 0.00001);
+    const consumed = (1 - sim.drones[0].battery) + (1 - sim.drones[5].battery);
+    try std.testing.expectApproxEqAbs(consumed, sim.stats[0].energy, 0.00001);
 }
 
 test "single charging pad admits waiting drones in arrival order" {
