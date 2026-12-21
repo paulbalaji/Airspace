@@ -2,7 +2,9 @@
 
 A native Zig simulator for drone delivery networks. Watch a fleet cross London, change how orders are dispatched, and compare the results with the original [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339).
 
-![Two university hubs dispatch drones around five restricted areas in central London. Live network totals run along the bottom.](docs/preview.png)
+![Tower Bridge lifts for a sailing barge as an Uber Boat passes HMS Belfast. Delivery drones pulse cyan as they steer apart over the south bank.](docs/thames.gif)
+
+Select **3,000** and press **7** at **02:30** to replay the scene. Cyan rings show avoidance manoeuvres. Watch the [6,000-drone overview](docs/avoidance.gif) to see where they cluster. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 ## Run locally
 
@@ -38,6 +40,8 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 ## Explore the network
 
+![Two university hubs dispatch drones around five restricted areas in central London. Live network totals run along the bottom.](docs/preview.png)
+
 **Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. Both larger fleets run for 15 minutes in simulated mode.
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
@@ -60,7 +64,7 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
 
-Press **7** in the 3,000-drone scenario and scrub to **02:30**. Tower Bridge lifts for a sailing barge as an Uber Boat passes HMS Belfast. At close range the boats and bridge follow the selected simulation clock. The city overview keeps the bridge closed and omits moving boats.
+At close range the boats and bridge follow the selected simulation clock. The city overview keeps the bridge closed and omits moving boats.
 
 ![Tower Bridge in the London viewer](docs/bridge.png)
 
@@ -80,22 +84,22 @@ Press **7** in the 3,000-drone scenario and scrub to **02:30**. Tower Bridge lif
 
 ## What changes with the scheduler?
 
-In the [sample Zig run](docs/comparison.csv), SJF completed the most orders. Rate earned the most profit but dropped 43 more orders than SJF. Mean times cover completed orders only, so read them alongside drops. Orders still queued or outbound at minute 359 remain open.
+In the [sample Zig run](docs/comparison.csv), SJF completed the most orders. Rate earned the most profit but dropped 41 more orders than SJF. Mean times cover completed orders only, so read them alongside drops. Orders still queued or outbound at minute 359 remain open.
 
 | Policy | Delivered | Dropped | Mean delivery (s) | Profit (GBP) |
 | --- | ---: | ---: | ---: | ---: |
-| FCFS | 1,689 | 216 | 597.59 | 4,185.12 |
-| SJF | 1,785 | 124 | 260.51 | 4,609.41 |
-| LLV | 1,762 | 145 | 475.38 | 4,637.00 |
-| Split | 1,773 | 136 | 345.47 | 4,676.94 |
-| Rate | 1,742 | 167 | 210.28 | 4,896.97 |
-| HRRN | 1,702 | 207 | 586.80 | 4,207.93 |
+| FCFS | 1,694 | 212 | 596.95 | 4,176.91 |
+| SJF | 1,781 | 128 | 265.01 | 4,602.06 |
+| LLV | 1,759 | 149 | 484.45 | 4,608.05 |
+| Split | 1,772 | 138 | 345.51 | 4,654.56 |
+| Rate | 1,739 | 169 | 209.78 | 4,891.09 |
+| HRRN | 1,695 | 213 | 590.18 | 4,182.95 |
 
 Each row uses 1,959 requests, seed 42 and the same 30 aircraft. The CSV also includes triple demand and per-controller results. See [model assumptions and scheduler research](docs/model.md) for the differences from the dissertation.
 
 ## Can South Bank help City University?
 
-Switch on **Share overflow** in Small London to let a controller hand off an order it would otherwise drop. Shared outbound flights appear in mint. Press **R** to start a fresh run with sharing enabled. The independent **Simulate** tab has its own switch that restarts all six policies. Sharing defaults to off, preserving the [v0.1.0 baseline](https://github.com/paulbalaji/Airspace/releases/tag/v0.1.0).
+Switch on **Share overflow** in Small London to let a controller hand off an order it would otherwise drop. Shared outbound flights appear in mint. Press **R** to start a fresh run with sharing enabled. The independent **Simulate** tab has its own switch that restarts all six policies. Sharing defaults to off as in the [v0.1.0 baseline](https://github.com/paulbalaji/Airspace/releases/tag/v0.1.0).
 
 The receiving campus must have an empty queue, an idle aircraft and a route longer than the 250 m minimum in straight-line distance. Expected revenue at the earliest scheduled delivery must cover round-trip electricity. Transfers keep their original age and cannot move again. This assumes either campus can supply the package.
 
@@ -103,14 +107,18 @@ The [paired experiment](docs/sharing.csv) uses seeds 42 through 46, 359 minutes 
 
 | Policy | Local deliveries | Shared deliveries | Local profit (GBP) | Shared profit (GBP) | Local mean time (s) | Shared mean time (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FCFS | 1,697.8 | 1,791.6 | 4,198.21 | 4,429.31 | 595.01 | 593.18 |
-| SJF | 1,794.4 | 1,840.8 | 4,619.42 | 4,713.83 | 263.56 | 289.62 |
-| LLV | 1,773.4 | 1,842.4 | 4,643.03 | 4,800.67 | 497.90 | 512.07 |
-| Split | 1,783.2 | 1,851.4 | 4,668.40 | 4,822.64 | 352.47 | 371.61 |
-| Rate | 1,754.8 | 1,782.8 | 4,891.39 | 4,894.79 | 213.51 | 258.56 |
-| HRRN | 1,707.8 | 1,797.0 | 4,228.31 | 4,442.88 | 583.00 | 581.79 |
+| FCFS | 1,696.6 | 1,785.8 | 4,205.38 | 4,427.64 | 597.03 | 598.11 |
+| SJF | 1,791.0 | 1,838.2 | 4,611.71 | 4,704.31 | 266.65 | 292.02 |
+| LLV | 1,773.2 | 1,840.6 | 4,641.12 | 4,789.18 | 491.32 | 507.22 |
+| Split | 1,781.2 | 1,845.2 | 4,673.00 | 4,817.19 | 350.97 | 369.70 |
+| Rate | 1,751.2 | 1,779.6 | 4,885.22 | 4,887.91 | 213.18 | 259.62 |
+| HRRN | 1,704.0 | 1,793.4 | 4,208.04 | 4,420.74 | 585.95 | 584.17 |
 
-Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 3.40 per run while mean delivery time rose by 45 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
+Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 2.70 per run while mean delivery time rose by 46 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
+
+## Collision avoidance
+
+All three scenarios use [artificial potential fields](docs/model.md#reactive-avoidance). Each aircraft steers toward its next waypoint and away from nearby aircraft and restricted areas. An altitude check handles remaining conflicts. Cyan rings expand for 1.5 simulated seconds after a substantial steering correction or an avoidance climb or descent. Pause and step with **Shift + Left** or **Shift + Right** to inspect a pass.
 
 ## Metro London
 
@@ -126,14 +134,14 @@ Switch to **3,000 drones** for five depots, 128 mapped destinations, varying pay
 
 ![Three thousand drones in the five-hub scenario with charging queues and a Westminster exclusion zone](docs/stress.png)
 
-The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These are medians of three local runs on an Apple M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
+The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These are medians of four local runs on an Apple M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
 
 | Fleet | Mean airborne (rounded down) | Wall time for 300 simulated seconds (ms) | Time per tick (µs) |
 | ---: | ---: | ---: | ---: |
-| 60 | 27 | 0.84 | 0.70 |
-| 1,000 | 473 | 18.23 | 15.19 |
-| 3,000 | 1,388 | 62.45 | 52.04 |
-| 6,000 | 2,778 | 153.80 | 128.17 |
+| 60 | 27 | 1.24 | 1.03 |
+| 1,000 | 477 | 49.82 | 41.51 |
+| 3,000 | 1,386 | 254.61 | 212.18 |
+| 6,000 | 2,777 | 762.45 | 635.38 |
 
 ## Origins and licensing
 

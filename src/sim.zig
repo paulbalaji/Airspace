@@ -70,8 +70,15 @@ pub const Drone = struct {
     depot: usize,
     battery: f32 = 1,
     altitude: f32 = 0,
+    pulse_start: f32 = -2,
     state: State = .idle,
     order: Order = undefined,
+
+    pub const pulse_duration = 1.5;
+
+    fn signal(self: *Drone, now: f32) void {
+        if (now - self.pulse_start >= pulse_duration) self.pulse_start = now;
+    }
 };
 
 const Order = struct {
@@ -166,7 +173,9 @@ pub fn Fleet(comptime n: usize) type {
 fn Network(comptime n: usize, comptime mode: Kind) type {
     return struct {
         const Self = @This();
-        const plan = if (thesis) @import("airspace.zig").plan else traffic.plan;
+        const space = if (thesis) @import("airspace.zig") else if (metro) @import("metro.zig") else traffic;
+        const plan = if (thesis) space.plan else traffic.plan;
+        const Field = @import("repulsion.zig").Field(n);
         pub const kind = mode;
         pub const thesis = kind == .thesis;
         pub const metro = kind == .metro;
@@ -306,6 +315,31 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             } else self.queued += 1;
         }
 
+        // A turn may neither clip a restriction this tick nor strand the
+        // aircraft on the wrong side of one for the remainder of this leg.
+        fn clear(a: Point, b: Point, events: bool) bool {
+            return if (metro) space.visible(a, b, events) else space.visible(a, b);
+        }
+
+        fn steer(field: *const Field, id: usize, drone: *const Drone, next: Point, travel: f32, distance: f32, wind: Weather, dt: f32) ?Point {
+            const from = drone.pos;
+            const events = drone.route.avoid_events;
+            const wall = if (metro) space.nearest(from, events) else space.nearest(from);
+            var to = field.steer(id, from, next, travel, wall) orelse return null;
+            if (!thesis and wind != .calm) {
+                const length = from.distance(to);
+                if (length == 0) return null;
+                const ratio = wind.groundSpeed(from, to, length) * dt / length;
+                to.x = from.x + (to.x - from.x) * ratio;
+                to.z = from.z + (to.z - from.z) * ratio;
+            }
+            // Even against a 7 m/s headwind, preserve the minimum progress
+            // used to anticipate temporary closures in metro.Assignment.
+            if (metro and to.distance(next) > distance - 6 * dt) return null;
+            if (!clear(from, to, events) or !clear(to, next, events)) return null;
+            return to;
+        }
+
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
             if (dt <= 0) return;
@@ -337,13 +371,16 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 self.next_launch += 10;
             }
             // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
+            var field: Field = undefined;
+            field.build(&self.drones);
             var grid: traffic.Grid(n) = undefined;
             grid.reset();
             for (&self.drones, 0..) |*drone, i| {
                 const dock = &self.docks[drone.depot];
                 const stats = &self.stats[drone.depot];
                 const origin = self.depots[drone.depot];
-                switch (drone.state) {
+                const before = drone.state;
+                switch (before) {
                     .idle => {
                         const queue = &self.queues[drone.depot];
                         if (queue.len == 0) continue;
@@ -356,6 +393,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         self.queued -= 1;
                         drone.target = drone.order.destination;
                         drone.state = .outbound;
+                        drone.pulse_start = -2;
                         drone.dispatched = self.elapsed;
                         drone.payload = drone.order.payload;
                         drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, false) else plan(origin, drone.target);
@@ -378,8 +416,16 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         drone.battery = @max(0, drone.battery - used);
                         stats.energy += used;
                         if (travel < distance) {
-                            drone.pos.x += (next.x - drone.pos.x) * travel / distance;
-                            drone.pos.z += (next.z - drone.pos.z) * travel / distance;
+                            if (steer(&field, i, drone, next, travel, distance, self.weather, dt)) |to| {
+                                // Signal when at least a tenth of the requested step
+                                // goes across the planned leg.
+                                const side = (next.x - drone.pos.x) * (to.z - drone.pos.z) - (next.z - drone.pos.z) * (to.x - drone.pos.x);
+                                if (@abs(side) >= 0.1 * distance * travel) drone.signal(self.elapsed);
+                                drone.pos = to;
+                            } else {
+                                drone.pos.x += (next.x - drone.pos.x) * travel / distance;
+                                drone.pos.z += (next.z - drone.pos.z) * travel / distance;
+                            }
                         } else {
                             drone.pos = next;
                             if (!drone.route.advance()) {
@@ -412,7 +458,9 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     },
                 }
                 if (drone.state == .outbound or drone.state == .returning) {
-                    drone.altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
+                    const altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
+                    if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
+                    drone.altitude = altitude;
                 }
             }
             // Admit only after all arrivals and completions, preserving FIFO order.
@@ -646,4 +694,26 @@ test "sharing needs idle aircraft, a viable fee and an eligible destination" {
     for (&s.drones) |*d| d.state = .returning;
     try std.testing.expect(!s.transfer(0, order));
     try std.testing.expectEqual(0, s.transfers);
+}
+
+test "opposing aircraft steer in the model, pulse, and return to their routes" {
+    const p = @import("scenario.zig").p;
+    var s = Sim.init(@splat(base), @splat(address));
+    s.rate = 0;
+    for ([_]f32{ -1, 1 }, 0..) |side, id| {
+        s.drones[id] = .{ .depot = id, .state = .outbound, .pos = p(side * 28, 0), .target = p(-side * 120, 0) };
+    }
+    for (0..30) |_| {
+        s.step(0.25);
+        const a = s.drones[0];
+        const b = s.drones[1];
+        try std.testing.expect(a.pos.distance(b.pos) > traffic.separation);
+        try std.testing.expectEqual(a.altitude, b.altitude);
+        if (s.elapsed == 2) {
+            try std.testing.expect(a.pos.z > 4 and b.pos.z < -4);
+            try std.testing.expect(a.pulse_start > 0 and b.pulse_start > 0);
+        }
+    }
+    try std.testing.expect(s.drones[0].pos.x > 70 and @abs(s.drones[0].pos.z) < 5);
+    try std.testing.expect(s.elapsed - s.drones[0].pulse_start > Drone.pulse_duration);
 }

@@ -11,7 +11,15 @@ const Box = struct {
 };
 pub const zone = Box{ .min = .{ .x = -1200, .z = 870 }, .max = .{ .x = -860, .z = 1340 } };
 
+const rectangle = [_]Point{ zone.min, p(zone.max.x, zone.min.z), zone.max, p(zone.min.x, zone.max.z) };
+pub const nearest = @import("visibility.zig").Planner(&.{&rectangle}, 15).nearest;
+
+pub fn visible(a: Point, b: Point) bool {
+    return !blocked(a, b);
+}
+
 pub const Route = struct {
+    avoid_events: bool = false,
     waypoints: [8]Point = undefined,
     index: usize = 0,
     len: usize = 0,
@@ -228,4 +236,13 @@ test "a layer mask hit does not imply a collision eight layers up" {
     try std.testing.expectEqual(60, grid.reserve(point, false, 0, 60));
     try std.testing.expectEqual(108, grid.reserve(point, false, 1, 108));
     try std.testing.expectEqual(66, grid.reserve(point, false, 2, 108));
+}
+
+test "steering measures distance to the closed rectangle including its corners" {
+    try std.testing.expectEqual(zone.min, nearest(p(-1212, 854)).?);
+    try std.testing.expect(nearest(p(-1224, 846)) == null);
+    try std.testing.expectEqual(p(-1200, 1000), nearest(p(-1232, 1000)).?);
+    try std.testing.expect(nearest(p(-1233, 1000)) == null);
+    try std.testing.expect(visible(p(-1230, 860), p(-1170, 860)));
+    try std.testing.expect(!visible(p(-1230, 860), zone.min));
 }

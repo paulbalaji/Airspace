@@ -67,6 +67,60 @@ pub fn Planner(comptime zones: []const []const Point, comptime clearance: f32) t
             return true;
         }
 
+        // Each 256 m band marks edges within repulsion range on one axis.
+        // Clamp distant points to the end bands; projection checks exact range.
+        const radius = @import("repulsion.zig").influence;
+        const Mask = @Int(.unsigned, vertex_count);
+        fn band(x: f32) usize {
+            return @intFromFloat(std.math.clamp(@floor(x / 256) + 64, 0, 127));
+        }
+        const index = blk: {
+            @setEvalBranchQuota(10000);
+            var table: struct {
+                x: [128]Mask = @splat(0),
+                z: [128]Mask = @splat(0),
+                edges: [vertex_count]struct { a: Point, b: Point } = undefined,
+            } = .{};
+            var i: usize = 0;
+            for (zones) |zone| {
+                var a = zone[zone.len - 1];
+                for (zone) |b| {
+                    table.edges[i] = .{ .a = a, .b = b };
+                    const box = Bounds.init(a, b);
+                    for (.{ "x", "z" }) |axis| {
+                        const lo = band(@field(box.low, axis) - radius);
+                        const hi = band(@field(box.high, axis) + radius);
+                        for (@field(table, axis)[lo .. hi + 1]) |*bits| bits.* |= @as(Mask, 1) << i;
+                    }
+                    i += 1;
+                    a = b;
+                }
+            }
+            break :blk table;
+        };
+
+        pub fn nearest(pos: Point) ?Point {
+            var candidates = index.x[band(pos.x)] & index.z[band(pos.z)];
+            var best: ?Point = null;
+            var limit: f32 = radius * radius;
+            while (candidates != 0) : (candidates &= candidates - 1) {
+                const edge = index.edges[@ctz(candidates)];
+                const dx = edge.b.x - edge.a.x;
+                const dz = edge.b.z - edge.a.z;
+                const along = (pos.x - edge.a.x) * dx + (pos.z - edge.a.z) * dz;
+                const t = std.math.clamp(along / (dx * dx + dz * dz), 0, 1);
+                const hit = p(edge.a.x + t * dx, edge.a.z + t * dz);
+                const x = pos.x - hit.x;
+                const z = pos.z - hit.z;
+                const distance2 = x * x + z * z;
+                if (distance2 <= limit) {
+                    limit = distance2;
+                    best = hit;
+                }
+            }
+            return best;
+        }
+
         const inf = std.math.inf(f32);
         const corners = blk: {
             @setEvalBranchQuota(5000000);

@@ -18,6 +18,14 @@ pub fn active(now: f32, duration: f32) bool {
     return false;
 }
 
+pub fn nearest(pos: Point, is_closed: bool) ?Point {
+    return if (is_closed) closed.nearest(pos) else fixed.nearest(pos);
+}
+
+pub fn visible(a: Point, b: Point, is_closed: bool) bool {
+    return if (is_closed) closed.visible(a, b) else fixed.visible(a, b);
+}
+
 pub const Assignment = struct {
     depot: usize,
     normal: Route,
@@ -43,9 +51,11 @@ pub const Assignment = struct {
     }
 
     pub fn leg(self: *const Assignment, now: f32, returning: bool) Route {
-        // At worst 9 m/s in a headwind, plus a partial tick per segment.
-        const bound = self.normal.distance / 9 + @as(f32, @floatFromInt(self.normal.len + 1)) * 0.25;
-        var route = if (active(now, bound)) self.detour else self.normal;
+        // At least 6 m/s along the route after wind and lateral steering.
+        const bound = self.normal.distance / 6 + @as(f32, @floatFromInt(self.normal.len + 1)) * 0.25;
+        const upcoming = active(now, bound);
+        var route = if (upcoming) self.detour else self.normal;
+        route.avoid_events = upcoming;
         if (returning) std.mem.reverse(Point, route.waypoints[0..route.len]);
         return route;
     }
@@ -71,4 +81,21 @@ test "scheduled diversions clear every leg, anticipate closure and expire" {
         }
     }
     try std.testing.expect(diverted > 0);
+}
+
+test "exercise steering activates both edge repulsion and crossing guards" {
+    const west = p(3118, -3400);
+    const east = p(3600, -3400);
+    try std.testing.expect(nearest(west, false) == null);
+    try std.testing.expectEqual(p(3150, -3400), nearest(west, true).?);
+    try std.testing.expect(visible(west, east, false));
+    try std.testing.expect(!visible(west, east, true));
+}
+
+test "steering guard starts early enough for a wind-limited approach" {
+    const a = Assignment{ .depot = 0, .normal = .{ .distance = 120 }, .detour = .{ .distance = 180 } };
+    try std.testing.expect(!a.leg(99.5, false).avoid_events);
+    try std.testing.expect(a.leg(99.75, false).avoid_events);
+    try std.testing.expect(a.leg(100, true).avoid_events);
+    try std.testing.expect(!a.leg(720, true).avoid_events);
 }

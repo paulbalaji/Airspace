@@ -19,6 +19,8 @@ pub const zones = [_][]const Point{
 const planner = @import("visibility.zig").Planner(&zones, 1);
 pub const contains = planner.contains;
 pub const plan = planner.plan;
+pub const visible = planner.visible;
+pub const nearest = planner.nearest;
 
 test "visibility graph is connected and every path fits the route buffer" {
     try planner.check(true);
@@ -53,4 +55,13 @@ test "campus flights avoid all five polygons in both directions" {
         }
     }
     try std.testing.expect(detours > 0);
+}
+
+test "steering projects onto oblique walls across negative grid bands" {
+    // Midpoint of GOSH's northern wall, then 16.7 m along its normal.
+    const mid = p(-774, -1406);
+    const from = p(mid.x - 6.35, mid.z - 15.45);
+    try std.testing.expect(nearest(from).?.distance(mid) < 0.001);
+    try std.testing.expect(visible(from, p(-790, -1440)));
+    try std.testing.expect(!visible(from, mid));
 }

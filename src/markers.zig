@@ -19,6 +19,7 @@ pub fn Batch(comptime capacity: usize) type {
         vao: u32,
         buffer: u32,
         drones: List = .{},
+        pulses: List = .{},
         destinations: List = .{},
 
         pub fn init() Self {
@@ -56,6 +57,7 @@ pub fn Batch(comptime capacity: usize) type {
             r.rlSetUniformMatrix(self.projection, r.rlGetMatrixProjection());
             _ = r.rlEnableVertexArray(self.vao);
             self.drawList(&self.destinations, 12, 14 * 6);
+            self.drawList(&self.pulses, 12 + 14 * 6, 14 * 6);
             self.drawList(&self.drones, 0, 12);
             r.rlDisableVertexArray();
             r.rlDisableShader();

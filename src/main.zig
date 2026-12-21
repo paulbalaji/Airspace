@@ -7,6 +7,7 @@ const c = city.color;
 const v = city.v;
 const mint = 0x5ef2cf;
 const gold = 0xffba59;
+const avoidance = 0x65faff;
 const white = 0xeef4fa;
 const muted = 0x96adc1;
 const panel = 0x101b29;
@@ -145,7 +146,7 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
         const pos = proj.screen(d.pos, d.altitude);
-        const visible = overlapsMap(viewport, pos, 20);
+        const visible = overlapsMap(viewport, pos, 30);
         if (!routes and !visible) continue;
         const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
         if (routes) {
@@ -169,6 +170,16 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
             if (distance <= nearest) {
                 hovered = id;
                 nearest = distance;
+            }
+        }
+        const phase = (s.elapsed - d.pulse_start) / sim.Drone.pulse_duration;
+        if (phase < 1) {
+            const pulse = r.Fade(c(avoidance), 1 - phase);
+            if (overview) {
+                markers.pulses.push(pos, pulse);
+            } else {
+                const radius = 16 + 13 * phase;
+                r.DrawRing(pos, radius - 1.75, radius, 0, 360, 32, pulse);
             }
         }
         if (overview) {
@@ -246,7 +257,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
         .{ .pivot = .{ 8, 0.5, -4.2 }, .yaw = -0.39, .elevation = 25, .zoom = 13 },
         .{ .pivot = .{ 24.04, 0.34, 4.99 }, .yaw = 1.27, .elevation = 17, .zoom = 11 },
         .{ .pivot = .{ -10.11, 0.45, 10.34 }, .yaw = 1.0, .elevation = 17, .zoom = 16 },
-        .{ .pivot = .{ 22.28, 0.14, 4.58 }, .yaw = 0.62, .elevation = 25, .zoom = 11.6 },
+        .{ .pivot = .{ 22.27, 0.14, 4.76 }, .yaw = 0.505, .elevation = 26, .zoom = 11.0 },
     };
     for (views, 0..) |preset, i| if (r.IsKeyPressed(r.KEY_ONE + @as(i32, @intCast(i)))) {
         view.* = preset;
@@ -538,7 +549,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
         if (hide_overlays) {
             label(22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
         } else {
-            rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
+            rect(18, 83, if (s.transfers > 0) 489 else 400, 33, 0x0b1522);
             label(30, 92, 15, gold, "Outbound");
             label(128, 92, 15, 0x8ebaff, "Returning");
             label(224, 92, 15, 0xff8585, "No fly zone");
@@ -546,7 +557,8 @@ fn viewer(comptime Model: type) ?sim.Kind {
                 rect(18, 118, 301, 28, 0x0b1522);
                 label(30, 124, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
             }
-            if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
+            label(325, 92, 15, avoidance, "Avoiding");
+            if (s.transfers > 0) label(423, 92, 15, mint, "Shared");
         }
         if (sidebar(s, left, h, &page)) |choice| return choice;
         if (simulated) t.edited();

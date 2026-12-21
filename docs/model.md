@@ -14,7 +14,7 @@ The baseline follows the [small London scene](https://github.com/paulbalaji/dron
 
 The scene preserves controller offsets and all 32 exclusion vertices. Run `python3 scripts/zones.py LondonSnapshot_SMALL.unity` to print the source polygons. The overlay uses an approximate translation onto contemporary London. Geometry is independent of the basemap and buildings do not constrain altitude.
 
-The original used distributed workers, grid planning and reactive avoidance. Zig uses a deterministic loop, a visibility graph and discrete altitude reservations. Drones start available. Launch clocks are synchronised. Turnaround is immediate in the baseline. There are no spawn failures, crash penalties, hover costs or explicit runway manoeuvres. The random generator differs from Unity. The results cannot reproduce the original event stream exactly.
+The original used distributed workers, grid planning and reactive avoidance. Zig uses a deterministic loop, a visibility graph, local repulsion and discrete altitude reservations. Drones start available. Launch clocks are synchronised. Turnaround is immediate in the baseline. There are no spawn failures, crash penalties, hover costs or explicit runway manoeuvres. The random generator differs from Unity. The results cannot reproduce the original event stream exactly.
 
 ## Queue policies
 
@@ -39,4 +39,14 @@ The [overflow experiment](../README.md#can-south-bank-help-city-university) only
 
 Destinations come from the [OpenStreetMap sample](../src/data/README.md). Five hubs share the fleet evenly. Poisson arrivals go to the closest hub by route length around a rectangular Westminster restriction. Drones cruise at 16 m/s in still air. Breeze and storm add 3 or 7 m/s of eastbound wind projected onto the route. Power increases by 5% or 25% respectively and by 15% per kg carried. A full charge represents 16 km of still-air unloaded range. Charging is linear over 360 seconds and pads serve arrivals FIFO. Each hub gets one pad per 30 fleet aircraft, rounded up.
 
-In both scenarios a spatial hash reserves layers in aircraft ID order at each tick. Outbound layers start at 60 m, returning layers at 63 m, each spaced by 6 m. Aircraft within 8 m horizontally must be at least 3 m apart vertically at that instant. Changes are instantaneous. There is no ceiling or continuous collision guarantee between ticks.
+## Reactive avoidance
+
+Every tick starts with a snapshot of the airborne fleet. A spatial hash finds neighbours before anyone moves. Each aircraft follows its next waypoint while the nearest aircraft and nearest relevant restriction edge push it sideways. The [steering code](../src/repulsion.zig) uses the negative gradient of the [Unity potential](https://github.com/paulbalaji/drone-sim/blob/e608eaa1dcac5aff96a5676bc04547bfdb15f5bf/codebase/workers/unity/Assets/Gamelogic/ReactiveLayer/APF.cs) with the original attraction of 1.0038 and repulsion potential of 446.78 / (distance in metres − 0.5).
+
+The Zig version computes the lateral component analytically in the horizontal plane. The denominator gap has a 1 m floor. Repulsion fades from 24 to 32 m. The two forces add independently. There is no pull toward the previous target. The planner checks both the proposed movement and the remaining straight leg against restrictions. Turns are limited to 45° and taper near a waypoint to avoid stalls.
+
+A second term predicts the closest approach over up to 32 m of flight along the current legs at equal speed. A predicted miss below 20 m prompts a turn away from the strongest conflict. Both aircraft keep right on an exact collision course. The predictor ignores wind differences and vertical spacing. The actual movement includes wind. On Metro, each accepted course change must preserve the minimum progress used to [anticipate closures](restrictions.md#metro-exercises).
+
+Cyan rings mark accepted corrections that move at least 10% of a nominal step sideways, or a layer change during a flight leg. The pulse repeats after 1.5 simulated seconds if corrections continue. The [separation audit](../README.md#check-flight-separation-on-apple-silicon) independently checks for breaches.
+
+In all three scenarios a spatial hash reserves layers in aircraft ID order at each tick. Outbound layers start at 60 m, returning layers at 63 m, each spaced by 6 m. Aircraft within 8 m horizontally must be at least 3 m apart vertically at that instant. Changes are instantaneous. There is no ceiling or continuous collision guarantee between ticks.
