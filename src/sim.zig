@@ -89,11 +89,6 @@ const Order = struct {
     fn value(self: Order, arrival: f32) f32 {
         return self.tvf.value(self.fee, arrival - self.created);
     }
-
-    fn loss(self: Order, now: f32, delay: f32) f32 {
-        const arrival = now + self.duration;
-        return self.value(arrival) - self.value(arrival + delay);
-    }
 };
 
 const Queue = struct {
@@ -102,36 +97,54 @@ const Queue = struct {
     items: [capacity + 1]Order = undefined,
     len: usize = 0,
 
-    fn score(self: *const Queue, index: usize, policy: Policy, now: f32) f32 {
-        const order = self.items[index];
-        switch (policy) {
-            .fcfs => return @floatFromInt(index),
-            .sjf => return order.duration,
-            .hrrn => return -(now - order.created) / @max(0.25, order.duration),
-            .rate => return -order.value(now + order.duration) / @max(0.25, 2 * order.duration),
-            .split, .llv => {
-                var lost: f32 = 0;
-                var longest: f32 = 0;
-                for (self.items[0..self.len], 0..) |other, i| {
-                    if (index == i) continue;
-                    lost += other.loss(now, order.duration);
-                    longest = @max(longest, other.duration);
-                }
-                return lost - order.loss(now, longest);
-            },
+    fn llvScores(self: *const Queue, now: f32, out: []f32) void {
+        const orders = self.items[0..self.len];
+        @memset(out, 0);
+        var longest: f32 = 0;
+        for (orders) |order| longest = @max(longest, order.duration);
+
+        // Both TVFs only decrease. If the longest delay costs nothing,
+        // this order contributes zero to every candidate's score.
+        var avoided: [capacity + 1]f32 = @splat(0);
+        for (orders, 0..) |order, i| {
+            const arrival = now + order.duration;
+            const value = order.value(arrival);
+            if (value == order.value(arrival + longest)) continue;
+            for (orders, out, 0..) |candidate, *score, j| {
+                if (i == j) continue;
+                const loss = value - order.value(arrival + candidate.duration);
+                score.* += loss;
+                avoided[i] = @max(avoided[i], loss);
+            }
         }
+        // Keep the original addition order and subtract last for exact f32 ties.
+        for (out, 0..) |*score, i| score.* -= avoided[i];
     }
 
-    fn remove(self: *Queue, policy: Policy, now: f32, evict: bool) Order {
+    fn select(self: *const Queue, policy: Policy, now: f32, evict: bool) usize {
+        if (policy == .fcfs) return if (evict) self.len - 1 else 0;
+        var losses: [capacity + 1]f32 = undefined;
+        if (policy == .llv or policy == .split) self.llvScores(now, losses[0..self.len]);
         var selected: usize = 0;
-        var best = self.score(0, policy, now);
-        for (1..self.len) |i| {
-            const candidate = self.score(i, policy, now);
-            if (if (evict) candidate >= best else candidate < best) {
-                best = candidate;
+        var best: f32 = undefined;
+        for (self.items[0..self.len], 0..) |order, i| {
+            const score = switch (policy) {
+                .fcfs => unreachable,
+                .sjf => order.duration,
+                .hrrn => -(now - order.created) / @max(0.25, order.duration),
+                .rate => -order.value(now + order.duration) / @max(0.25, 2 * order.duration),
+                .split, .llv => losses[i],
+            };
+            if (i == 0 or (if (evict) score >= best else score < best)) {
+                best = score;
                 selected = i;
             }
         }
+        return selected;
+    }
+
+    fn remove(self: *Queue, policy: Policy, now: f32, evict: bool) Order {
+        const selected = self.select(policy, now, evict);
         const result = self.items[selected];
         self.len -= 1;
         std.mem.copyForwards(Order, self.items[selected..self.len], self.items[selected + 1 .. self.len + 1]);
@@ -458,6 +471,39 @@ test "FCFS picks oldest, SJF shortest, LLV highest avoided loss" {
         var queue = sim.queues[0];
         try std.testing.expectEqual(fee, queue.remove(policy, 335, false).fee);
     }
+}
+
+test "LLV matches pairwise losses at value boundaries, including the incoming order" {
+    var network = Sim.init(@splat(base), @splat(address));
+    for (0..Queue.capacity) |i| {
+        network.request(.{ .x = @floatFromInt((i + 1) * 16), .z = 0 }, .{
+            .fee = @as(f32, @floatFromInt(i + 1)) / 3,
+            .tvf = if (i % 2 == 0) .stepwise else .halvening,
+            .payload = 0,
+        });
+    }
+    const queue = &network.queues[0];
+    queue.items[queue.len] = queue.items[0];
+    queue.len += 1;
+    var scores: [Queue.capacity + 1]f32 = undefined;
+    for ([_]f32{ 0, 320, 1760, 3560, 3600 }) |now| {
+        queue.llvScores(now, &scores);
+        for (queue.items, scores, 0..) |order, score, i| {
+            var lost: f32 = 0;
+            var longest: f32 = 0;
+            for (queue.items, 0..) |other, j| {
+                if (i == j) continue;
+                const arrival = now + other.duration;
+                lost += other.value(arrival) - other.value(arrival + order.duration);
+                longest = @max(longest, other.duration);
+            }
+            const arrival = now + order.duration;
+            const avoided = order.value(arrival) - order.value(arrival + longest);
+            try std.testing.expectEqual(lost - avoided, score);
+        }
+    }
+    try std.testing.expectEqual(0, queue.select(.llv, 0, false));
+    try std.testing.expectEqual(Queue.capacity, queue.select(.split, 0, true));
 }
 
 test "overflow retains earlier ties and admits shorter orders under SJF" {
