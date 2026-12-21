@@ -48,14 +48,21 @@ def samples(policy):
                 assert round(row["potentialLost"] / row["avgPotentialLost"]) == row["evicted"]
             logs[row["controller"]].append((t, row))
     start = min(t for log in logs.values() for t, _ in log)
-    for minute in range(360):
-        snapshot = []
-        for log in logs.values():
-            def offset(entry):
-                return abs((entry[0] - start).total_seconds() - 60 * minute)
-            entry = min(log, key=offset)
-            assert offset(entry) <= 32
-            snapshot.append(entry[1])
+    # Only the minutes bracketing a timestamp can be within 32 seconds.
+    # Keep the first row in file order on ties, even for unsorted logs.
+    snapshots = []
+    for log in logs.values():
+        nearest = [(float("inf"), None)] * 360
+        for t, row in log:
+            seconds = (t - start).total_seconds()
+            lower = int(seconds // 60)
+            for minute in (lower, lower + 1):
+                distance = abs(seconds - 60 * minute)
+                if minute < len(nearest) and distance < nearest[minute][0]:
+                    nearest[minute] = (distance, row)
+        assert all(distance <= 32 for distance, _ in nearest)
+        snapshots.append([row for _, row in nearest])
+    for snapshot in zip(*snapshots):
         metrics = aggregate(snapshot)
         assert all(map(isfinite, metrics))
         yield metrics
