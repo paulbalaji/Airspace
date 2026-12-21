@@ -22,7 +22,7 @@ pub const Settings = struct {
 pub const ticks_per_second = 4;
 pub const sample_ticks = 10 * ticks_per_second;
 
-// Store full state sparsely and record the controls at each tick. A seek
+// Store mutable state sparsely and record the controls at each tick. A seek
 // restores RNG, queues and aircraft together, then replays the short tail.
 pub fn Timeline(comptime Model: type) type {
     return struct {
@@ -30,13 +30,38 @@ pub fn Timeline(comptime Model: type) type {
         const interval = 30 * ticks_per_second;
         pub const seconds = if (Model.thesis) (@import("history.zig").minutes - 1) * 60 else 15 * 60;
         pub const end = seconds * ticks_per_second;
+        // Scenario geometry and route assignments stay fixed for a run.
+        // New model fields participate in replay by default.
+        const Checkpoint = blk: {
+            const fields = std.meta.fields(Model);
+            const Field = std.meta.FieldEnum(Model);
+            var names: [fields.len][:0]const u8 = undefined;
+            var types: [fields.len]type = undefined;
+            var n: usize = 0;
+            for (fields) |field| {
+                switch (@field(Field, field.name)) {
+                    .assignments, .homes, .depots => continue,
+                    else => {},
+                }
+                names[n] = field.name;
+                types[n] = field.type;
+                n += 1;
+            }
+            break :blk @Struct(.auto, null, names[0..n], types[0..n], &@splat(.{}));
+        };
+        fn copyState(dest: anytype, source: anytype) void {
+            inline for (std.meta.fields(Checkpoint)) |field| {
+                @field(dest, field.name) = @field(source, field.name);
+            }
+        }
+
         state: Model,
         tick: usize,
         frontier: usize,
-        checkpoints: [end / interval + 1]Model,
+        checkpoints: [end / interval + 1]Checkpoint,
         // Retain the preceding chart sample and a closer point for fine
         // backward steps. Extending the frontier skips both copies.
-        recent: [2]struct { tick: usize, state: Model },
+        recent: [2]struct { tick: usize, state: Checkpoint },
         controls: [end + 1]Settings,
         samples: [end / sample_ticks + 1][Model.hubs + 1]metrics.Sample,
 
@@ -47,7 +72,7 @@ pub fn Timeline(comptime Model: type) type {
             settings.apply(&self.state);
             for (&self.recent) |*mark| mark.tick = 0;
             self.controls[0] = settings;
-            self.checkpoints[0] = self.state;
+            copyState(&self.checkpoints[0], &self.state);
             self.sample();
         }
         fn sample(self: *Self) void {
@@ -72,7 +97,7 @@ pub fn Timeline(comptime Model: type) type {
                         self.tick = mark.tick;
                     }
                 }
-                self.state = source.*;
+                copyState(&self.state, source);
                 self.controls[self.tick].apply(&self.state);
             }
             while (self.tick < target) {
@@ -82,15 +107,15 @@ pub fn Timeline(comptime Model: type) type {
                     self.controls[self.tick].apply(&self.state);
                     if (self.tick < target and self.tick % sample_ticks == 0 and self.tick % interval != 0) {
                         self.recent[0].tick = self.tick;
-                        self.recent[0].state = self.state;
+                        copyState(&self.recent[0].state, &self.state);
                     } else if (target - self.tick == 2 * ticks_per_second) {
                         self.recent[1].tick = self.tick;
-                        self.recent[1].state = self.state;
+                        copyState(&self.recent[1].state, &self.state);
                     }
                 } else {
                     self.frontier = self.tick;
                     self.controls[self.tick] = Settings.read(&self.state);
-                    if (self.tick % interval == 0) self.checkpoints[self.tick / interval] = self.state;
+                    if (self.tick % interval == 0) copyState(&self.checkpoints[self.tick / interval], &self.state);
                     if (self.tick % sample_ticks == 0) self.sample();
                 }
             }
