@@ -1,5 +1,6 @@
 const std = @import("std");
 const r = @import("ray.zig").r;
+const math = @cImport(@cInclude("raymath.h"));
 pub fn v(x: f32, y: f32, z: f32) r.Vector3 {
     return .{ .x = x / 100, .y = y / 100, .z = z / 100 };
 }
@@ -13,7 +14,10 @@ fn box(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, c: u32) void {
 // Tile bounds describe actual geometry, including streets and waterways
 // that extend beyond the cell containing their centre.
 const Tile = struct {
-    model: ?r.Model = null,
+    vao: u32 = 0,
+    vertices: u32 = 0,
+    indices: u32 = 0,
+    index_count: i32 = 0,
     center: @Vector(3, f32) = @splat(0),
     extent: @Vector(3, f32) = @splat(0),
 
@@ -32,16 +36,14 @@ const directory = @embedFile("data/tiles.bin");
 const stride = 18;
 var tiles: [directory.len / stride]Tile = @splat(.{});
 var shader: ?r.Shader = null;
-const palette = [_]u32{ 0x14536a, 0x204941, 0x374458, 0x69899c, 0x819bb3, 0x445970, 0x52647a, 0x3d526b, 0x2c4057, 0x26394d, 0x877f78, 0x516073, 0x667385, 0x173c36, 0x6090ad };
 
 fn load() void {
     const data = @embedFile("data/london.bin");
     var input = std.Io.Reader.fixed(data);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var stream = std.compress.flate.Decompress.init(&input, .zlib, &window);
-    var colours: [palette.len]r.Color = undefined;
-    for (&colours, palette) |*entry, hex| entry.* = color(hex);
-    shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("london.frag"));
+    shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
+    if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid London shader");
     for (&tiles, 0..) |*tile, i| {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
@@ -53,53 +55,64 @@ fn load() void {
         const hi = @Vector(3, f32){ bounds[2], bounds[4], bounds[3] };
         tile.center = (lo + hi) * @as(@Vector(3, f32), @splat(0.5));
         tile.extent = hi - tile.center;
-        var mesh = std.mem.zeroes(r.Mesh);
-        mesh.vertexCount = @intCast(count);
-        mesh.triangleCount = @intCast(index_count / 3);
-        mesh.vertices = @ptrCast(@alignCast(r.MemAlloc(count * 12) orelse @panic("London vertices")));
-        mesh.colors = @ptrCast(r.MemAlloc(count * 4) orelse @panic("London colours"));
-        const vertices: [*]r.Vector3 = @ptrCast(mesh.vertices);
-        const colors: [*]r.Color = @ptrCast(mesh.colors);
+        // Keep the source coordinates in metres. The fourth short selects the
+        // palette in city.vert, avoiding a per-vertex CPU colour expansion.
+        const vertices = std.heap.page_allocator.alloc([4]i16, count) catch @panic("London vertices");
+        defer std.heap.page_allocator.free(vertices);
         var previous: @Vector(7, u8) = @splat(0);
-        for (0..count) |j| {
+        for (vertices) |*vertex| {
             const delta = stream.reader.takeArray(7) catch @panic("Invalid London data");
             previous +%= delta.*;
             const bytes: [7]u8 = previous;
-            vertices[j] = v(@floatFromInt(std.mem.readInt(i16, bytes[0..2], .little)), @floatFromInt(std.mem.readInt(i16, bytes[4..6], .little)), @floatFromInt(std.mem.readInt(i16, bytes[2..4], .little)));
-            colors[j] = colours[bytes[6]];
+            vertex.* = .{ std.mem.readInt(i16, bytes[0..2], .little), std.mem.readInt(i16, bytes[4..6], .little), std.mem.readInt(i16, bytes[2..4], .little), bytes[6] };
         }
-        mesh.indices = @ptrCast(@alignCast(r.MemAlloc(index_count * 2) orelse @panic("London indices")));
+        const indices = std.heap.page_allocator.alloc(u16, index_count) catch @panic("London indices");
+        defer std.heap.page_allocator.free(indices);
+        stream.reader.readSliceAll(std.mem.sliceAsBytes(indices)) catch @panic("Invalid London indices");
         var index: u16 = 0;
-        for (mesh.indices[0..index_count]) |*slot| {
-            index +%= stream.reader.takeInt(u16, .little) catch @panic("Invalid London index");
+        for (indices) |*slot| {
+            index +%= std.mem.littleToNative(u16, slot.*);
             std.debug.assert(index < count);
             slot.* = index;
         }
-        r.UploadMesh(&mesh, false);
-        // raylib uses the indices pointer to select indexed drawing.
-        r.MemFree(mesh.vertices);
-        r.MemFree(mesh.colors);
-        mesh.vertices = null;
-        mesh.colors = null;
-        const model = r.LoadModelFromMesh(mesh);
-        model.materials[0].shader = shader.?;
-        tile.model = model;
+        tile.index_count = @intCast(index_count);
+        tile.vao = r.rlLoadVertexArray();
+        if (tile.vao == 0 or !r.rlEnableVertexArray(tile.vao)) @panic("London requires vertex arrays");
+        tile.vertices = r.rlLoadVertexBuffer(vertices.ptr, @intCast(count * 8), false);
+        const gl_short = 0x1402;
+        r.rlSetVertexAttribute(0, 4, gl_short, false, 8, 0);
+        r.rlEnableVertexAttribute(0);
+        tile.indices = r.rlLoadVertexBufferElement(indices.ptr, @intCast(index_count * 2), false);
+        if (tile.vertices == 0 or tile.indices == 0) @panic("London buffer allocation failed");
+        r.rlDisableVertexArray();
+        r.rlDisableVertexBuffer();
     }
     if (stream.reader.discardRemaining() catch @panic("Truncated London data") != 0) @panic("Unexpected London data");
 }
 pub fn deinit() void {
     for (&tiles) |*tile| {
-        if (tile.model) |m| r.UnloadModel(m);
-        tile.model = null;
+        if (tile.vao == 0) continue;
+        r.rlUnloadVertexArray(tile.vao);
+        r.rlUnloadVertexBuffer(tile.vertices);
+        r.rlUnloadVertexBuffer(tile.indices);
+        tile.* = .{};
     }
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
 }
 pub fn draw(depots: []const @import("sim.zig").Point, cam: r.Camera3D, right: @Vector(3, f32), horizontal_span: f32) void {
     if (shader == null) load();
+    const program = shader.?;
+    r.rlEnableShader(program.id);
+    const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
+    r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
     for (&tiles) |*tile| {
-        if (tile.model) |m| if (tile.visible(cam, right, horizontal_span)) r.DrawModel(m, v(0, 0, 0), 1, color(0xffffff));
+        if (tile.vao == 0 or !tile.visible(cam, right, horizontal_span)) continue;
+        _ = r.rlEnableVertexArray(tile.vao);
+        r.rlDrawVertexArrayElements(0, tile.index_count, null);
     }
+    r.rlDisableVertexArray();
+    r.rlDisableShader();
     // 20 m rooftop landing pads. The HUD pin remains visible at city scale.
     for (depots) |a| {
         box(a.x, 0, a.z, 20, 23, 20, 0x237d80);
