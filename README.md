@@ -46,6 +46,7 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 | --- | --- |
 | M | Hide or restore aircraft, paths and zone overlays |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |
+| 7 | Frame HMS Belfast, Tower Bridge and the river traffic |
 | Left drag, scroll | Pan, zoom toward the pointer |
 | Right drag or Shift + left drag | Rotate horizontally and tilt vertically from 6° to overhead |
 | Hover over an aircraft | Inspect its route, payload, charge and altitude |
@@ -57,7 +58,9 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 | Sidebar | Change scheduler, demand or scenario |
 | Esc | Quit |
 
-The offline city covers 18 × 11 km. It contains 131,847 building features and 13,485 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
+The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
+
+Press **7** in the 3,000-drone scenario and scrub to **02:30**. Tower Bridge lifts for a sailing barge as an Uber Boat passes HMS Belfast. At close range the boats and bridge follow the selected simulation clock. The city overview keeps the bridge closed and omits moving boats.
 
 ![Tower Bridge in the London viewer](docs/bridge.png)
 

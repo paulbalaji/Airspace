@@ -17,7 +17,7 @@ curl -fL https://download.geofabrik.de/europe/united-kingdom/england/greater-lon
 
 The local projection approximates metres east and south of 51.51° N, 0.11° W with 69,400 and 111,200 metres per degree. The 18 km by 11 km extract spans x = −7,000 to 11,000 m and z = −5,500 to 5,500 m. Geometry is simplified at 1.6 m and rounded to whole metres. Terrain is flat.
 
-- Building outlines of at least 70 m² and parts of at least 12 m² are extruded with interior rings for courtyards. Ground-level parts cut away overlapping outlines. The six custom landmarks replace their OSM shells and associated parts. Small structures, underground features and construction sites may be absent.
+- Building outlines of at least 70 m² and parts of at least 12 m² are extruded with interior rings for courtyards. Ground-level parts cut away overlapping outlines. The custom landmarks replace their OSM shells and associated parts. The importer omits the two road segments and deck sections under the moving leaves of Tower Bridge. Small structures, underground features and construction sites may be absent.
 - Heights use mapped height and minimum height tags in metres or imperial units, then level counts at 3.2 m per storey with roof allowance where available. The fallback adds 8–14 m based on the feature ID. Heights are capped at 320 m. Roofs are flat and complex building parts can overlap.
 - Roads use tagged widths, lane counts or class defaults. Selected surface railways, station platforms, bridges, water, wooded areas and parks provide context. The vertical offsets of these surfaces are illustrative.
 
