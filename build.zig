@@ -19,6 +19,15 @@ pub fn build(b: *std.Build) void {
     b.step("sharing", "Measure shared dispatch across five paired seeds").dependOn(&b.addRunArtifact(sharing).step);
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
     b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
+    if (target.result.os.tag == .macos) {
+        const audit = b.createModule(.{ .root_source_file = b.path("src/audit.zig"), .target = target, .optimize = optimize, .link_libc = true });
+        audit.addCSourceFile(.{ .file = b.path("src/audit.m"), .flags = &.{"-fobjc-arc"} });
+        audit.linkFramework("Metal", .{});
+        audit.linkFramework("Foundation", .{});
+        const check = b.addRunArtifact(b.addExecutable(.{ .name = "audit", .root_module = audit }));
+        if (b.args) |args| check.addArgs(args);
+        b.step("audit", "Check Metro separation on Apple Silicon").dependOn(&check.step);
+    }
     const tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/parity.zig"), .target = target, .optimize = optimize }) });
     b.step("test", "Run simulation tests").dependOn(&b.addRunArtifact(tests).step);
 }

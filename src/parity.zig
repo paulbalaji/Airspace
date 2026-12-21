@@ -101,7 +101,6 @@ test {
     _ = @import("timeline.zig");
     _ = @import("orbit.zig");
     _ = @import("restricted.zig");
-}
-test {
+    _ = @import("audit.zig");
     _ = @import("metro.zig");
 }

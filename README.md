@@ -15,13 +15,25 @@ export PATH="$PWD/.tools/v16/ziglang:$PATH"
 zig build run -Doptimize=ReleaseFast -Draylib="$(brew --prefix raylib)"
 ```
 
-With Zig 0.16.0 already on PATH, skip the Python and export steps. Headless commands only need Zig.
+With Zig 0.16.0 already on PATH, skip the Python and export steps. The following headless commands only need Zig.
 
 ```sh
 zig build test --summary all
 zig build compare -Doptimize=ReleaseFast > results.csv
 zig build bench -Doptimize=ReleaseFast
 zig build sharing -Doptimize=ReleaseFast > sharing.csv
+```
+
+## Check flight separation on Apple Silicon
+
+With the macOS SDK installed, run `zig build audit -Doptimize=ReleaseFast`. It replays 15 minutes of Metro and checks every airborne pair at every 250 ms tick, independently of the spatial hash. A breach prints the tick and both aircraft IDs and fails the command. This checks simulated positions at tick boundaries. It cannot detect a crossing between ticks.
+
+The default `auto` mode checks sparse ticks on the CPU. Starting at 128 airborne drones it batches up to 32 ticks for Metal while Zig advances the simulation in the other buffer. The CPU keeps ownership of dispatch, movement and altitude choices. If Metal is unavailable at startup, auto uses the CPU. Force either path or select a smaller scenario with the two positional arguments.
+
+```sh
+zig build audit -Doptimize=ReleaseFast -- auto thesis
+zig build audit -Doptimize=ReleaseFast -- metal stress
+zig build audit -Doptimize=ReleaseFast -- cpu metro
 ```
 
 ## Explore the network
