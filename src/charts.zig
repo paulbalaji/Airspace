@@ -178,3 +178,31 @@ pub fn draw(s: anytype, w: i32, h: i32) bool {
     ui.label(24, h - 23, 13, muted, if (mode == .live) "Hover to inspect   /   Click the hub selector to cycle sites   /   Time relative to start of visible window" else "Click a policy to toggle   /   Hover to inspect   /   Minutes from start");
     return true;
 }
+
+// Keep the real-time window independent of the simulated playhead.
+var realtime: [6]Series = @splat(.{});
+var realtime_next: f32 = 0;
+pub fn beginSession() void {
+    realtime_next = 0;
+    for (&realtime) |*line| line.count = 0;
+    reset();
+}
+pub fn switchClock(simulated: bool) void {
+    hub = 0;
+    mode = .live;
+    if (simulated) {
+        realtime = live;
+        realtime_next = next_sample;
+    } else {
+        live = realtime;
+        next_sample = realtime_next;
+    }
+}
+pub fn follow(t: anytype) void {
+    const end = t.tick / @import("timeline.zig").sample_ticks + 1;
+    const start = end -| archive.minutes;
+    for (0..t.samples[0].len) |i| {
+        live[i].count = end - start;
+        for (t.samples[start..end], 0..) |*row, j| live[i].data[j] = row[i];
+    }
+}

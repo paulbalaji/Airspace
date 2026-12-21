@@ -1,0 +1,146 @@
+const std = @import("std");
+const sim = @import("sim.zig");
+const metrics = @import("metrics.zig").metrics;
+
+pub const Settings = struct {
+    policy: sim.Policy,
+    rate: f32,
+    sharing: bool,
+    weather: sim.Weather,
+
+    pub fn read(s: anytype) Settings {
+        return .{ .policy = s.policy, .rate = s.rate, .sharing = s.sharing, .weather = s.weather };
+    }
+    pub fn apply(self: Settings, s: anytype) void {
+        s.policy = self.policy;
+        s.rate = self.rate;
+        s.sharing = self.sharing;
+        s.weather = self.weather;
+    }
+};
+
+pub const ticks_per_second = 4;
+pub const sample_ticks = 10 * ticks_per_second;
+
+// Store full state sparsely and record the controls at each tick. A seek
+// restores RNG, queues and aircraft together, then replays the short tail.
+pub fn Timeline(comptime Model: type) type {
+    return struct {
+        const Self = @This();
+        const interval = 30 * ticks_per_second;
+        pub const seconds = if (Model.thesis) (@import("history.zig").minutes - 1) * 60 else 15 * 60;
+        pub const end = seconds * ticks_per_second;
+        state: Model,
+        tick: usize,
+        frontier: usize,
+        checkpoints: [end / interval + 1]Model,
+        controls: [end + 1]Settings,
+        samples: [end / sample_ticks + 1][Model.hubs + 1][10]f32,
+
+        pub fn reset(self: *Self, settings: Settings) void {
+            self.state = Model.london();
+            self.tick = 0;
+            self.frontier = 0;
+            settings.apply(&self.state);
+            self.controls[0] = settings;
+            self.checkpoints[0] = self.state;
+            self.sample();
+        }
+        fn sample(self: *Self) void {
+            const row = &self.samples[self.tick / sample_ticks];
+            row[0] = metrics(&self.state, null);
+            for (0..Model.hubs) |i| row[i + 1] = metrics(&self.state, i);
+        }
+        pub fn edited(self: *Self) void {
+            const settings = Settings.read(&self.state);
+            if (std.meta.eql(settings, self.controls[self.tick])) return;
+            self.frontier = self.tick;
+            self.controls[self.tick] = settings;
+        }
+        pub fn seek(self: *Self, target: usize) void {
+            std.debug.assert(target <= end);
+            const base = @min(target, self.frontier) / interval;
+            if (target < self.tick or base * interval > self.tick) {
+                self.state = self.checkpoints[base];
+                self.tick = base * interval;
+                self.controls[self.tick].apply(&self.state);
+            }
+            while (self.tick < target) {
+                self.state.step(0.25);
+                self.tick += 1;
+                if (self.tick <= self.frontier) {
+                    self.controls[self.tick].apply(&self.state);
+                } else {
+                    self.frontier = self.tick;
+                    self.controls[self.tick] = Settings.read(&self.state);
+                    if (self.tick % interval == 0) self.checkpoints[self.tick / interval] = self.state;
+                    if (self.tick % sample_ticks == 0) self.sample();
+                }
+            }
+        }
+    };
+}
+
+test "seeking restores state, edits and samples and replaces only the edited future" {
+    const T = Timeline(sim.Thesis);
+    const t = try std.testing.allocator.create(T);
+    defer std.testing.allocator.destroy(t);
+    var reference = sim.Thesis.london();
+    t.reset(Settings.read(&reference));
+    t.seek(120);
+    t.state.policy = .rate;
+    t.state.sharing = true;
+    t.edited();
+    t.seek(7221);
+    for (0..7221) |i| {
+        if (i == 120) {
+            reference.policy = .rate;
+            reference.sharing = true;
+        }
+        reference.step(0.25);
+    }
+    t.seek(119);
+    try std.testing.expectEqual(sim.Policy.fcfs, t.state.policy);
+    t.seek(120);
+    try std.testing.expect(t.state.sharing);
+    t.seek(7221);
+    try std.testing.expectEqualDeep(reference.random, t.state.random);
+    try std.testing.expectEqualDeep(metrics(&reference, null), metrics(&t.state, null));
+    for (&reference.drones, &t.state.drones) |*a, *b| try std.testing.expectEqual(a.pos, b.pos);
+    t.seek(7200);
+    try std.testing.expectEqualDeep(t.samples[180][0], metrics(&t.state, null));
+    t.seek(30);
+    t.state.rate = 0;
+    t.edited();
+    t.seek(7221);
+    try std.testing.expectEqual(1, t.state.requested);
+    try std.testing.expectEqual(sim.Policy.fcfs, t.state.policy);
+    try std.testing.expectEqual(1, t.samples[180][0][4]);
+    t.seek(0);
+    try std.testing.expectEqual(0, t.state.elapsed);
+}
+
+test "stress replay preserves weather changes and charging queues" {
+    const Fleet = sim.Fleet(60);
+    const t = try std.testing.allocator.create(Timeline(Fleet));
+    defer std.testing.allocator.destroy(t);
+    var s = Fleet.london();
+    t.reset(Settings.read(&s));
+    t.seek(153);
+    t.state.weather = .storm;
+    t.edited();
+    t.seek(Timeline(Fleet).end);
+    t.seek(0);
+    try std.testing.expectEqual(sim.Weather.calm, t.state.weather);
+    t.seek(1121);
+    for (0..1121) |i| {
+        if (i == 153) s.weather = .storm;
+        s.step(0.25);
+    }
+    try std.testing.expectEqualDeep(metrics(&s, null), metrics(&t.state, null));
+    try std.testing.expectEqual(s.waiting(), t.state.waiting());
+    for (&s.drones, &t.state.drones) |*a, *b| {
+        try std.testing.expectEqual(a.battery, b.battery);
+        try std.testing.expectEqual(a.state, b.state);
+    }
+}

@@ -16,6 +16,7 @@ const number = ui.number;
 const rect = ui.rect;
 const inside = ui.inside;
 const button = ui.button;
+const timeline = @import("timeline.zig");
 const charts = @import("charts.zig");
 const traffic = @import("traffic.zig");
 fn screen(camera: r.Camera3D, a: sim.Point, h: f32) r.Vector2 {
@@ -124,11 +125,11 @@ const View = struct {
     zoom: f32 = 1,
     x: f32 = 0,
     z: f32 = 0,
-    fn camera(self: *View, w: i32, h: i32) r.Camera3D {
+    fn camera(self: *View, w: i32, h: i32, dragging: bool) r.Camera3D {
         const dx = @sin(self.yaw);
         const dz = @cos(self.yaw);
-        const scale = @max(58 / @as(f32, @floatFromInt(w - 280)), 37 / @as(f32, @floatFromInt(h - 232))) / self.zoom;
-        if (inside(0, 66, w - 280, h - 232)) {
+        const scale = @max(58 / @as(f32, @floatFromInt(w - 280)), 37 / @as(f32, @floatFromInt(h - 273))) / self.zoom;
+        if (!dragging and inside(0, 66, w - 280, h - 273)) {
             self.zoom = std.math.clamp(self.zoom * @exp(r.GetMouseWheelMove() * 0.09), 0.7, 5);
             const delta = r.GetMouseDelta();
             if (r.IsMouseButtonDown(1)) self.yaw += delta.x * 0.006;
@@ -138,8 +139,8 @@ const View = struct {
             }
         }
         if (r.IsKeyPressed(r.KEY_H)) self.* = .{};
-        const x = self.x + (140 * dz + 68 * dx) * scale;
-        const z = self.z + (68 * dz - 140 * dx) * scale;
+        const x = self.x + (140 * dz + 96 * dx) * scale;
+        const z = self.z + (96 * dz - 140 * dx) * scale;
         return .{ .position = .{ .x = x + dx * 55, .y = 61, .z = z + dz * 55 }, .target = .{ .x = x, .y = 0, .z = z }, .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
     }
 };
@@ -225,19 +226,23 @@ pub fn main() void {
     }
 }
 fn viewer(comptime Model: type) bool {
+    const T = timeline.Timeline(Model);
     const Store = struct {
-        var instance: Model = undefined;
+        var simulated: T = undefined;
+        var realtime: Model = undefined;
     };
-    const s = &Store.instance;
-    s.* = Model.london();
-    charts.reset();
-    charts.record(s);
-    for (0..if (Model.thesis) @as(usize, 4800) else 600) |_| {
-        s.step(0.25);
-        charts.record(s);
-    }
+    const t = &Store.simulated;
+    const live = &Store.realtime;
+    live.* = Model.london();
+    t.reset(timeline.Settings.read(live));
+    t.seek(if (Model.thesis) 4800 else 600);
+    charts.beginSession();
+    var simulated = true;
+    var dragging = false;
+    var target = t.tick;
     var view = View{};
     var paused = false;
+    var other_paused = false;
     var routes = Model.thesis;
     var speed: usize = 1;
     var acc: f32 = 0;
@@ -247,27 +252,72 @@ fn viewer(comptime Model: type) bool {
         const w = r.GetScreenWidth();
         const h = r.GetScreenHeight();
         const left = w - 280;
+        const track_start = 98;
+        const track_end = left - 100;
+        const track_y = h - 85;
+        const mouse = r.GetMouseX();
+        const click = r.IsMouseButtonPressed(0);
+        if (!graphs and (r.IsKeyPressed(r.KEY_T) or (click and inside(208, 16, 211, 34)))) {
+            const selected = if (r.IsKeyPressed(r.KEY_T)) !simulated else mouse >= 310;
+            if (selected != simulated) {
+                simulated = selected;
+                charts.switchClock(simulated);
+                std.mem.swap(bool, &paused, &other_paused);
+                dragging = false;
+                acc = 0;
+            }
+        }
+        const s = if (simulated) &t.state else live;
         if (r.IsKeyPressed(r.KEY_SPACE)) paused = !paused;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
         if (r.IsKeyPressed(r.KEY_G)) graphs = !graphs;
         if (r.IsKeyPressed(r.KEY_R)) {
-            const policy = s.policy;
-            const rate = s.rate;
-            const weather = s.weather;
-            const sharing = s.sharing;
-            s.* = Model.london();
-            s.policy = policy;
-            s.rate = rate;
-            s.weather = weather;
-            s.sharing = sharing;
+            const settings = timeline.Settings.read(s);
+            if (simulated) {
+                t.reset(settings);
+                target = 0;
+            } else {
+                live.* = Model.london();
+                settings.apply(live);
+                charts.reset();
+            }
             acc = 0;
-            charts.reset();
-            charts.record(s);
         }
-        if (!paused) acc += @min(0.25, r.GetFrameTime()) * speeds[speed];
-        while (acc >= 0.25) : (acc -= 0.25) {
-            s.step(0.25);
+        if (simulated and !graphs) {
+            if (click and inside(track_start - 8, track_y - 16, track_end - track_start + 16, 32)) dragging = true;
+            if (dragging) {
+                const fraction = @as(f32, @floatFromInt(std.math.clamp(mouse, track_start, track_end) - track_start)) / @as(f32, @floatFromInt(track_end - track_start));
+                target = @intFromFloat(@round(fraction * T.end));
+                paused = true;
+                acc = 0;
+                if (!r.IsMouseButtonDown(0)) dragging = false;
+            }
+            if (r.IsKeyPressed(r.KEY_LEFT) or r.IsKeyPressed(r.KEY_RIGHT)) {
+                const delta: usize = if (r.IsKeyDown(r.KEY_LEFT_SHIFT)) 1 else 40;
+                target = if (r.IsKeyPressed(r.KEY_LEFT)) target -| delta else @min(T.end, target + delta);
+                paused = true;
+                acc = 0;
+            }
+        } else dragging = false;
+        if (!paused and (!simulated or target == t.tick)) acc += r.GetFrameTime() * (if (simulated) speeds[speed] else 1);
+        if (simulated) {
+            if (!paused and t.tick == T.end and target == T.end) {
+                target = 0;
+                acc = 0;
+            }
+            const steps: usize = @intFromFloat(acc * 4);
+            acc -= @as(f32, @floatFromInt(steps)) * 0.25;
+            target = @min(T.end, target + steps);
+            // Bound work per frame for a cold seek through a large fleet.
+            t.seek(@min(target, t.frontier + if (Model.thesis) @as(usize, 4800) else 160));
+            if (t.tick == T.end) paused = true;
+            charts.follow(t);
+        } else {
             charts.record(s);
+            while (acc >= 0.25) : (acc -= 0.25) {
+                s.step(0.25);
+                charts.record(s);
+            }
         }
         r.BeginDrawing();
         defer r.EndDrawing();
@@ -276,7 +326,7 @@ fn viewer(comptime Model: type) bool {
             graphs = charts.draw(s, w, h);
             continue;
         }
-        const cam = view.camera(w, h);
+        const cam = view.camera(w, h, dragging);
         r.BeginMode3D(cam);
         city.draw(s.depots[0..Model.hubs]);
         r.EndMode3D();
@@ -285,18 +335,32 @@ fn viewer(comptime Model: type) bool {
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
         label(66, 20, 24, white, "AIRSPACE");
-        label(220, 26, 14, muted, if (Model.thesis) "THESIS   /   LONDON" else "STRESS   /   LONDON");
+        _ = button(208, 16, 99, "Real time", !simulated);
+        _ = button(310, 16, 109, "Simulated", simulated);
+        if (simulated and paused and left >= 840) number(440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.tick, (t.tick % 4) * 250 });
         const sec: u32 = @intFromFloat(s.elapsed);
-        label(left - 223, 25, 15, if (paused) gold else mint, if (paused) "PAUSED" else "LIVE");
+        label(left - 223, 25, 15, if (paused) gold else mint, if (simulated and t.tick != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
         number(left - 142, 19, 24, white, "{d:0>2}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 });
-        rect(0, h - 168, left, 168, 0x0b1522);
-        if (charts.strip(left, h - 163)) graphs = true;
+        rect(0, h - 209, left, 209, 0x0b1522);
+        if (charts.strip(left, h - 204)) graphs = true;
+        if (simulated) {
+            const width = track_end - track_start;
+            const progress = @as(i32, @intCast(t.tick * @as(usize, @intCast(width)) / T.end));
+            const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / T.end));
+            rect(track_start, track_y - 2, width, 4, 0x31455b);
+            rect(track_start, track_y - 2, progress, 4, mint);
+            for (0..13) |i| rect(track_start + @divTrunc(width * @as(i32, @intCast(i)), 12), track_y - 5, 1, 10, muted);
+            r.DrawCircle(knob, track_y, 7, c(if (dragging) gold else mint));
+            const seek = target / 4;
+            number(16, track_y - 8, 15, if (dragging) gold else mint, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seek / 3600, seek / 60 % 60, seek % 60 });
+            number(left - 83, track_y - 8, 15, muted, "{d:0>2}:{d:0>2}:00", .{ T.seconds / 3600, T.seconds / 60 % 60 });
+        } else label(18, track_y - 8, 15, muted, "Real time   /   1x   /   Switch to Simulated to scrub through a separate run.");
         if (button(17, h - 50, 78, if (paused) "Play" else "Pause", false)) paused = !paused;
-        for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
+        if (simulated) for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
             if (button(106 + @as(i32, @intCast(i)) * 55, h - 50, 51, name, speed == i)) speed = i;
-        }
-        if (button(337, h - 50, 80, "Routes", routes)) routes = !routes;
-        if (button(433, h - 50, 107, "Charts   G", false)) graphs = true;
+        };
+        if (button(if (simulated) 337 else 106, h - 50, 80, "Routes", routes)) routes = !routes;
+        if (button(if (simulated) 433 else 201, h - 50, 107, "Charts   G", false)) graphs = true;
         label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
         rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
         label(30, 92, 15, gold, "Outbound");
@@ -304,6 +368,7 @@ fn viewer(comptime Model: type) bool {
         label(224, 92, 15, 0xff8585, "No fly zone");
         if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
         if (sidebar(s, left, h)) return true;
+        if (simulated) t.edited();
     }
     return false;
 }

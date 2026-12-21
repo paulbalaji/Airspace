@@ -26,12 +26,17 @@ zig build sharing -Doptimize=ReleaseFast > sharing.csv
 
 ## Explore the network
 
-The viewer opens 20 simulated minutes into the two-controller run. Press **R** to start at zero with the current settings. Policy changes affect future decisions and keep existing counters.
+**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The London timeline spans 359 minutes and the 3,000-drone timeline spans 15 minutes.
+
+**Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
 | Control | Action |
 | --- | --- |
 | Left drag, right drag, scroll | Pan, orbit, zoom |
 | Hover over an aircraft | Inspect its route, payload, charge and altitude |
+| T | Switch between real time and simulated time |
+| Left / right arrow | Move ten seconds in simulated mode |
+| Shift + left / right arrow | Step one 250 ms tick |
 | Space, L, H | Pause, toggle routes, recenter |
 | G or click a bottom chart | Open charts |
 | Sidebar | Change scheduler, demand or scenario |
