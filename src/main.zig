@@ -116,7 +116,7 @@ fn drawZones(comptime Model: type, closed: bool) void {
     r.rlEnableDepthMask();
 }
 
-fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle) void {
+fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle) void {
     const width = viewport.width;
     const height = viewport.height;
     // Keep the existing screen-space thresholds for aircraft detail.
@@ -146,7 +146,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: 
             if (d.state == .outbound) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
         }
         if (s.drones.len > 500 and span > 16) {
-            r.DrawPoly(pos, 6, 2.2, 0, tint);
+            markers.push(pos, tint);
             continue;
         }
         const next = proj.screen(d.route.next(d.target), d.altitude);
@@ -163,6 +163,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: 
         r.DrawPoly(pos, 3, 8, angle, c(0x071320));
         r.DrawPoly(pos, 3, 6, angle, tint);
     }
+    markers.draw();
     for (s.depots[0..Model.hubs], 0..) |a, i| {
         const pos = proj.screen(a, 25);
         const x: i32 = @intFromFloat(pos.x);
@@ -333,6 +334,8 @@ fn viewer(comptime Model: type) ?sim.Kind {
     };
     const t = &Store.simulated;
     const live = &Store.realtime;
+    var markers = @import("markers.zig").Batch(live.drones.len).init();
+    defer markers.deinit();
     live.* = Model.london();
     t.reset(timeline.Settings.read(live));
     t.seek(if (Model.thesis) 4800 else 600);
@@ -461,7 +464,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
             last = key;
         }
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
-        if (!hide_overlays) flights(cam, s, routes, view, viewport);
+        if (!hide_overlays) flights(&markers, cam, s, routes, view, viewport);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
