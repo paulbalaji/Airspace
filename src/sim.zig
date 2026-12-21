@@ -336,7 +336,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             // Even against a 7 m/s headwind, preserve the minimum progress
             // used to anticipate temporary closures in metro.Assignment.
             if (metro and to.distance(next) > distance - 6 * dt) return null;
-            if (!clear(from, to, events) or !clear(to, next, events)) return null;
+            // Metro's nearest-edge query already covers a short step, including
+            // wind drift. The remaining leg can still cross a restriction.
+            const short_clear = metro and wall == null and from.distance(to) < @import("repulsion.zig").influence;
+            if (!short_clear and !clear(from, to, events)) return null;
+            if (!clear(to, next, events)) return null;
             return to;
         }
 
@@ -716,4 +720,26 @@ test "opposing aircraft steer in the model, pulse, and return to their routes" {
     }
     try std.testing.expect(s.drones[0].pos.x > 70 and @abs(s.drones[0].pos.z) < 5);
     try std.testing.expect(s.elapsed - s.drones[0].pulse_start > Drone.pulse_duration);
+}
+
+test "Metro checks both the rejoin and a long turn past a temporary closure" {
+    const p = @import("scenario.zig").p;
+    const Model = Network(2, .metro);
+    const next = p(4500, -3400);
+    var pair = [_]Drone{
+        .{ .depot = 0, .state = .outbound, .pos = p(3100, -3400), .target = next },
+        .{ .depot = 0, .state = .outbound, .pos = p(3100, -3390), .target = next },
+    };
+    var field: Model.Field = undefined;
+    field.build(&pair);
+    const d = &pair[0];
+    try std.testing.expect(Model.space.nearest(d.pos, true) == null);
+    for ([_]f32{ 4, 700 }) |travel| {
+        d.route.avoid_events = false;
+        const to = Model.steer(&field, 0, d, next, travel, d.pos.distance(next), .calm, travel / speed).?;
+        try std.testing.expectEqual(travel < 32, Model.space.visible(d.pos, to, true));
+        try std.testing.expectEqual(travel >= 32, Model.space.visible(to, next, true));
+        d.route.avoid_events = true;
+        try std.testing.expect(Model.steer(&field, 0, d, next, travel, d.pos.distance(next), .calm, travel / speed) == null);
+    }
 }
