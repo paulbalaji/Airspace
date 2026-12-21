@@ -161,14 +161,14 @@ test "Metro rewind restores closure, fleet and network totals" {
     }
     t.seek(485);
     const delivered = t.state.delivered;
-    const total = t.state.revenue;
+    const stats = t.state.stats;
     try std.testing.expect(delivered > 0);
     t.seek(479);
     try std.testing.expect(!@import("metro.zig").active(t.state.elapsed, 0));
     t.seek(485);
     try std.testing.expect(@import("metro.zig").active(t.state.elapsed, 0));
     try std.testing.expectEqual(delivered, t.state.delivered);
-    try std.testing.expectEqual(total, t.state.revenue);
+    try std.testing.expectEqualDeep(stats, t.state.stats);
     var outbound: usize = 0;
     for (&t.state.drones) |*d| if (d.state == .outbound) {
         outbound += 1;

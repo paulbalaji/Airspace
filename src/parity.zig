@@ -54,7 +54,8 @@ test "matched arrivals and conservation under all six scheduling policies" {
         try testing.expectEqual(s.requested, arrivals[0] + arrivals[1]);
         try testing.expectEqual(s.requested, s.delivered + s.dropped + s.queued + outbound[0] + outbound[1]);
         try testing.expect(s.delivered > 0 and s.dropped > 0);
-        try testing.expectApproxEqAbs(s.meanDeliverySeconds(), net[8], 0.001);
+        const weighted = (a[8] * a[4] + b[8] * b[4]) / net[4];
+        try testing.expectApproxEqAbs(weighted, net[8], 0.001);
         try testing.expectApproxEqAbs(net[8], net[7] + net[9], 0.001);
         try testing.expect(net[7] > 0 and net[9] > 0);
     }
