@@ -133,6 +133,7 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
     const height = viewport.height;
     // Keep the existing screen-space thresholds for aircraft detail.
     const span = camera.fovy * @as(f32, @floatFromInt(r.GetScreenHeight())) / height;
+    const overview = s.drones.len > 500 and span > 16;
     const scale: V3 = @splat(height / (camera.fovy * 100));
     const basis = view.basis();
     const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = width / 2, .cy = viewport.y + height / 2 };
@@ -156,7 +157,9 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
                 previous = p;
             }
             routeSegment(viewport, previous, dest, tint);
-            if (d.state == .outbound and overlapsMap(viewport, dest, 6)) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
+            if (d.state == .outbound and overlapsMap(viewport, dest, 6)) {
+                if (overview) markers.destinations.push(dest, tint) else r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
+            }
         }
         if (!visible) continue;
         const mouse_dx = mouse.x - pos.x;
@@ -168,8 +171,8 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
                 nearest = distance;
             }
         }
-        if (s.drones.len > 500 and span > 16) {
-            markers.push(pos, tint);
+        if (overview) {
+            markers.drones.push(pos, tint);
             continue;
         }
         const next = proj.screen(d.route.next(d.target), d.altitude);
