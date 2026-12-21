@@ -1,0 +1,523 @@
+const economics = @import("economics.zig");
+const traffic = @import("traffic.zig");
+const std = @import("std");
+
+pub const Point = struct {
+    x: f32,
+    z: f32,
+
+    pub fn distance(a: Point, b: Point) f32 {
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        return @sqrt(dx * dx + dz * dz);
+    }
+};
+
+pub const State = enum { idle, outbound, returning, waiting, charging };
+pub const Policy = enum { fcfs, sjf, llv, split, rate, hrrn };
+
+const speed = 16; // metres per second
+const range = 16000; // metres on a full battery
+const charge_seconds = 360;
+// Thesis chapter 7, 8355.1 W in motion and £55/MWh wholesale electricity.
+pub const battery_cost: f32 = 8355.1 * (range / speed) / 3600.0 * 0.000055;
+
+pub const Weather = enum {
+    calm,
+    breeze,
+    storm,
+
+    /// Eastbound wind in metres per second.
+    pub fn wind(self: Weather) f32 {
+        return switch (self) {
+            .calm => 0,
+            .breeze => 3,
+            .storm => 7,
+        };
+    }
+
+    fn groundSpeed(self: Weather, from: Point, to: Point, distance: f32) f32 {
+        if (distance == 0) return speed;
+        return speed + self.wind() * (to.x - from.x) / distance;
+    }
+
+    fn power(self: Weather, payload: f32) f32 {
+        const factor: f32 = switch (self) {
+            .calm => 1,
+            .breeze => 1.05,
+            .storm => 1.25,
+        };
+        return factor * (1 + 0.15 * payload);
+    }
+};
+
+pub const Stats = struct {
+    delivered: u32 = 0,
+    dropped: u32 = 0,
+    wait_seconds: f32 = 0,
+    delivery_seconds: f32 = 0,
+    revenue: f32 = 0,
+    evicted_value: f32 = 0,
+    energy: f32 = 0,
+};
+
+pub const Drone = struct {
+    route: traffic.Route = .{},
+    payload: f32 = 0,
+    dispatched: f32 = 0,
+    pos: Point,
+    target: Point,
+    depot: usize,
+    battery: f32 = 1,
+    altitude: f32 = 0,
+    state: State = .idle,
+    order: Order = undefined,
+};
+
+const Order = struct {
+    tvf: economics.Tvf,
+    tier: economics.Tier,
+    package: economics.Package,
+    payload: f32,
+    destination: Point,
+    created: f32,
+    duration: f32,
+    fee: f32,
+
+    fn value(self: Order, arrival: f32) f32 {
+        return self.tvf.value(self.fee, arrival - self.created);
+    }
+
+    fn loss(self: Order, now: f32, delay: f32) f32 {
+        const arrival = now + self.duration;
+        return self.value(arrival) - self.value(arrival + delay);
+    }
+};
+
+const Queue = struct {
+    const capacity = 40;
+    // Include the incoming order in the eviction decision.
+    items: [capacity + 1]Order = undefined,
+    len: usize = 0,
+
+    fn score(self: *const Queue, index: usize, policy: Policy, now: f32) f32 {
+        const order = self.items[index];
+        switch (policy) {
+            .fcfs => return @floatFromInt(index),
+            .sjf => return order.duration,
+            .hrrn => return -(now - order.created) / @max(0.25, order.duration),
+            .rate => return -order.value(now + order.duration) / @max(0.25, 2 * order.duration),
+            .split, .llv => {
+                var lost: f32 = 0;
+                var longest: f32 = 0;
+                for (self.items[0..self.len], 0..) |other, i| {
+                    if (index == i) continue;
+                    lost += other.loss(now, order.duration);
+                    longest = @max(longest, other.duration);
+                }
+                return lost - order.loss(now, longest);
+            },
+        }
+    }
+
+    fn remove(self: *Queue, policy: Policy, now: f32, evict: bool) Order {
+        var selected: usize = 0;
+        var best = self.score(0, policy, now);
+        for (1..self.len) |i| {
+            const candidate = self.score(i, policy, now);
+            if (if (evict) candidate >= best else candidate < best) {
+                best = candidate;
+                selected = i;
+            }
+        }
+        const result = self.items[selected];
+        self.len -= 1;
+        std.mem.copyForwards(Order, self.items[selected..self.len], self.items[selected + 1 .. self.len + 1]);
+        return result;
+    }
+};
+
+pub const Sim = Fleet(60);
+pub const Thesis = Network(30, true);
+pub const policies = std.enums.values(Policy);
+pub const labels = [_][:0]const u8{ "FCFS", "SJF", "LLV", "Split", "Rate", "HRRN" };
+
+pub fn Fleet(comptime n: usize) type {
+    return Network(n, false);
+}
+
+fn Network(comptime n: usize, comptime baseline: bool) type {
+    return struct {
+        const Self = @This();
+        const plan = if (baseline) @import("airspace.zig").plan else traffic.plan;
+        pub const thesis = baseline;
+        pub const hubs = if (thesis) 2 else 5;
+        const per_hub = (n + hubs - 1) / hubs;
+        const Dock = struct {
+            busy: usize = 0,
+            head: usize = 0,
+            count: usize = 0,
+            line: [per_hub]usize = undefined,
+        };
+        next_launch: f32 = 10,
+        stats: [5]Stats = @splat(.{}),
+        docks: [5]Dock = @splat(.{}),
+        pads_per_depot: usize = (n + 29) / 30,
+        weather: Weather = .calm,
+        grid: traffic.Grid(n) = .{},
+        energy_used: f64 = 0,
+        depots: [5]Point,
+        homes: [128]Point,
+        drones: [n]Drone = undefined,
+        queues: [5]Queue = @splat(.{}),
+        elapsed: f32 = 0,
+        delivered: u32 = 0,
+        queued: usize = 0,
+        requested: u32 = 0,
+        dropped: u32 = 0,
+        revenue: f32 = 0,
+        total_seconds: f64 = 0,
+        policy: Policy = .fcfs,
+        rate: f32 = 30,
+        random: std.Random.DefaultPrng = std.Random.DefaultPrng.init(724),
+        until_next: f32 = 0,
+
+        pub fn init(depots: [5]Point, homes: [128]Point) Self {
+            var sim = Self{ .depots = depots, .homes = homes };
+            for (&sim.drones, 0..) |*drone, i| {
+                const depot = i % hubs;
+                drone.* = .{ .pos = depots[depot], .target = depots[depot], .depot = depot };
+            }
+            return sim;
+        }
+
+        pub fn london() Self {
+            const map = @import("scenario.zig");
+            var locations = map.depots;
+            if (thesis) locations[0..2].* = map.campuses;
+            var result = init(locations, map.addresses());
+            result.rate = if (thesis) 60.0 / 11.0 else n;
+            result.random = std.Random.DefaultPrng.init(42);
+            return result;
+        }
+
+        pub fn meanDeliverySeconds(self: *const Self) f32 {
+            if (self.delivered == 0) return 0;
+            return @floatCast(self.total_seconds / @as(f64, @floatFromInt(self.delivered)));
+        }
+
+        pub fn active(self: *const Self) usize {
+            var count: usize = 0;
+            for (&self.drones) |*drone| {
+                if (drone.state == .outbound or drone.state == .returning) count += 1;
+            }
+            return count;
+        }
+
+        pub fn waiting(self: *const Self) usize {
+            var count: usize = 0;
+            for (&self.docks) |*dock| count += dock.count;
+            return count;
+        }
+
+        fn request(self: *Self, destination: Point, shipment: economics.Shipment) void {
+            var depot: usize = 0;
+            var nearest = std.math.inf(f32);
+            for (self.depots[0..hubs], 0..) |point, i| {
+                const distance = if (thesis) point.distance(destination) else traffic.plan(point, destination).distance;
+                if (thesis and distance <= 250) continue;
+                if (distance < nearest) {
+                    nearest = distance;
+                    depot = i;
+                }
+            }
+            if (thesis) nearest = plan(self.depots[depot], destination).distance;
+            self.requested += 1;
+            if (!std.math.isFinite(nearest)) {
+                self.dropped += 1;
+                return;
+            }
+
+            const queue = &self.queues[depot];
+            queue.items[queue.len] = .{
+                .destination = destination,
+                .created = self.elapsed,
+                .duration = if (thesis) nearest / 10 else nearest / self.weather.groundSpeed(self.depots[depot], destination, nearest),
+                .payload = shipment.payload,
+                .fee = shipment.fee,
+                .tvf = shipment.tvf,
+                .tier = shipment.tier,
+                .package = shipment.package,
+            };
+            queue.len += 1;
+            if (queue.len > Queue.capacity) {
+                const evicted = queue.remove(self.policy, self.elapsed, true);
+                self.stats[depot].dropped += 1;
+                self.stats[depot].evicted_value += evicted.value(self.elapsed + evicted.duration) - 2 * evicted.duration * 0.000055 * 8355.1 / 3600;
+                self.dropped += 1;
+            } else self.queued += 1;
+        }
+
+        /// Advance one fixed tick. The caller controls wall-clock playback speed.
+        pub fn step(self: *Self, dt: f32) void {
+            if (dt <= 0) return;
+            self.elapsed += dt;
+            if (self.rate > 0) {
+                // Periodic thesis demand, Poisson arrivals for the stress scenario.
+                self.until_next -= dt * self.rate / 60;
+                const rng = self.random.random();
+                while (self.until_next <= 0) {
+                    const home = if (thesis) block: {
+                        while (true) {
+                            const pt = Point{ .x = 680 + (rng.float(f32) - 0.5) * 4800, .z = -400 + (rng.float(f32) - 0.5) * 3800 };
+                            if (!@import("airspace.zig").contains(pt)) break :block pt;
+                        }
+                    } else self.homes[rng.uintLessThan(usize, self.homes.len)];
+                    self.request(home, economics.Shipment.generate(rng));
+                    self.until_next += if (thesis) 1 else -@log(1 - rng.float(f32));
+                }
+            }
+
+            var launch = [_]bool{!thesis} ** hubs;
+            if (thesis and self.elapsed >= self.next_launch) {
+                launch = @splat(true);
+                self.next_launch += 10;
+            }
+            self.grid.reset();
+            for (&self.drones, 0..) |*drone, i| {
+                const dock = &self.docks[drone.depot];
+                const stats = &self.stats[drone.depot];
+                const origin = self.depots[drone.depot];
+                switch (drone.state) {
+                    .idle => {
+                        const queue = &self.queues[drone.depot];
+                        if (queue.len == 0) continue;
+                        if (thesis) {
+                            if (!launch[drone.depot]) continue;
+                            launch[drone.depot] = false;
+                        }
+                        const policy: Policy = if (self.policy == .split) (if ((i / hubs) % 2 == 0) .llv else .sjf) else self.policy;
+                        drone.order = queue.remove(policy, self.elapsed, false);
+                        self.queued -= 1;
+                        drone.target = drone.order.destination;
+                        drone.state = .outbound;
+                        drone.dispatched = self.elapsed;
+                        drone.payload = drone.order.payload;
+                        drone.route = plan(origin, drone.target);
+                    },
+                    .charging => {
+                        drone.battery = @min(1, drone.battery + dt / charge_seconds);
+                        if (drone.battery == 1) {
+                            drone.state = .idle;
+                            dock.busy -= 1;
+                        }
+                    },
+                    .waiting => {},
+                    .outbound, .returning => {
+                        const next = drone.route.next(drone.target);
+                        const distance = drone.pos.distance(next);
+                        const velocity: f32 = if (thesis) 10 else self.weather.groundSpeed(drone.pos, next, distance);
+                        const travel = @min(distance, velocity * dt);
+                        // Flight time determines energy, including slower progress into wind.
+                        const used = travel / velocity * (speed / @as(f32, range)) * (if (thesis) 1 else self.weather.power(drone.payload));
+                        drone.battery = @max(0, drone.battery - used);
+                        stats.energy += used;
+                        self.energy_used += used;
+                        if (travel < distance) {
+                            drone.pos.x += (next.x - drone.pos.x) * travel / distance;
+                            drone.pos.z += (next.z - drone.pos.z) * travel / distance;
+                        } else {
+                            drone.pos = next;
+                            if (!drone.route.advance()) {
+                                if (drone.state == .outbound) {
+                                    const duration = self.elapsed - drone.order.created;
+                                    const value = drone.order.value(self.elapsed);
+                                    stats.delivered += 1;
+                                    stats.wait_seconds += drone.dispatched - drone.order.created;
+                                    stats.delivery_seconds += duration;
+                                    stats.revenue += value;
+                                    self.delivered += 1;
+                                    self.total_seconds += duration;
+                                    self.revenue += value;
+                                    drone.state = .returning;
+                                    drone.target = origin;
+                                    drone.payload = 0;
+                                    drone.route = plan(drone.pos, origin);
+                                } else {
+                                    drone.altitude = 0;
+                                    if (thesis) {
+                                        drone.state = .idle;
+                                        drone.battery = 1;
+                                    } else if (drone.battery < 1) {
+                                        drone.state = .waiting;
+                                        dock.line[(dock.head + dock.count) % per_hub] = i;
+                                        dock.count += 1;
+                                    } else drone.state = .idle;
+                                }
+                            }
+                        }
+                    },
+                }
+                if (drone.state == .outbound or drone.state == .returning) {
+                    drone.altitude = self.grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
+                }
+            }
+            // Admit only after all arrivals and completions, preserving FIFO order.
+            for (&self.docks) |*dock| {
+                while (dock.count > 0 and dock.busy < self.pads_per_depot) {
+                    self.drones[dock.line[dock.head]].state = .charging;
+                    dock.head = (dock.head + 1) % per_hub;
+                    dock.count -= 1;
+                    dock.busy += 1;
+                }
+            }
+        }
+    };
+}
+
+const base = Point{ .x = 0, .z = 0 };
+const address = Point{ .x = 160, .z = 0 };
+
+test "delivery recorded once, then return and recharge" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    sim.rate = 0;
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    sim.step(1);
+    try std.testing.expectEqual(1, sim.active());
+    for (0..10) |_| sim.step(1);
+    try std.testing.expectEqual(1, sim.delivered);
+    try std.testing.expectEqual(11, sim.meanDeliverySeconds());
+    try std.testing.expectEqual(State.returning, sim.drones[0].state);
+    try std.testing.expectEqual(address, sim.drones[0].pos);
+    for (0..10) |_| sim.step(1);
+    try std.testing.expectEqual(State.charging, sim.drones[0].state);
+    try std.testing.expectEqual(base, sim.drones[0].pos);
+    try std.testing.expectApproxEqAbs(0.98, sim.drones[0].battery, 0.00001);
+    for (0..8) |_| sim.step(1);
+    try std.testing.expectEqual(State.idle, sim.drones[0].state);
+    try std.testing.expectEqual(1, sim.drones[0].battery);
+    try std.testing.expectEqual(1, sim.delivered);
+}
+
+test "FCFS picks oldest, SJF shortest, LLV highest avoided loss" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    sim.request(.{ .x = 320, .z = 0 }, .{ .fee = 4, .payload = 0 });
+    sim.request(address, .{ .fee = 5, .payload = 0 });
+    sim.request(.{ .x = 240, .z = 0 }, .{ .fee = 16, .payload = 0 });
+    for ([_]Policy{ .fcfs, .sjf, .llv }, [_]f32{ 4, 5, 16 }) |policy, fee| {
+        var queue = sim.queues[0];
+        try std.testing.expectEqual(fee, queue.remove(policy, 335, false).fee);
+    }
+}
+
+test "overflow retains earlier ties and admits shorter orders under SJF" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    for (0..Queue.capacity) |_| sim.request(address, .{ .fee = 4, .payload = 0 });
+    sim.request(base, .{ .fee = 5, .payload = 0 });
+    try std.testing.expectEqual(4, sim.queues[0].items[Queue.capacity - 1].fee);
+    sim.policy = .sjf;
+    sim.request(base, .{ .fee = 6, .payload = 0 });
+    try std.testing.expectEqual(6, sim.queues[0].items[Queue.capacity - 1].fee);
+    try std.testing.expectEqual(2, sim.dropped);
+    try std.testing.expectEqual(Queue.capacity, sim.queued);
+}
+
+test "seeded arrivals replay and all orders are accounted for" {
+    var a = Sim.init(@splat(base), @splat(address));
+    a.depots[3] = .{ .x = 80, .z = 0 };
+    a.rate = 90;
+    var b = a;
+    for (0..1200) |_| {
+        a.step(0.25);
+        b.step(0.25);
+    }
+    try std.testing.expect(a.delivered > 0);
+    try std.testing.expectEqual(a.revenue, b.revenue);
+    try std.testing.expectEqual(a.requested, b.requested);
+    var pending = a.queued;
+    for (a.drones) |drone| {
+        if (drone.state != .idle) try std.testing.expectEqual(3, drone.depot);
+        if (drone.state == .outbound) pending += 1;
+    }
+    try std.testing.expectEqual(@as(usize, a.requested), pending + a.delivered + a.dropped);
+}
+
+test "wind changes speed and payload raises outbound energy only" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    sim.rate = 0;
+    sim.weather = .storm;
+    sim.request(address, .{ .fee = 10, .payload = 2 });
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    sim.step(1);
+    sim.step(1);
+    try std.testing.expectEqual(23, sim.drones[0].pos.x);
+    try std.testing.expect(sim.drones[0].battery < sim.drones[5].battery);
+    for (0..6) |_| sim.step(1);
+    try std.testing.expectEqual(2, sim.delivered);
+    try std.testing.expectEqual(0, sim.drones[0].payload);
+    sim.step(1);
+    try std.testing.expectEqual(151, sim.drones[0].pos.x);
+    try std.testing.expectEqual(sim.revenue, sim.stats[0].revenue);
+    try std.testing.expectEqual(16, sim.stats[0].delivery_seconds);
+    try std.testing.expectEqual(2, sim.stats[0].wait_seconds);
+    try std.testing.expectApproxEqAbs(sim.energy_used, @as(f64, sim.stats[0].energy), 0.00001);
+}
+
+test "single charging pad admits waiting drones in arrival order" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    sim.rate = 0;
+    sim.pads_per_depot = 1;
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    for (0..21) |_| sim.step(1);
+    try std.testing.expectEqual(2, sim.waiting());
+    try std.testing.expectEqual(State.charging, sim.drones[0].state);
+    for (0..8) |_| sim.step(1);
+    try std.testing.expectEqual(1, sim.waiting());
+    try std.testing.expectEqual(State.charging, sim.drones[5].state);
+    try std.testing.expectEqual(State.waiting, sim.drones[10].state);
+    try std.testing.expectApproxEqAbs(0.98, sim.drones[10].battery, 0.00001);
+    for (0..16) |_| sim.step(1);
+    try std.testing.expectEqual(0, sim.waiting());
+    try std.testing.expectEqual(0, sim.docks[0].busy);
+    try std.testing.expectEqual(State.idle, sim.drones[10].state);
+}
+
+test "every London destination fits a round trip under worst-case wind and payload" {
+    const london = @import("scenario.zig");
+    const worst = Weather.storm;
+    const min_speed = speed - worst.wind();
+    for (london.addresses()) |home| {
+        var nearest = std.math.inf(f32);
+        var hub: Point = undefined;
+        for (london.depots) |depot| {
+            const distance = traffic.plan(depot, home).distance;
+            if (distance < nearest) {
+                nearest = distance;
+                hub = depot;
+            }
+        }
+        try std.testing.expect(std.math.isFinite(nearest));
+        const back = traffic.plan(home, hub).distance;
+        const energy = (nearest * worst.power(2.3) + back * worst.power(0)) * speed / min_speed / range;
+        try std.testing.expect(energy < 1);
+    }
+}
+
+test "rate favours revenue density, HRRN favours relative waiting time" {
+    var s = Sim.init(@splat(base), @splat(address));
+    s.request(.{ .x = 320, .z = 0 }, .{ .fee = 4, .payload = 0 });
+    s.elapsed = 90;
+    s.request(address, .{ .fee = 6, .payload = 0 });
+    var q = s.queues[0];
+    try std.testing.expectEqual(6, q.remove(.rate, 100, false).fee);
+    try std.testing.expectEqual(4, s.queues[0].remove(.hrrn, 100, false).fee);
+}
+
+test "blocked delivery is rejected before dispatch" {
+    var s = Sim.init(@splat(base), @splat(address));
+    s.request(traffic.zone.min, .{ .fee = 10, .payload = 0 });
+    try std.testing.expectEqual(1, s.dropped);
+    try std.testing.expectEqual(0, s.queued);
+}

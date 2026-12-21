@@ -1,0 +1,173 @@
+const std = @import("std");
+const ui = @import("ui.zig");
+const sim = @import("sim.zig");
+const r = @import("ray.zig").r;
+const c = @import("city.zig").color;
+const archive = @import("history.zig");
+const metrics = @import("metrics.zig");
+const scenario = @import("scenario.zig");
+const colors = [_]u32{ 0x87b6ff, 0xffbc66, 0x58edd1, 0xda99ff, 0xff7886, 0xbdda70 };
+const muted = 0x96adc1;
+const white = 0xeef4fa;
+const Sample = [10]f32;
+const Series = struct {
+    data: [archive.minutes]Sample = undefined,
+    count: usize = 0,
+    fn push(self: *Series, s: Sample) void {
+        if (self.count == self.data.len) {
+            std.mem.copyForwards(Sample, self.data[0 .. self.count - 1], self.data[1..]);
+            self.count -= 1;
+        }
+        self.data[self.count] = s;
+        self.count += 1;
+    }
+};
+const Mode = enum { live, original, replay };
+var original: [3]Series = undefined;
+var replays: [6]Series = @splat(.{});
+var sims: [6]sim.Thesis = undefined;
+var live: [6]Series = @splat(.{});
+var hub: usize = 0;
+var mode: Mode = .live;
+var page: usize = 0;
+var minute: usize = 0;
+var shown = [_]bool{true} ** 6;
+var next_sample: f32 = 0;
+
+pub fn init() void {
+    for (&original, 0..) |*line, i| {
+        line.count = 0;
+        for (0..archive.minutes) |m| line.push(archive.sample(i, m));
+    }
+    for (&sims, 0..) |*s, i| {
+        s.* = sim.Thesis.london();
+        s.policy = @enumFromInt(i);
+        replays[i].push(metrics.metrics(s, null));
+    }
+}
+pub fn reset() void {
+    for (&live) |*line| line.count = 0;
+    next_sample = 0;
+    hub = 0;
+    mode = .live;
+}
+pub fn record(s: anytype) void {
+    if (s.elapsed < next_sample) return;
+    next_sample += 10;
+    live[0].push(metrics.metrics(s, null));
+    for (0..@TypeOf(s.*).hubs) |i| live[i + 1].push(metrics.metrics(s, i));
+}
+fn f(i: anytype) f32 {
+    return @floatFromInt(i);
+}
+fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compact: bool) void {
+    const count = lines[0].count;
+    if (count == 0) return;
+    var low: f32 = 0;
+    var high: f32 = 0.01;
+    const single = lines.len == 1;
+    for (lines, 0..) |*line, i| {
+        if (!single and !shown[i]) continue;
+        for (line.data[0..count]) |row| {
+            high = @max(high, row[idx]);
+            low = @min(low, row[idx]);
+        }
+    }
+    ui.rect(x, y, w, h, 0x111f30);
+    ui.label(x + 14, y + 11, if (compact) 13 else 18, if (compact) muted else white, metrics.titles[idx]);
+    const l = x + 14;
+    const right = x + w - 15;
+    const bottom = y + h - (if (compact) @as(i32, 10) else 30);
+    const top = y + (if (compact) @as(i32, 38) else 74);
+    const dx = f(right - l) / f(@max(1, count - 1));
+    const dy = f(bottom - top) / (high - low);
+    for (0..4) |i| ui.rect(l, top + @divTrunc((bottom - top) * @as(i32, @intCast(i)), 3), right - l, 1, 0x23364a);
+    const hover = !compact and ui.inside(l, top, right - l, bottom - top);
+    const selected = if (hover) @min(count - 1, @as(usize, @intFromFloat(@round(f(r.GetMouseX() - l) / dx)))) else count - 1;
+    if (hover) ui.rect(r.GetMouseX(), top, 1, bottom - top, muted);
+    for (lines, 0..) |*line, i| {
+        if (!single and !shown[i]) continue;
+        const tint = if (single) colors[2] else colors[i];
+        var prev: r.Vector2 = undefined;
+        for (line.data[0..count], 0..) |row, j| {
+            const pt = r.Vector2{ .x = f(l) + dx * f(j), .y = f(bottom) - (row[idx] - low) * dy };
+            if (j > 0) r.DrawLineEx(prev, pt, if (single) 2.4 else 1.8, c(tint));
+            if (j == selected) r.DrawCircleV(pt, 3, c(tint));
+            prev = pt;
+        }
+        const value = line.data[selected][idx];
+        const xx = if (compact) right - 83 else l + @divTrunc((right - l) * @as(i32, @intCast(i)), @as(i32, @intCast(lines.len)));
+        const yy = if (compact) y + 8 else y + 39;
+        if (idx == 0 or idx == 1 or idx == 4) ui.number(xx, yy, 17, tint, "{d:.0}", .{value}) else ui.number(xx, yy, 17, tint, "{d:.2}", .{value});
+    }
+    if (!compact) {
+        const span = if (single) f(count - 1) / 6 else f(count - 1);
+        ui.number(l, bottom + 7, 13, muted, "{d:.1} min", .{span - f(count - 1 - selected) * (if (single) @as(f32, 1.0 / 6.0) else 1)});
+        ui.number(right - 165, bottom + 7, 13, muted, "Range  {d:.1} to {d:.1}", .{ low, high });
+    }
+}
+pub fn strip(left: i32, y: i32) bool {
+    const w = @divTrunc(left - 15, 4);
+    for ([_]usize{ 0, 4, 2, 8 }, 0..) |idx, i| {
+        const x = 5 + @as(i32, @intCast(i)) * (w + 2);
+        plot(x, y, w, 97, idx, live[0..1], true);
+        if (ui.inside(x, y, w, 97) and r.IsMouseButtonPressed(0)) {
+            page = switch (i) {
+                0, 1 => 0,
+                2 => 1,
+                else => 2,
+            };
+            mode = .live;
+            hub = 0;
+            return true;
+        }
+    }
+    return false;
+}
+pub fn draw(s: anytype, w: i32, h: i32) bool {
+    ui.rect(0, 0, w, h, 0x091421);
+    ui.label(24, 22, 25, white, "Network results");
+    inline for ([_][:0]const u8{ "Live", "Original logs", "Simulate" }, 0..) |name, i| {
+        if (ui.button(260 + 130 * i, 18, 122, name, @intFromEnum(mode) == i)) {
+            mode = @enumFromInt(i);
+            shown = @splat(true);
+        }
+    }
+    if (ui.button(w - 134, 18, 110, "Map    G", false)) return false;
+    if (mode == .replay and minute + 1 < archive.minutes) {
+        for (&sims, 0..) |*model, i| {
+            for (0..240) |_| model.step(0.25);
+            replays[i].push(metrics.metrics(model, null));
+        }
+        minute += 1;
+    }
+    const lines: []const Series = switch (mode) {
+        .original => &original,
+        .live => live[hub .. hub + 1],
+        .replay => &replays,
+    };
+    switch (mode) {
+        .live => {
+            ui.number(24, 76, 16, muted, "Current policy   {s}   /   10 s samples   /   last {d:.1} min", .{ sim.labels[@intFromEnum(s.policy)], f(lines[0].count - 1) / 6 });
+            const names = if (@TypeOf(s.*).thesis) scenario.campus_names else scenario.names;
+            if (ui.button(w - 267, 65, 243, if (hub == 0) "All hubs" else names[hub - 1], true)) hub = (hub + 1) % (names.len + 1);
+        },
+        .original => ui.label(24, 76, 16, muted, "Original SpatialOS runs   /   16 June   /   both controllers   /   359 min"),
+        .replay => ui.number(24, 76, 16, muted, "Zig   /   small London   /   identical arrivals   /   {d} of 359 min", .{minute}),
+    }
+    if (mode != .live) for (lines, 0..) |_, i| {
+        const x = 24 + @as(i32, @intCast(i)) * 100;
+        ui.rect(x, 113, 12, 12, if (shown[i]) colors[i] else 0x273447);
+        ui.label(x + 19, 110, 16, if (shown[i]) white else muted, sim.labels[i]);
+        if (ui.inside(x, 102, 92, 33) and r.IsMouseButtonPressed(0)) shown[i] = !shown[i];
+    };
+    const groups = [_][4]usize{ .{ 0, 1, 4, 2 }, .{ 2, 3, 5, 6 }, .{ 7, 8, 9, 4 } };
+    for ([_][:0]const u8{ "Load", "Profit", "Timing" }, 0..) |name, i| if (ui.button(w - 300 + @as(i32, @intCast(i)) * 93, 102, 87, name, page == i)) {
+        page = i;
+    };
+    const cw = @divTrunc(w - 58, 2);
+    const ch = @divTrunc(h - 190, 2);
+    for (groups[page], 0..) |idx, i| plot(24 + @as(i32, @intCast(i % 2)) * (cw + 10), 150 + @as(i32, @intCast(i / 2)) * (ch + 10), cw, ch, idx, lines, false);
+    ui.label(24, h - 23, 13, muted, if (mode == .live) "Hover to inspect   /   Click the hub selector to cycle sites   /   Time relative to start of visible window" else "Click a policy to toggle   /   Hover to inspect   /   Minutes from start");
+    return true;
+}

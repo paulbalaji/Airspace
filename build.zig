@@ -1,0 +1,22 @@
+const std = @import("std");
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const app = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const prefix = b.option([]const u8, "raylib", "raylib installation prefix") orelse "/opt/homebrew";
+    app.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include" }) });
+    app.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
+    app.addRPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
+    app.linkSystemLibrary("raylib", .{});
+    const exe = b.addExecutable(.{ .name = "airspace", .root_module = app });
+    b.installArtifact(exe);
+    const run = b.addRunArtifact(exe);
+    if (b.args) |args| run.addArgs(args);
+    b.step("run", "Launch Airspace").dependOn(&run.step);
+    const compare = b.addExecutable(.{ .name = "compare", .root_module = b.createModule(.{ .root_source_file = b.path("src/compare.zig"), .target = target, .optimize = optimize }) });
+    b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
+    const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
+    b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
+    const tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/parity.zig"), .target = target, .optimize = optimize }) });
+    b.step("test", "Run simulation tests").dependOn(&b.addRunArtifact(tests).step);
+}

@@ -1,0 +1,306 @@
+const std = @import("std");
+const r = @import("ray.zig").r;
+const city = @import("city.zig");
+const scenario = @import("scenario.zig");
+const sim = @import("sim.zig");
+const c = city.color;
+const v = city.v;
+const mint = 0x5ef2cf;
+const gold = 0xffba59;
+const white = 0xeef4fa;
+const muted = 0x96adc1;
+const panel = 0x101b29;
+const ui = @import("ui.zig");
+const label = ui.label;
+const number = ui.number;
+const rect = ui.rect;
+const inside = ui.inside;
+const button = ui.button;
+const charts = @import("charts.zig");
+const traffic = @import("traffic.zig");
+fn screen(camera: r.Camera3D, a: sim.Point, h: f32) r.Vector2 {
+    return r.GetWorldToScreen(v(a.x, h, a.z), camera);
+}
+fn remaining(d: sim.Drone) f32 {
+    var distance: f32 = 0;
+    var start = d.pos;
+    for (d.route.waypoints[d.route.index..d.route.len]) |turn| {
+        distance += start.distance(turn);
+        start = turn;
+    }
+    return distance + start.distance(d.target);
+}
+fn drawZone(camera: r.Camera3D, points: []const sim.Point) void {
+    const tint = c(0xff6969);
+    const wall = r.Fade(tint, 0.22);
+    for (points, 0..) |a, i| {
+        const b = points[(i + 1) % points.len];
+        const u = screen(camera, a, 0);
+        const v1 = screen(camera, b, 0);
+        const w = screen(camera, b, 100);
+        const t = screen(camera, a, 100);
+        // Project both windings for the visible faces of the boundary.
+        if (u.x < v1.x) {
+            r.DrawTriangle(u, v1, w, wall);
+            r.DrawTriangle(u, w, t, wall);
+        } else {
+            r.DrawTriangle(u, w, v1, wall);
+            r.DrawTriangle(u, t, w, wall);
+        }
+        r.DrawLineEx(u, v1, 1, r.Fade(tint, 0.5));
+        r.DrawLineEx(t, w, 1.6, r.Fade(tint, 0.88));
+        r.DrawLineEx(t, u, 1, tint);
+    }
+}
+fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
+    const Model = @TypeOf(s.*);
+    const names = if (Model.thesis) scenario.campus_names else scenario.names;
+    if (Model.thesis) {
+        for (@import("airspace.zig").zones) |polygon| drawZone(camera, polygon);
+    } else {
+        const a = traffic.zone.min;
+        const b = traffic.zone.max;
+        drawZone(camera, &.{ a, scenario.p(b.x, a.z), b, scenario.p(a.x, b.z) });
+    }
+    var hovered: ?usize = null;
+    for (&s.drones, 0..) |*d, id| {
+        if (d.state != .outbound and d.state != .returning) continue;
+        const tint = c(if (d.state == .outbound) gold else 0x8ebaff);
+        const pos = screen(camera, d.pos, d.altitude + 40);
+        if (inside(@as(i32, @intFromFloat(pos.x)) - 10, @as(i32, @intFromFloat(pos.y)) - 10, 20, 20)) hovered = id;
+        const dest = screen(camera, d.target, 40);
+        if (routes) {
+            var previous = pos;
+            for (d.route.waypoints[d.route.index..d.route.len]) |turn| {
+                const p = screen(camera, turn, 40);
+                r.DrawLineEx(previous, p, 1.4, r.Fade(tint, 0.55));
+                previous = p;
+            }
+            r.DrawLineEx(previous, dest, 1.4, r.Fade(tint, 0.55));
+            if (d.state == .outbound) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
+        }
+        if (s.drones.len > 500 and camera.fovy > 16) {
+            r.DrawCircleV(pos, 2.2, tint);
+            continue;
+        }
+        const next = screen(camera, d.route.next(d.target), d.altitude + 40);
+        const angle = std.math.atan2(next.y - pos.y, next.x - pos.x) * 180 / std.math.pi;
+        if (camera.fovy < 21) {
+            for ([_]f32{ -1, 1 }) |dx| for ([_]f32{ -1, 1 }) |dy| {
+                const rotor = r.Vector2{ .x = pos.x + dx * 9, .y = pos.y + dy * 7 };
+                r.DrawLineEx(pos, rotor, 3, c(0x08151f));
+                r.DrawCircleV(rotor, 5, c(0x08151f));
+                r.DrawRing(rotor, 3, 4.5, 0, 360, 12, tint);
+            };
+        }
+        r.DrawCircleV(pos, 10, r.Fade(tint, 0.15));
+        r.DrawPoly(pos, 3, 8, angle, c(0x071320));
+        r.DrawPoly(pos, 3, 6, angle, tint);
+    }
+    for (s.depots[0..Model.hubs], 0..) |a, i| {
+        const pos = screen(camera, a, 45);
+        const x: i32 = @intFromFloat(pos.x);
+        const y: i32 = @intFromFloat(pos.y);
+        r.DrawLine(x, y, x, y - 36, c(mint));
+        r.DrawCircle(x, y, 4, c(mint));
+        const w: i32 = 26 + @as(i32, @intCast(names[i].len)) * 8;
+        rect(x - 10, y - 57, w, 23, 0x0a2029);
+        rect(x - 10, y - 57, 3, 23, mint);
+        label(x, y - 52, 14, mint, names[i]);
+    }
+    if (hovered) |id| {
+        const d = s.drones[id];
+        const x = @min(r.GetMouseX() + 14, r.GetScreenWidth() - 535);
+        const y = @max(70, r.GetMouseY() - 85);
+        rect(x, y, 245, 96, 0x091421);
+        number(x + 10, y + 8, 17, mint, "D{d:0>2}   {s}", .{ id + 1, names[d.depot] });
+        number(x + 10, y + 31, 14, white, "{s}   {d:.0} m left", .{ @tagName(d.state), remaining(d) });
+        number(x + 10, y + 51, 14, white, "{d:.0}% power   {d:.0} m altitude", .{ d.battery * 100, d.altitude });
+        number(x + 10, y + 71, 14, white, "{d:.2} kg   /   {s}", .{ d.payload, @tagName(d.order.tier) });
+    }
+}
+const View = struct {
+    yaw: f32 = 0.28,
+    zoom: f32 = 1,
+    x: f32 = 0,
+    z: f32 = 0,
+    fn camera(self: *View, w: i32, h: i32) r.Camera3D {
+        const dx = @sin(self.yaw);
+        const dz = @cos(self.yaw);
+        const scale = @max(58 / @as(f32, @floatFromInt(w - 280)), 37 / @as(f32, @floatFromInt(h - 232))) / self.zoom;
+        if (inside(0, 66, w - 280, h - 232)) {
+            self.zoom = std.math.clamp(self.zoom * @exp(r.GetMouseWheelMove() * 0.09), 0.7, 5);
+            const delta = r.GetMouseDelta();
+            if (r.IsMouseButtonDown(1)) self.yaw += delta.x * 0.006;
+            if (r.IsMouseButtonDown(0)) {
+                self.x -= scale * (dz * delta.x + dx * delta.y * 1.35);
+                self.z -= scale * (-dx * delta.x + dz * delta.y * 1.35);
+            }
+        }
+        if (r.IsKeyPressed(r.KEY_H)) self.* = .{};
+        const x = self.x + (140 * dz + 68 * dx) * scale;
+        const z = self.z + (68 * dz - 140 * dx) * scale;
+        return .{ .position = .{ .x = x + dx * 55, .y = 61, .z = z + dz * 55 }, .target = .{ .x = x, .y = 0, .z = z }, .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
+    }
+};
+
+fn sidebar(s: anytype, left: i32, height: i32) bool {
+    const Model = @TypeOf(s.*);
+    const names = if (Model.thesis) scenario.campus_names else scenario.names;
+    const x = left + 22;
+    rect(left, 0, 280, height, panel);
+    rect(left, 0, 1, height, 0x304053);
+    label(x, 22, 13, mint, "NETWORK   /   LONDON");
+    label(x, 44, 25, white, if (Model.thesis) "Small London" else "Fleet stress test");
+    if (button(x, 85, 236, if (Model.thesis) "Switch to 3,000 drones" else "Back to thesis scenario", false)) return true;
+    label(x, 144, 13, muted, "AIRBORNE BY HUB");
+    number(x + 148, 140, 17, mint, "{d}/{d}", .{ s.active(), s.drones.len });
+    var counts = [_]i32{0} ** 5;
+    var charging: usize = 0;
+    for (&s.drones) |*d| switch (d.state) {
+        .outbound, .returning => counts[d.depot] += 1,
+        .charging => charging += 1,
+        else => {},
+    };
+    for (names, 0..) |name, i| {
+        const y = 174 + @as(i32, @intCast(i)) * 26;
+        label(x, y, 15, white, name);
+        rect(x + 125, y + 5, 70, 6, 0x2c3e51);
+        rect(x + 125, y + 5, @divTrunc(counts[i] * 70, @as(i32, s.drones.len / Model.hubs)), 6, mint);
+        number(x + 204, y, 15, white, "{d}", .{counts[i]});
+    }
+    if (Model.thesis) {
+        label(x, 245, 13, muted, "DISPATCH INTERVAL");
+        label(x, 265, 16, white, "10 s per controller");
+    }
+    number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, @import("metrics.zig").metrics(s, null)[7] });
+    rect(x, 343, 236, 1, 0x304053);
+    label(x, 364, 13, muted, "DISPATCH POLICY");
+    for (sim.labels, 0..) |name, i| {
+        if (button(x + @as(i32, @intCast(i % 3)) * 81, 389 + @as(i32, @intCast(i / 3)) * 39, 74, name, @intFromEnum(s.policy) == i)) s.policy = @enumFromInt(i);
+    }
+    label(x, 475, 15, white, switch (s.policy) {
+        .fcfs => "First come, first served",
+        .sjf => "Shortest job first",
+        .llv => "Least lost value",
+        .split => "Split fleet / LLV + SJF",
+        .rate => "Value per flight second",
+        .hrrn => "Highest response ratio next",
+    });
+    label(x, 516, 13, muted, "ORDERS PER MINUTE");
+    const step: f32 = if (Model.thesis) 60.0 / 11.0 else 500;
+    if (button(x, 540, 36, "-", false)) s.rate = @max(0, s.rate - step);
+    if (button(x + 199, 540, 36, "+", false)) s.rate = @min(step * 15, s.rate + step);
+    number(x + 85, 544, 22, white, "{d:.2}", .{s.rate});
+    if (Model.thesis) {
+        label(x, 609, 13, muted, "BASELINE   /   15 PER HUB");
+        label(x, 631, 15, white, "10 m/s    /    40 orders per queue");
+    } else {
+        if (button(x, 593, 236, switch (s.weather) {
+            .calm => "Wind   /   Calm",
+            .breeze => "Wind   /   Breeze  3 m/s",
+            .storm => "Wind   /   Storm  7 m/s",
+        }, false)) s.weather = switch (s.weather) {
+            .calm => .breeze,
+            .breeze => .storm,
+            .storm => .calm,
+        };
+        number(x, 638, 15, muted, "{d} charging    /    {d} waiting", .{ charging, s.waiting() });
+    }
+    label(x, height - 40, 14, muted, "R   Restart     /     H   Recenter");
+    return false;
+}
+
+pub fn main() void {
+    r.SetConfigFlags(r.FLAG_MSAA_4X_HINT | r.FLAG_WINDOW_RESIZABLE);
+    r.InitWindow(1380, 860, "Airspace | London delivery simulator");
+    defer r.CloseWindow();
+    defer city.deinit();
+    r.SetWindowMinSize(1050, 730);
+    r.SetTargetFPS(60);
+    ui.init();
+    charts.init();
+    while (viewer(sim.Thesis)) {
+        if (!viewer(sim.Fleet(3000))) break;
+    }
+}
+fn viewer(comptime Model: type) bool {
+    const Store = struct {
+        var instance: Model = undefined;
+    };
+    const s = &Store.instance;
+    s.* = Model.london();
+    charts.reset();
+    charts.record(s);
+    for (0..if (Model.thesis) @as(usize, 4800) else 600) |_| {
+        s.step(0.25);
+        charts.record(s);
+    }
+    var view = View{};
+    var paused = false;
+    var routes = Model.thesis;
+    var speed: usize = 1;
+    var acc: f32 = 0;
+    var graphs = false;
+    const speeds = [_]f32{ 1, 5, 20, 60 };
+    while (!r.WindowShouldClose()) {
+        const w = r.GetScreenWidth();
+        const h = r.GetScreenHeight();
+        const left = w - 280;
+        if (r.IsKeyPressed(r.KEY_SPACE)) paused = !paused;
+        if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
+        if (r.IsKeyPressed(r.KEY_G)) graphs = !graphs;
+        if (r.IsKeyPressed(r.KEY_R)) {
+            const policy = s.policy;
+            const rate = s.rate;
+            const weather = s.weather;
+            s.* = Model.london();
+            s.policy = policy;
+            s.rate = rate;
+            s.weather = weather;
+            acc = 0;
+            charts.reset();
+            charts.record(s);
+        }
+        if (!paused) acc += @min(0.25, r.GetFrameTime()) * speeds[speed];
+        while (acc >= 0.25) : (acc -= 0.25) {
+            s.step(0.25);
+            charts.record(s);
+        }
+        r.BeginDrawing();
+        defer r.EndDrawing();
+        r.ClearBackground(c(0x101b2a));
+        if (graphs) {
+            graphs = charts.draw(s, w, h);
+            continue;
+        }
+        const cam = view.camera(w, h);
+        r.BeginMode3D(cam);
+        city.draw(s.depots[0..Model.hubs]);
+        r.EndMode3D();
+        flights(cam, s, routes);
+        rect(0, 0, left, 66, 0x0b1522);
+        r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
+        r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
+        label(66, 20, 24, white, "AIRSPACE");
+        label(220, 26, 14, muted, if (Model.thesis) "THESIS   /   LONDON" else "STRESS   /   LONDON");
+        const sec: u32 = @intFromFloat(s.elapsed);
+        label(left - 223, 25, 15, if (paused) gold else mint, if (paused) "PAUSED" else "LIVE");
+        number(left - 142, 19, 24, white, "{d:0>2}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 });
+        rect(0, h - 168, left, 168, 0x0b1522);
+        if (charts.strip(left, h - 163)) graphs = true;
+        if (button(17, h - 50, 78, if (paused) "Play" else "Pause", false)) paused = !paused;
+        for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
+            if (button(106 + @as(i32, @intCast(i)) * 55, h - 50, 51, name, speed == i)) speed = i;
+        }
+        if (button(337, h - 50, 80, "Routes", routes)) routes = !routes;
+        if (button(433, h - 50, 107, "Charts   G", false)) graphs = true;
+        label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
+        rect(18, 83, 301, 33, 0x0b1522);
+        label(30, 92, 15, gold, "Outbound");
+        label(128, 92, 15, 0x8ebaff, "Returning");
+        label(224, 92, 15, 0xff8585, "No fly zone");
+        if (sidebar(s, left, h)) return true;
+    }
+    return false;
+}

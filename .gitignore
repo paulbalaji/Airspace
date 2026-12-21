@@ -1,0 +1,7 @@
+.zig-cache/
+zig-out/
+.tools/
+/airspace.png
+.DS_Store
+__pycache__/
+results.csv
