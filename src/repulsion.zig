@@ -50,9 +50,9 @@ const Force = struct {
     }
 
     fn anticipate(self: *Force, dir: Vec, miss: Vec, strength: f32) void {
-        if (strength <= @abs(self.predicted)) return;
         // Pass to starboard on an exact collision course.
-        self.predicted = if (dot(miss, right(dir)) > 0.01) -strength else strength;
+        const signed = if (dot(miss, right(dir)) > 0.01) -strength else strength;
+        self.predicted = if (strength > @abs(self.predicted)) signed else self.predicted;
     }
 };
 
@@ -91,6 +91,7 @@ pub fn Field(comptime n: usize) type {
                 if (remaining == 0) continue;
                 const cell = Cell.at(d.pos);
                 const pos = vec(d.pos);
+                var current = Force{};
                 const dir = scale(vec(next) - pos, 1 / remaining);
                 // Only earlier IDs have been inserted. Evaluate each pair once.
                 for (0..3) |i| for (0..3) |j| {
@@ -101,26 +102,26 @@ pub fn Field(comptime n: usize) type {
                         defer other = b.next;
                         const offset = b.pos - pos;
                         const d2 = dot(offset, offset);
-                        if (d2 >= cell_size * cell_size) continue;
                         const peer = &self.forces[other];
-                        force.consider(offset, d2);
+                        current.consider(offset, d2);
                         peer.consider(-offset, d2);
 
                         const relative = dir - b.dir;
                         const rate = dot(relative, relative);
                         const closing = dot(offset, relative);
-                        // Make one decision for the collision cone. Clamping
-                        // rate below the cutoff only affects rejected candidates.
+                        // Fold the range test into the collision cone. A distant
+                        // alias is already too far to be a nearest neighbour.
                         const along = closing / @max(rate, 0.01);
                         const miss = offset - scale(relative, along);
                         const gap2 = dot(miss, miss);
-                        const valid = @Vector(4, f32){ if (rate >= 0.01) 1 else 0, closing, rate * @min(lookahead, remaining, b.remaining), clearance * clearance };
-                        if (!@reduce(.And, valid > @Vector(4, f32){ 0, 0, closing, gap2 })) continue;
+                        const valid = @Vector(4, f32){ if (rate >= 0.01) cell_size * cell_size else 0, closing, rate * @min(lookahead, remaining, b.remaining), clearance * clearance };
+                        if (!@reduce(.And, valid > @Vector(4, f32){ d2, 0, closing, gap2 })) continue;
                         const strength = 1.8 * smooth(1 - along / lookahead) * smooth(along / 8) * smooth(1 - gap2 / (clearance * clearance));
-                        force.anticipate(dir, miss, strength);
+                        current.anticipate(dir, miss, strength);
                         peer.anticipate(b.dir, -miss, strength);
                     }
                 };
+                force.* = current;
                 const head = &heads[cell.hash()];
                 tracks[id] = .{ .pos = pos, .dir = dir, .remaining = remaining, .next = head.* };
                 head.* = @intCast(id);
