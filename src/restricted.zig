@@ -27,6 +27,8 @@ pub const zones = [_][]const Point{
 const planner = @import("visibility.zig").Planner(&zones, 100);
 pub const contains = planner.contains;
 pub const plan = planner.plan;
+pub const visible = planner.visible;
+pub const nearest = planner.nearest;
 test "visibility graph is connected" {
     try planner.check(false);
 }
@@ -37,12 +39,12 @@ test "expanded London homes are reachable from an unrestricted depot" {
     var worst: f32 = 0;
     for (scenario.metroAddresses()) |home| {
         try std.testing.expect(!contains(home));
-        var nearest = std.math.inf(f32);
+        var shortest = std.math.inf(f32);
         for (scenario.metro_depots) |hub| {
-            if (hub.distance(home) >= nearest) continue;
+            if (hub.distance(home) >= shortest) continue;
             var route = plan(hub, home);
-            if (route.distance >= nearest) continue;
-            nearest = route.distance;
+            if (route.distance >= shortest) continue;
+            shortest = route.distance;
             var current = hub;
             while (true) {
                 const next = route.next(home);
@@ -51,7 +53,7 @@ test "expanded London homes are reachable from an unrestricted depot" {
                 if (!route.advance()) break;
             }
         }
-        worst = @max(worst, nearest);
+        worst = @max(worst, shortest);
     }
     try std.testing.expect(worst <= 2700);
 }
