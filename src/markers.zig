@@ -5,12 +5,21 @@ const stride = @sizeOf(Marker);
 pub fn Batch(comptime capacity: usize) type {
     return struct {
         const Self = @This();
+        const List = struct {
+            data: [capacity]Marker = undefined,
+            len: usize = 0,
+
+            pub fn push(self: *List, pos: r.Vector2, tint: r.Color) void {
+                self.data[self.len] = .{ .centre = pos, .colour = tint };
+                self.len += 1;
+            }
+        };
         shader: u32,
         projection: i32,
         vao: u32,
         buffer: u32,
-        data: [capacity]Marker = undefined,
-        len: usize = 0,
+        drones: List = .{},
+        destinations: List = .{},
 
         pub fn init() Self {
             const shader = r.rlLoadShaderProgram(@embedFile("markers.vert"), @embedFile("markers.frag"));
@@ -33,21 +42,23 @@ pub fn Batch(comptime capacity: usize) type {
             r.rlUnloadVertexBuffer(self.buffer);
             r.rlUnloadShaderProgram(self.shader);
         }
-        pub fn push(self: *Self, pos: r.Vector2, tint: r.Color) void {
-            self.data[self.len] = .{ .centre = pos, .colour = tint };
-            self.len += 1;
+        fn drawList(self: *Self, list: *List, first: c_int, vertices: c_int) void {
+            if (list.len == 0) return;
+            r.rlUpdateVertexBuffer(self.buffer, &list.data, @intCast(list.len * stride), 0);
+            r.rlDrawVertexArrayInstanced(first, vertices, @intCast(list.len));
+            list.len = 0;
         }
+
         pub fn draw(self: *Self) void {
-            if (self.len == 0) return;
+            if (self.drones.len == 0 and self.destinations.len == 0) return;
             r.rlDrawRenderBatchActive();
-            r.rlUpdateVertexBuffer(self.buffer, &self.data, @intCast(self.len * stride), 0);
             r.rlEnableShader(self.shader);
             r.rlSetUniformMatrix(self.projection, r.rlGetMatrixProjection());
             _ = r.rlEnableVertexArray(self.vao);
-            r.rlDrawVertexArrayInstanced(0, 12, @intCast(self.len));
+            self.drawList(&self.destinations, 12, 14 * 6);
+            self.drawList(&self.drones, 0, 12);
             r.rlDisableVertexArray();
             r.rlDisableShader();
-            self.len = 0;
         }
     };
 }
