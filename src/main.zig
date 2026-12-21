@@ -65,7 +65,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
     var hovered: ?usize = null;
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
-        const tint = c(if (d.state == .outbound) gold else 0x8ebaff);
+        const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
         const pos = screen(camera, d.pos, d.altitude + 40);
         if (inside(@as(i32, @intFromFloat(pos.x)) - 10, @as(i32, @intFromFloat(pos.y)) - 10, 20, 20)) hovered = id;
         const dest = screen(camera, d.target, 40);
@@ -170,8 +170,8 @@ fn sidebar(s: anytype, left: i32, height: i32) bool {
         number(x + 204, y, 15, white, "{d}", .{counts[i]});
     }
     if (Model.thesis) {
-        label(x, 245, 13, muted, "DISPATCH INTERVAL");
-        label(x, 265, 16, white, "10 s per controller");
+        if (button(x, 232, 236, if (s.sharing) "Share overflow   /   On" else "Share overflow   /   Off", s.sharing)) s.sharing = !s.sharing;
+        number(x, 277, 15, muted, "{d} transferred   /   {d} delivered", .{ s.transfers, s.transferred_deliveries });
     }
     number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, @import("metrics.zig").metrics(s, null)[7] });
     rect(x, 343, 236, 1, 0x304053);
@@ -254,10 +254,12 @@ fn viewer(comptime Model: type) bool {
             const policy = s.policy;
             const rate = s.rate;
             const weather = s.weather;
+            const sharing = s.sharing;
             s.* = Model.london();
             s.policy = policy;
             s.rate = rate;
             s.weather = weather;
+            s.sharing = sharing;
             acc = 0;
             charts.reset();
             charts.record(s);
@@ -296,10 +298,11 @@ fn viewer(comptime Model: type) bool {
         if (button(337, h - 50, 80, "Routes", routes)) routes = !routes;
         if (button(433, h - 50, 107, "Charts   G", false)) graphs = true;
         label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
-        rect(18, 83, 301, 33, 0x0b1522);
+        rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
         label(30, 92, 15, gold, "Outbound");
         label(128, 92, 15, 0x8ebaff, "Returning");
         label(224, 92, 15, 0xff8585, "No fly zone");
+        if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
         if (sidebar(s, left, h)) return true;
     }
     return false;

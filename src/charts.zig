@@ -39,9 +39,15 @@ pub fn init() void {
         line.count = 0;
         for (0..archive.minutes) |m| line.push(archive.sample(i, m));
     }
+    startReplay(false);
+}
+fn startReplay(sharing: bool) void {
+    minute = 0;
     for (&sims, 0..) |*s, i| {
+        replays[i].count = 0;
         s.* = sim.Thesis.london();
         s.policy = @enumFromInt(i);
+        s.sharing = sharing;
         replays[i].push(metrics.metrics(s, null));
     }
 }
@@ -134,6 +140,7 @@ pub fn draw(s: anytype, w: i32, h: i32) bool {
         }
     }
     if (ui.button(w - 134, 18, 110, "Map    G", false)) return false;
+    if (mode == .replay and ui.button(w - 267, 65, 243, if (sims[0].sharing) "Share overflow   /   On" else "Share overflow   /   Off", sims[0].sharing)) startReplay(!sims[0].sharing);
     if (mode == .replay and minute + 1 < archive.minutes) {
         for (&sims, 0..) |*model, i| {
             for (0..240) |_| model.step(0.25);

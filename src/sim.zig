@@ -81,6 +81,7 @@ const Order = struct {
     payload: f32,
     destination: Point,
     created: f32,
+    transferred: bool = false,
     duration: f32,
     fee: f32,
 
@@ -174,6 +175,9 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
         delivered: u32 = 0,
         queued: usize = 0,
         requested: u32 = 0,
+        sharing: bool = false,
+        transfers: u32 = 0,
+        transferred_deliveries: u32 = 0,
         dropped: u32 = 0,
         revenue: f32 = 0,
         total_seconds: f64 = 0,
@@ -220,6 +224,28 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
             return count;
         }
 
+        // Only the two-campus experiment shares orders. An accepting campus
+        // gets no extra dispatch slot and the original fee clock keeps running.
+        fn transfer(self: *Self, from: usize, order: Order) bool {
+            const to = 1 - from;
+            const queue = &self.queues[to];
+            if (order.transferred or queue.len != 0 or self.depots[to].distance(order.destination) <= 250) return false;
+            for (&self.drones) |*d| {
+                if (d.depot == to and d.state == .idle) break;
+            } else return false;
+            const duration = plan(self.depots[to], order.destination).distance / 10;
+            if (!std.math.isFinite(duration)) return false;
+            const arrival = @max(self.elapsed, self.next_launch) + duration;
+            if (order.value(arrival) <= duration * 2 * battery_cost * speed / range) return false;
+            queue.items[0] = order;
+            queue.items[0].duration = duration;
+            queue.items[0].transferred = true;
+            queue.len = 1;
+            self.queued += 1;
+            self.transfers += 1;
+            return true;
+        }
+
         fn request(self: *Self, destination: Point, shipment: economics.Shipment) void {
             var depot: usize = 0;
             var nearest = std.math.inf(f32);
@@ -252,6 +278,7 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
             queue.len += 1;
             if (queue.len > Queue.capacity) {
                 const evicted = queue.remove(self.policy, self.elapsed, true);
+                if (thesis and self.sharing and self.transfer(depot, evicted)) return;
                 self.stats[depot].dropped += 1;
                 self.stats[depot].evicted_value += evicted.value(self.elapsed + evicted.duration) - 2 * evicted.duration * 0.000055 * 8355.1 / 3600;
                 self.dropped += 1;
@@ -337,6 +364,7 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
                                     stats.delivery_seconds += duration;
                                     stats.revenue += value;
                                     self.delivered += 1;
+                                    if (drone.order.transferred) self.transferred_deliveries += 1;
                                     self.total_seconds += duration;
                                     self.revenue += value;
                                     drone.state = .returning;
@@ -520,4 +548,43 @@ test "blocked delivery is rejected before dispatch" {
     s.request(traffic.zone.min, .{ .fee = 10, .payload = 0 });
     try std.testing.expectEqual(1, s.dropped);
     try std.testing.expectEqual(0, s.queued);
+}
+
+test "overflow changes campus once, keeps age, and counts against normal launch slots" {
+    var s = Thesis.london();
+    s.sharing = true;
+    s.rate = 0;
+    const home = Point{ .x = 900, .z = -1700 };
+    for (0..Queue.capacity) |_| s.request(home, .{ .fee = 5, .payload = 1 });
+    s.elapsed = 5;
+    s.request(home, .{ .fee = 6, .payload = 1 });
+    try std.testing.expectEqual(41, s.queued);
+    try std.testing.expectEqual(1, s.transfers);
+    const shared = s.queues[1].items[0];
+    try std.testing.expectEqual(5, shared.created);
+    try std.testing.expect(shared.duration > s.queues[0].items[0].duration);
+    s.request(home, .{ .fee = 7, .payload = 1 });
+    try std.testing.expectEqual(1, s.dropped);
+    for (0..20) |_| s.step(0.25);
+    try std.testing.expectEqual(2, s.active());
+    try std.testing.expect(s.drones[1].order.transferred);
+    for (0..2000) |_| s.step(0.25);
+    try std.testing.expectEqual(1, s.transferred_deliveries);
+    try std.testing.expectEqual(5, s.stats[1].wait_seconds);
+}
+
+test "sharing needs idle aircraft, a viable fee and an eligible destination" {
+    var s = Thesis.london();
+    const home = Point{ .x = 900, .z = -1700 };
+    s.request(home, .{ .fee = 5, .payload = 1 });
+    var order = s.queues[0].items[0];
+    order.transferred = true;
+    try std.testing.expect(!s.transfer(0, order));
+    order.transferred = false;
+    s.elapsed = 3600;
+    try std.testing.expect(!s.transfer(0, order));
+    s.elapsed = 0;
+    for (&s.drones) |*d| d.state = .returning;
+    try std.testing.expect(!s.transfer(0, order));
+    try std.testing.expectEqual(0, s.transfers);
 }

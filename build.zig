@@ -15,6 +15,8 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Launch Airspace").dependOn(&run.step);
     const compare = b.addExecutable(.{ .name = "compare", .root_module = b.createModule(.{ .root_source_file = b.path("src/compare.zig"), .target = target, .optimize = optimize }) });
     b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
+    const sharing = b.addExecutable(.{ .name = "sharing", .root_module = b.createModule(.{ .root_source_file = b.path("src/sharing.zig"), .target = target, .optimize = optimize }) });
+    b.step("sharing", "Measure shared dispatch across five paired seeds").dependOn(&b.addRunArtifact(sharing).step);
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
     b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
     const tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/parity.zig"), .target = target, .optimize = optimize }) });

@@ -33,7 +33,7 @@ LLV uses each delayed order's own fee and value function for both terms. The [Un
 
 Rate adapts the [rate-greedy rule for jobs with decaying value](https://arxiv.org/abs/1606.04136). [Highest response ratio next](https://research.dahahm.de/assets/opsys-ws23-08.pdf#page=69) tests whether ageing helps longer trips. Both scan the queue once. LLV considers pairs. These are heuristics for this workload.
 
-The next useful comparisons are a deadline-aware score for sharp fee changes and [cross-controller assignment](https://arxiv.org/abs/2106.04493) when adjacent hubs have different backlogs. Earliest deadline alone ties FCFS here because every fee expires after one hour. Before selecting a policy, compare multiple seeds and check rejection by distance and priority.
+The [overflow experiment](../README.md#can-south-bank-help-city-university) only moves an order at eviction. A next comparison could use [cross-controller assignment](https://arxiv.org/abs/2106.04493) before either queue fills. Earliest deadline alone ties FCFS here because every fee expires after one hour. Before selecting a policy, compare multiple seeds and check rejection by distance and priority.
 
 ## Fleet stress scenario
 

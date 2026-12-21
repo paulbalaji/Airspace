@@ -5,3 +5,4 @@ zig-out/
 .DS_Store
 __pycache__/
 results.csv
+/sharing.csv

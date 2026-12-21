@@ -21,6 +21,7 @@ With Zig 0.16.0 already on PATH, skip the Python and export steps. Headless comm
 zig build test --summary all
 zig build compare -Doptimize=ReleaseFast > results.csv
 zig build bench -Doptimize=ReleaseFast
+zig build sharing -Doptimize=ReleaseFast > sharing.csv
 ```
 
 ## Explore the network
@@ -62,6 +63,25 @@ In the [sample Zig run](docs/comparison.csv), SJF completed the most orders. Rat
 | HRRN | 1,702 | 207 | 586.80 | 4,207.93 |
 
 Each row uses 1,959 requests, seed 42 and the same 30 aircraft. The CSV also includes triple demand and per-controller results. See [model assumptions and scheduler research](docs/model.md) for the differences from the dissertation.
+
+## Can South Bank help City University?
+
+Switch on **Share overflow** in Small London to let a controller hand off an order it would otherwise drop. Shared outbound flights appear in mint. Press **R** to start a fresh run with sharing enabled. The independent **Simulate** tab has its own switch that restarts all six policies. Sharing defaults to off, preserving the [v0.1.0 baseline](https://github.com/paulbalaji/drone-sim-zig/releases/tag/v0.1.0).
+
+The receiving campus must have an empty queue, an idle aircraft and a route longer than the 250 m minimum in straight-line distance. Expected revenue at the earliest scheduled delivery must cover round-trip electricity. Transfers keep their original age and cannot move again. This assumes either campus can supply the package.
+
+The [paired experiment](docs/sharing.csv) uses seeds 42 through 46, 359 minutes per run and identical arrivals within each pair. These are five-run means at normal demand, 1,959 requests per run.
+
+| Policy | Local deliveries | Shared deliveries | Local profit (GBP) | Shared profit (GBP) | Local mean time (s) | Shared mean time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FCFS | 1,697.8 | 1,791.6 | 4,198.21 | 4,429.31 | 595.01 | 593.18 |
+| SJF | 1,794.4 | 1,840.8 | 4,619.42 | 4,713.83 | 263.56 | 289.62 |
+| LLV | 1,773.4 | 1,842.4 | 4,643.03 | 4,800.67 | 497.90 | 512.07 |
+| Split | 1,783.2 | 1,851.4 | 4,668.40 | 4,822.64 | 352.47 | 371.61 |
+| Rate | 1,754.8 | 1,782.8 | 4,891.39 | 4,894.79 | 213.51 | 258.56 |
+| HRRN | 1,707.8 | 1,797.0 | 4,228.31 | 4,442.88 | 583.00 | 581.79 |
+
+Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 3.40 per run while mean delivery time rose by 45 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
 
 ## Stress test
 
