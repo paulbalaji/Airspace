@@ -116,6 +116,18 @@ fn drawZones(comptime Model: type, closed: bool) void {
     r.rlEnableDepthMask();
 }
 
+fn overlapsMap(view: r.Rectangle, p: r.Vector2, radius: f32) bool {
+    return p.x >= view.x - radius and p.x <= view.x + view.width + radius and p.y >= view.y - radius and p.y <= view.y + view.height + radius;
+}
+
+fn routeSegment(view: r.Rectangle, a: r.Vector2, b: r.Vector2, tint: r.Color) void {
+    // Only reject segments outside the same edge. Two offscreen endpoints
+    // can still straddle the viewport. Leave a pixel for the 1.4 px stroke.
+    if (@max(a.x, b.x) < view.x - 1 or @min(a.x, b.x) > view.x + view.width + 1 or
+        @max(a.y, b.y) < view.y - 1 or @min(a.y, b.y) > view.y + view.height + 1) return;
+    r.DrawLineEx(a, b, 1.4, r.Fade(tint, 0.55));
+}
+
 fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle) void {
     const width = viewport.width;
     const height = viewport.height;
@@ -128,22 +140,33 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
     const Model = @TypeOf(s.*);
     const names = Model.names;
     var hovered: ?usize = null;
+    var nearest = std.math.inf(f32);
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
-        const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
         const pos = proj.screen(d.pos, d.altitude);
-        if (!routes and (pos.x < -20 or pos.x > width + 20 or pos.y < viewport.y - 20 or pos.y > viewport.y + height + 20)) continue;
-        if (@abs(mouse.x - pos.x) < 10 and @abs(mouse.y - pos.y) < 10) hovered = id;
+        const visible = overlapsMap(viewport, pos, 20);
+        if (!routes and !visible) continue;
+        const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
         if (routes) {
             const dest = proj.screen(d.target, d.altitude);
             var previous = pos;
             for (d.route.waypoints[d.route.index..d.route.len]) |turn| {
                 const p = proj.screen(turn, d.altitude);
-                r.DrawLineEx(previous, p, 1.4, r.Fade(tint, 0.55));
+                routeSegment(viewport, previous, p, tint);
                 previous = p;
             }
-            r.DrawLineEx(previous, dest, 1.4, r.Fade(tint, 0.55));
-            if (d.state == .outbound) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
+            routeSegment(viewport, previous, dest, tint);
+            if (d.state == .outbound and overlapsMap(viewport, dest, 6)) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
+        }
+        if (!visible) continue;
+        const mouse_dx = mouse.x - pos.x;
+        const mouse_dy = mouse.y - pos.y;
+        if (@abs(mouse_dx) < 10 and @abs(mouse_dy) < 10) {
+            const distance = mouse_dx * mouse_dx + mouse_dy * mouse_dy;
+            if (distance <= nearest) {
+                hovered = id;
+                nearest = distance;
+            }
         }
         if (s.drones.len > 500 and span > 16) {
             markers.push(pos, tint);
