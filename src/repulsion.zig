@@ -56,6 +56,9 @@ const Force = struct {
     }
 };
 
+const macos = @import("builtin").os.tag == .macos;
+extern "c" fn dispatch_apply_f(iterations: usize, queue: ?*anyopaque, context: *anyopaque, work: *const fn (*anyopaque, usize) callconv(.c) void) void;
+
 pub fn Field(comptime n: usize) type {
     const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(16, 2 * n));
     const Index = std.math.IntFittingRange(0, n);
@@ -80,51 +83,125 @@ pub fn Field(comptime n: usize) type {
     return struct {
         forces: [n]Force,
 
-        pub fn build(self: *@This(), drones: *const [n]sim.Drone) void {
-            var heads: [buckets]Index = @splat(n);
-            var tracks: [n]Track = undefined;
-            for (drones, &self.forces, 0..) |*d, *force, id| {
-                force.* = .{};
-                if (d.state != .outbound and d.state != .returning) continue;
-                const next = d.route.next(d.target);
-                const remaining = d.pos.distance(next);
-                if (remaining == 0) continue;
-                const cell = Cell.at(d.pos);
-                const pos = vec(d.pos);
-                var current = Force{};
-                const dir = scale(vec(next) - pos, 1 / remaining);
-                // Only earlier IDs have been inserted. Evaluate each pair once.
-                for (0..3) |i| for (0..3) |j| {
-                    const near = Cell{ .x = cell.x + @as(i32, @intCast(i)) - 1, .z = cell.z + @as(i32, @intCast(j)) - 1 };
-                    var other = heads[near.hash()];
-                    while (other != n) {
-                        const b = &tracks[other];
-                        defer other = b.next;
-                        const offset = b.pos - pos;
-                        const d2 = dot(offset, offset);
-                        const peer = &self.forces[other];
-                        current.consider(offset, d2);
-                        peer.consider(-offset, d2);
+        const Batch = struct {
+            tracks: [n]Track = undefined,
+            previous: [n][9]Index = undefined,
+            ids: [n]Index = undefined,
+            count: usize = 0,
 
-                        const relative = dir - b.dir;
-                        const rate = dot(relative, relative);
-                        const closing = dot(offset, relative);
-                        // Fold the range test into the collision cone. A distant
-                        // alias is already too far to be a nearest neighbour.
-                        const along = closing / @max(rate, 0.01);
-                        const miss = offset - scale(relative, along);
-                        const gap2 = dot(miss, miss);
-                        const valid = @Vector(4, f32){ if (rate >= 0.01) cell_size * cell_size else 0, closing, rate * @min(lookahead, remaining, b.remaining), clearance * clearance };
-                        if (!@reduce(.And, valid > @Vector(4, f32){ d2, 0, closing, gap2 })) continue;
-                        const strength = 1.8 * smooth(1 - along / lookahead) * smooth(along / 8) * smooth(1 - gap2 / (clearance * clearance));
-                        current.anticipate(dir, miss, strength);
-                        peer.anticipate(b.dir, -miss, strength);
+            fn collect(self: *@This(), drones: *const [n]sim.Drone) void {
+                var heads: [buckets]Index = @splat(n);
+                for (drones, 0..) |*d, id| {
+                    if (d.state != .outbound and d.state != .returning) continue;
+                    const next = d.route.next(d.target);
+                    const remaining = d.pos.distance(next);
+                    if (remaining == 0) continue;
+                    const cell = Cell.at(d.pos);
+                    const pos = vec(d.pos);
+                    const dir = scale(vec(next) - pos, 1 / remaining);
+                    // Snapshot the nine list heads before inserting this track.
+                    // Each pair belongs to its later ID, independent of scheduling.
+                    const k = self.count;
+                    for (0..3) |i| for (0..3) |j| {
+                        const near = Cell{ .x = cell.x + @as(i32, @intCast(i)) - 1, .z = cell.z + @as(i32, @intCast(j)) - 1 };
+                        self.previous[k][3 * i + j] = heads[near.hash()];
+                    };
+                    const head = &heads[cell.hash()];
+                    self.tracks[k] = .{ .pos = pos, .dir = dir, .remaining = remaining, .next = head.* };
+                    head.* = @intCast(k);
+                    self.ids[k] = @intCast(id);
+                    self.count += 1;
+                }
+            }
+
+            fn scan(self: *const @This(), forces: *[n]Force, start: usize, end: usize) void {
+                @memset(forces[0..self.count], .{});
+                for (start..end) |k| {
+                    const pos = self.tracks[k].pos;
+                    const dir = self.tracks[k].dir;
+                    const remaining = self.tracks[k].remaining;
+                    var current = Force{};
+                    for (self.previous[k]) |first| {
+                        var other = first;
+                        while (other != n) {
+                            const b = &self.tracks[other];
+                            defer other = b.next;
+                            const offset = b.pos - pos;
+                            const d2 = dot(offset, offset);
+                            const peer = &forces[other];
+                            current.consider(offset, d2);
+                            peer.consider(-offset, d2);
+
+                            const relative = dir - b.dir;
+                            const rate = dot(relative, relative);
+                            const closing = dot(offset, relative);
+                            // Fold the range test into the collision cone. A distant
+                            // alias is already too far to be a nearest neighbour.
+                            const along = closing / @max(rate, 0.01);
+                            const miss = offset - scale(relative, along);
+                            const gap2 = dot(miss, miss);
+                            const valid = @Vector(4, f32){ if (rate >= 0.01) cell_size * cell_size else 0, closing, rate * @min(lookahead, remaining, b.remaining), clearance * clearance };
+                            if (!@reduce(.And, valid > @Vector(4, f32){ d2, 0, closing, gap2 })) continue;
+                            const strength = 1.8 * smooth(1 - along / lookahead) * smooth(along / 8) * smooth(1 - gap2 / (clearance * clearance));
+                            current.anticipate(dir, miss, strength);
+                            peer.anticipate(b.dir, -miss, strength);
+                        }
                     }
-                };
-                force.* = current;
-                const head = &heads[cell.hash()];
-                tracks[id] = .{ .pos = pos, .dir = dir, .remaining = remaining, .next = head.* };
-                head.* = @intCast(id);
+                    forces[k] = current;
+                }
+            }
+        };
+
+        const Job = struct {
+            const lanes = 4;
+            batch: *const Batch,
+            parts: [lanes][n]Force = undefined,
+
+            // The number of possible pairs grows quadratically with the prefix.
+            fn boundary(self: *const @This(), i: usize) usize {
+                const fraction = @sqrt(@as(f32, @floatFromInt(i)) / lanes);
+                return @intFromFloat(fraction * @as(f32, @floatFromInt(self.batch.count)));
+            }
+
+            fn run(context: *anyopaque, i: usize) callconv(.c) void {
+                const job: *@This() = @ptrCast(@alignCast(context));
+                job.batch.scan(&job.parts[i], job.boundary(i), job.boundary(i + 1));
+            }
+
+            fn parallel(self: *@This(), forces: *[n]Force) void {
+                // dispatch_apply_f joins before returning. Workers only write their own part.
+                if (macos) {
+                    dispatch_apply_f(lanes, null, self, run);
+                } else {
+                    // Exercise the same partitions in headless tests.
+                    for (0..lanes) |i| run(self, i);
+                }
+                for (self.batch.ids[0..self.batch.count], 0..) |id, k| {
+                    var best = self.parts[0][k];
+                    // Strict comparisons in range order preserve the first hit on ties.
+                    inline for (1..lanes) |i| {
+                        const other = self.parts[i][k];
+                        best.nearest = if (other.distance2 < best.distance2) other.nearest else best.nearest;
+                        best.distance2 = @min(best.distance2, other.distance2);
+                        best.predicted = if (@abs(other.predicted) > @abs(best.predicted)) other.predicted else best.predicted;
+                    }
+                    forces[id] = best;
+                }
+            }
+        };
+
+        pub fn build(self: *@This(), drones: *const [n]sim.Drone) void {
+            var batch = Batch{};
+            batch.collect(drones);
+            @memset(&self.forces, .{});
+            // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
+            if (macos and n >= 768 and batch.count >= 768) {
+                var job = Job{ .batch = &batch };
+                job.parallel(&self.forces);
+            } else {
+                var compact: [n]Force = undefined;
+                batch.scan(&compact, 0, batch.count);
+                for (batch.ids[0..batch.count], 0..) |id, k| self.forces[id] = compact[k];
             }
         }
 
@@ -207,4 +284,28 @@ test "near-parallel traffic and walls exert the same bounded repulsion" {
     const close = field.steer(0, first.pos, first.target, 4, p(0, 0.5)).?;
     try std.testing.expect(close.x > 2.8 and close.z < 0);
     try std.testing.expect(field.steer(0, first.pos, first.target, 4, p(0, 32)) == null);
+}
+
+test "partitioned forces preserve single-scan ties across ranges" {
+    const n = 19;
+    const F = Field(n);
+    var drones: [n]sim.Drone = undefined;
+    for (&drones, 0..) |*d, i| {
+        const x: f32 = @floatFromInt(i * 400);
+        d.* = drone(p(x, -1), p(x + 100, -1));
+    }
+    drones[1].state = .idle;
+    drones[3].target = drones[3].pos;
+    drones[8] = drone(p(24, 4), p(-100, 4));
+    drones[18] = drone(p(24, -6), p(-100, -6));
+    var batch = F.Batch{};
+    batch.collect(&drones);
+    var job = F.Job{ .batch = &batch };
+    var parallel: [n]Force = @splat(.{});
+    job.parallel(&parallel);
+    var serial: F = undefined;
+    serial.build(&drones);
+    try std.testing.expectEqualDeep(serial.forces, parallel);
+    try std.testing.expectEqual(Vec{ 24, 5 }, parallel[0].nearest);
+    try std.testing.expect(parallel[0].predicted < 0);
 }

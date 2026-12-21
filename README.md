@@ -139,9 +139,11 @@ The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 6
 | Fleet | Mean airborne (rounded down) | Wall time for 300 simulated seconds (ms) | Time per tick (µs) |
 | ---: | ---: | ---: | ---: |
 | 60 | 27 | 1.24 | 1.03 |
-| 1,000 | 477 | 49.82 | 41.51 |
-| 3,000 | 1,386 | 254.61 | 212.18 |
-| 6,000 | 2,777 | 762.45 | 635.38 |
+| 1,000 | 477 | 42.15 | 35.13 |
+| 3,000 | 1,386 | 128.91 | 107.42 |
+| 6,000 | 2,777 | 289.07 | 240.89 |
+
+On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 768 moving aircraft. Each range reads the same snapshot of nearby traffic. Results merge in drone ID order so equal threats resolve the same way as in the serial scan. Smaller loads and other platforms use the serial scan.
 
 ## Origins and licensing
 
