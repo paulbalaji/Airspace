@@ -34,6 +34,9 @@ pub fn Timeline(comptime Model: type) type {
         tick: usize,
         frontier: usize,
         checkpoints: [end / interval + 1]Model,
+        // Retain the preceding chart sample and a closer point for fine
+        // backward steps. Extending the frontier skips both copies.
+        recent: [2]struct { tick: usize, state: Model },
         controls: [end + 1]Settings,
         samples: [end / sample_ticks + 1][Model.hubs + 1]metrics.Sample,
 
@@ -42,6 +45,7 @@ pub fn Timeline(comptime Model: type) type {
             self.tick = 0;
             self.frontier = 0;
             settings.apply(&self.state);
+            for (&self.recent) |*mark| mark.tick = 0;
             self.controls[0] = settings;
             self.checkpoints[0] = self.state;
             self.sample();
@@ -53,14 +57,22 @@ pub fn Timeline(comptime Model: type) type {
             const settings = Settings.read(&self.state);
             if (std.meta.eql(settings, self.controls[self.tick])) return;
             self.frontier = self.tick;
+            for (&self.recent) |*mark| mark.tick = 0;
             self.controls[self.tick] = settings;
         }
         pub fn seek(self: *Self, target: usize) void {
             std.debug.assert(target <= end);
             const base = @min(target, self.frontier) / interval;
             if (target < self.tick or base * interval > self.tick) {
-                self.state = self.checkpoints[base];
+                var source = &self.checkpoints[base];
                 self.tick = base * interval;
+                for (&self.recent) |*mark| {
+                    if (mark.tick > self.tick and mark.tick <= target) {
+                        source = &mark.state;
+                        self.tick = mark.tick;
+                    }
+                }
+                self.state = source.*;
                 self.controls[self.tick].apply(&self.state);
             }
             while (self.tick < target) {
@@ -68,6 +80,13 @@ pub fn Timeline(comptime Model: type) type {
                 self.tick += 1;
                 if (self.tick <= self.frontier) {
                     self.controls[self.tick].apply(&self.state);
+                    if (self.tick < target and self.tick % sample_ticks == 0 and self.tick % interval != 0) {
+                        self.recent[0].tick = self.tick;
+                        self.recent[0].state = self.state;
+                    } else if (target - self.tick == 2 * ticks_per_second) {
+                        self.recent[1].tick = self.tick;
+                        self.recent[1].state = self.state;
+                    }
                 } else {
                     self.frontier = self.tick;
                     self.controls[self.tick] = Settings.read(&self.state);
@@ -174,4 +193,30 @@ test "Metro rewind restores closure, fleet and network totals" {
         outbound += 1;
     };
     try std.testing.expectEqual(t.state.requested, t.state.dropped + t.state.delivered + t.state.queued + outbound);
+}
+
+test "backward steps reuse only the current run and edited future" {
+    const T = Timeline(sim.Fleet(60));
+    const t = try std.testing.allocator.create(T);
+    defer std.testing.allocator.destroy(t);
+    t.reset(.{ .policy = .fcfs, .rate = 60, .weather = .calm, .sharing = false });
+    t.seek(240);
+    t.seek(115);
+    const expected = t.state.stats;
+    t.seek(114);
+    t.seek(115);
+    try std.testing.expectEqualDeep(expected, t.state.stats);
+
+    t.seek(20);
+    const count = t.state.requested;
+    t.state.rate = 0;
+    t.edited();
+    t.seek(240);
+    t.seek(111);
+    try std.testing.expectEqual(count, t.state.requested);
+
+    t.reset(Settings.read(&t.state));
+    t.seek(240);
+    t.seek(110);
+    try std.testing.expectEqual(0, t.state.requested);
 }
