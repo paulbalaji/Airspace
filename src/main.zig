@@ -31,38 +31,44 @@ fn remaining(d: sim.Drone) f32 {
     }
     return distance + start.distance(d.target);
 }
-fn drawZone(camera: r.Camera3D, points: []const sim.Point) void {
+fn drawZone(points: []const sim.Point) void {
     const tint = c(0xff6969);
     const wall = r.Fade(tint, 0.22);
     for (points, 0..) |a, i| {
         const b = points[(i + 1) % points.len];
-        const u = screen(camera, a, 0);
-        const v1 = screen(camera, b, 0);
-        const w = screen(camera, b, 100);
-        const t = screen(camera, a, 100);
-        // Project both windings for the visible faces of the boundary.
-        if (u.x < v1.x) {
-            r.DrawTriangle(u, v1, w, wall);
-            r.DrawTriangle(u, w, t, wall);
-        } else {
-            r.DrawTriangle(u, w, v1, wall);
-            r.DrawTriangle(u, t, w, wall);
-        }
-        r.DrawLineEx(u, v1, 1, r.Fade(tint, 0.5));
-        r.DrawLineEx(t, w, 1.6, r.Fade(tint, 0.88));
-        r.DrawLineEx(t, u, 1, tint);
+        const base = v(a.x, 0, a.z);
+        const next_base = v(b.x, 0, b.z);
+        const top = v(a.x, 100, a.z);
+        const next_top = v(b.x, 100, b.z);
+        r.DrawTriangle3D(base, next_base, next_top, wall);
+        r.DrawTriangle3D(base, next_top, top, wall);
+        r.DrawLine3D(base, next_base, r.Fade(tint, 0.5));
+        r.DrawLine3D(top, next_top, tint);
+        r.DrawLine3D(base, top, tint);
     }
 }
-fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
-    const Model = @TypeOf(s.*);
-    const names = if (Model.thesis) scenario.campus_names else scenario.names;
+
+fn drawZones(comptime Model: type) void {
+    // Test against the opaque city without letting translucent walls
+    // write depth and hide each other. Flush before changing GPU state.
+    r.rlDrawRenderBatchActive();
+    r.rlDisableDepthMask();
+    r.rlDisableBackfaceCulling();
     if (Model.thesis) {
-        for (@import("airspace.zig").zones) |polygon| drawZone(camera, polygon);
+        for (@import("airspace.zig").zones) |polygon| drawZone(polygon);
     } else {
         const a = traffic.zone.min;
         const b = traffic.zone.max;
-        drawZone(camera, &.{ a, scenario.p(b.x, a.z), b, scenario.p(a.x, b.z) });
+        drawZone(&.{ a, scenario.p(b.x, a.z), b, scenario.p(a.x, b.z) });
     }
+    r.rlDrawRenderBatchActive();
+    r.rlEnableBackfaceCulling();
+    r.rlEnableDepthMask();
+}
+
+fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
+    const Model = @TypeOf(s.*);
+    const names = if (Model.thesis) scenario.campus_names else scenario.names;
     var hovered: ?usize = null;
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
@@ -332,6 +338,7 @@ fn viewer(comptime Model: type) bool {
         const cam = mapCamera(&view, w, h, dragging);
         r.BeginMode3D(cam);
         city.draw(s.depots[0..Model.hubs]);
+        drawZones(Model);
         r.EndMode3D();
         flights(cam, s, routes);
         rect(0, 0, left, 66, 0x0b1522);
