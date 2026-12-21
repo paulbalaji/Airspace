@@ -116,12 +116,14 @@ fn drawZones(comptime Model: type, closed: bool) void {
     r.rlEnableDepthMask();
 }
 
-fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, w: i32, h: i32) void {
-    const width: f32 = @floatFromInt(w);
-    const height: f32 = @floatFromInt(h);
+fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle) void {
+    const width = viewport.width;
+    const height = viewport.height;
+    // Keep the existing screen-space thresholds for aircraft detail.
+    const span = camera.fovy * @as(f32, @floatFromInt(r.GetScreenHeight())) / height;
     const scale: V3 = @splat(height / (camera.fovy * 100));
     const basis = view.basis();
-    const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = width / 2, .cy = height / 2 };
+    const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = width / 2, .cy = viewport.y + height / 2 };
     const mouse = r.GetMousePosition();
     const Model = @TypeOf(s.*);
     const names = Model.names;
@@ -130,7 +132,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, w: i32, h:
         if (d.state != .outbound and d.state != .returning) continue;
         const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
         const pos = proj.screen(d.pos, d.altitude);
-        if (!routes and (pos.x < -20 or pos.x > width - 260 or pos.y < 46 or pos.y > height - 189)) continue;
+        if (!routes and (pos.x < -20 or pos.x > width + 20 or pos.y < viewport.y - 20 or pos.y > viewport.y + height + 20)) continue;
         if (@abs(mouse.x - pos.x) < 10 and @abs(mouse.y - pos.y) < 10) hovered = id;
         if (routes) {
             const dest = proj.screen(d.target, d.altitude);
@@ -143,13 +145,13 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, w: i32, h:
             r.DrawLineEx(previous, dest, 1.4, r.Fade(tint, 0.55));
             if (d.state == .outbound) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
         }
-        if (s.drones.len > 500 and camera.fovy > 16) {
+        if (s.drones.len > 500 and span > 16) {
             r.DrawPoly(pos, 6, 2.2, 0, tint);
             continue;
         }
         const next = proj.screen(d.route.next(d.target), d.altitude);
         const angle = std.math.atan2(next.y - pos.y, next.x - pos.x) * 180 / std.math.pi;
-        if (camera.fovy < 21) {
+        if (span < 21) {
             for ([_]f32{ -1, 1 }) |dx| for ([_]f32{ -1, 1 }) |dy| {
                 const rotor = r.Vector2{ .x = pos.x + dx * 9, .y = pos.y + dy * 7 };
                 r.DrawLineEx(pos, rotor, 3, c(0x08151f));
@@ -165,7 +167,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, w: i32, h:
         const pos = proj.screen(a, 25);
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
-        if (Model.metro and camera.fovy > 90 and !inside(x - 15, y - 20, 30, 30)) {
+        if (Model.metro and span > 90 and !inside(x - 15, y - 20, 30, 30)) {
             rect(x - 12, y - 11, 24, 21, 0x0a2029);
             number(x - 8, y - 8, 14, mint, "{d:0>2}", .{i + 1});
             continue;
@@ -192,15 +194,15 @@ const Orbit = @import("orbit.zig").Orbit;
 fn vec(a: @Vector(3, f32)) r.Vector3 {
     return .{ .x = a[0], .y = a[1], .z = a[2] };
 }
-fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
-    const width: f32 = @floatFromInt(w - 280);
-    const height: f32 = @floatFromInt(h - 273);
+fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
+    const width = viewport.width;
+    const height = viewport.height;
     const base = @max(58 / width, 37 / height);
-    if (!dragging and inside(0, 66, w - 280, h - 273)) {
+    if (!dragging and r.CheckCollisionPointRec(r.GetMousePosition(), viewport)) {
         const mouse = r.GetMousePosition();
         const delta = r.GetMouseDelta();
         const wheel = r.GetMouseWheelMove();
-        if (wheel != 0) view.scroll(wheel, mouse.x - width / 2, mouse.y - 66 - height / 2, base);
+        if (wheel != 0) view.scroll(wheel, mouse.x - width / 2, mouse.y - viewport.y - height / 2, base);
         const primary = r.IsMouseButtonDown(r.MOUSE_BUTTON_LEFT);
         if (r.IsMouseButtonDown(r.MOUSE_BUTTON_RIGHT) or (primary and r.IsKeyDown(r.KEY_LEFT_SHIFT))) {
             view.rotate(delta.x, delta.y);
@@ -224,8 +226,7 @@ fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
     const scale = base / view.zoom;
     const b = view.basis();
     const V = @Vector(3, f32);
-    const target = view.pivot + b.right * @as(V, @splat(140 * scale)) - b.up * @as(V, @splat(71.5 * scale));
-    return .{ .position = vec(target + b.back * @as(V, @splat(250))), .target = vec(target), .up = vec(b.up), .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
+    return .{ .position = vec(view.pivot + b.back * @as(V, @splat(250))), .target = vec(view.pivot), .up = vec(b.up), .fovy = scale * height, .projection = r.CAMERA_ORTHOGRAPHIC };
 }
 
 fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
@@ -431,12 +432,15 @@ fn viewer(comptime Model: type) ?sim.Kind {
         }
         if (r.IsKeyPressed(r.KEY_H)) view = home;
         const closed = Model.metro and metro.active(s.elapsed, 0);
-        const cam = mapCamera(&view, w, h, dragging);
+        // Keep one pixel under each horizontal HUD edge to preserve framing.
+        const map_height = h - 273;
+        const viewport = r.Rectangle{ .y = 65, .width = @floatFromInt(left), .height = @floatFromInt(map_height) };
+        const cam = mapCamera(&view, viewport, dragging);
         // Cache only the depth-tested scene. Aircraft and UI stay live.
         const factor: i32 = if (w <= 1600 and h <= 1000) 2 else 1;
-        if (layer.texture.width != w * factor or layer.texture.height != h * factor) {
+        if (layer.texture.width != left * factor or layer.texture.height != map_height * factor) {
             if (layer.id != 0) r.UnloadRenderTexture(layer);
-            layer = r.LoadRenderTexture(w * factor, h * factor);
+            layer = r.LoadRenderTexture(left * factor, map_height * factor);
             r.SetTextureFilter(layer.texture, r.TEXTURE_FILTER_BILINEAR);
             last = null;
         }
@@ -445,7 +449,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
             r.BeginTextureMode(layer);
             r.ClearBackground(c(0x101b2a));
             r.BeginMode3D(cam);
-            city.draw(s.depots[0..Model.hubs], cam, view.basis().right);
+            city.draw(s.depots[0..Model.hubs], cam, view.basis().right, cam.fovy * viewport.width / viewport.height);
             @import("landmarks.zig").draw();
             if (!hide_overlays) {
                 r.BeginShaderMode(shader);
@@ -456,8 +460,8 @@ fn viewer(comptime Model: type) ?sim.Kind {
             r.EndTextureMode();
             last = key;
         }
-        r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, .{ .width = @floatFromInt(w), .height = @floatFromInt(h) }, .{}, 0, c(0xffffff));
-        if (!hide_overlays) flights(cam, s, routes, view, w, h);
+        r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
+        if (!hide_overlays) flights(cam, s, routes, view, viewport);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));

@@ -17,12 +17,10 @@ const Tile = struct {
     center: @Vector(3, f32) = @splat(0),
     extent: @Vector(3, f32) = @splat(0),
 
-    fn visible(self: *const Tile, cam: r.Camera3D, right: @Vector(3, f32)) bool {
+    fn visible(self: *const Tile, cam: r.Camera3D, right: @Vector(3, f32), horizontal_span: f32) bool {
         const up = @Vector(3, f32){ cam.up.x, cam.up.y, cam.up.z };
         const offset = self.center - @Vector(3, f32){ cam.target.x, cam.target.y, cam.target.z };
-        const scale = cam.fovy / @as(f32, @floatFromInt(r.GetScreenHeight()));
-        const width: f32 = @floatFromInt(r.GetScreenWidth());
-        inline for (.{ right, up }, .{ width * scale, cam.fovy }) |axis, span| {
+        inline for (.{ right, up }, .{ horizontal_span, cam.fovy }) |axis, span| {
             const distance = @abs(@reduce(.Add, offset * axis));
             const radius = @reduce(.Add, self.extent * @abs(axis));
             if (distance > span * 0.5 + radius) return false;
@@ -97,10 +95,10 @@ pub fn deinit() void {
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
 }
-pub fn draw(depots: []const @import("sim.zig").Point, cam: r.Camera3D, right: @Vector(3, f32)) void {
+pub fn draw(depots: []const @import("sim.zig").Point, cam: r.Camera3D, right: @Vector(3, f32), horizontal_span: f32) void {
     if (shader == null) load();
     for (&tiles) |*tile| {
-        if (tile.model) |m| if (tile.visible(cam, right)) r.DrawModel(m, v(0, 0, 0), 1, color(0xffffff));
+        if (tile.model) |m| if (tile.visible(cam, right, horizontal_span)) r.DrawModel(m, v(0, 0, 0), 1, color(0xffffff));
     }
     // 20 m rooftop landing pads. The HUD pin remains visible at city scale.
     for (depots) |a| {
