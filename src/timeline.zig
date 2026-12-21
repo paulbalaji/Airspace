@@ -1,6 +1,6 @@
 const std = @import("std");
 const sim = @import("sim.zig");
-const metrics = @import("metrics.zig").metrics;
+const metrics = @import("metrics.zig");
 
 pub const Settings = struct {
     policy: sim.Policy,
@@ -35,7 +35,7 @@ pub fn Timeline(comptime Model: type) type {
         frontier: usize,
         checkpoints: [end / interval + 1]Model,
         controls: [end + 1]Settings,
-        samples: [end / sample_ticks + 1][Model.hubs + 1][10]f32,
+        samples: [end / sample_ticks + 1][Model.hubs + 1]metrics.Sample,
 
         pub fn reset(self: *Self, settings: Settings) void {
             self.state = Model.london();
@@ -47,9 +47,7 @@ pub fn Timeline(comptime Model: type) type {
             self.sample();
         }
         fn sample(self: *Self) void {
-            const row = &self.samples[self.tick / sample_ticks];
-            row[0] = metrics(&self.state, null);
-            for (0..Model.hubs) |i| row[i + 1] = metrics(&self.state, i);
+            self.samples[self.tick / sample_ticks] = metrics.samples(&self.state);
         }
         pub fn edited(self: *Self) void {
             const settings = Settings.read(&self.state);
@@ -105,10 +103,10 @@ test "seeking restores state, edits and samples and replaces only the edited fut
     try std.testing.expect(t.state.sharing);
     t.seek(7221);
     try std.testing.expectEqualDeep(reference.random, t.state.random);
-    try std.testing.expectEqualDeep(metrics(&reference, null), metrics(&t.state, null));
+    try std.testing.expectEqualDeep(metrics.metrics(&reference, null), metrics.metrics(&t.state, null));
     for (&reference.drones, &t.state.drones) |*a, *b| try std.testing.expectEqual(a.pos, b.pos);
     t.seek(7200);
-    try std.testing.expectEqualDeep(t.samples[180][0], metrics(&t.state, null));
+    try std.testing.expectEqualDeep(t.samples[180][0], metrics.metrics(&t.state, null));
     t.seek(30);
     t.state.rate = 0;
     t.edited();
@@ -137,7 +135,7 @@ test "stress replay preserves weather changes and charging queues" {
         if (i == 153) s.weather = .storm;
         s.step(0.25);
     }
-    try std.testing.expectEqualDeep(metrics(&s, null), metrics(&t.state, null));
+    try std.testing.expectEqualDeep(metrics.metrics(&s, null), metrics.metrics(&t.state, null));
     try std.testing.expectEqual(s.waiting(), t.state.waiting());
     for (&s.drones, &t.state.drones) |*a, *b| {
         try std.testing.expectEqual(a.battery, b.battery);
@@ -151,6 +149,16 @@ test "Metro rewind restores closure, fleet and network totals" {
     const t = try std.testing.allocator.create(T);
     defer std.testing.allocator.destroy(t);
     t.reset(.{ .policy = .fcfs, .rate = 3000, .weather = .calm, .sharing = false });
+    t.seek(480);
+    const row = t.samples[t.tick / sample_ticks];
+    try std.testing.expectEqualDeep(metrics.metrics(&t.state, null), row[0]);
+    for (row[1..], 0..) |hub, i| {
+        var flying: usize = 0;
+        for (&t.state.drones) |*d| {
+            if (d.depot == i and (d.state == .outbound or d.state == .returning)) flying += 1;
+        }
+        try std.testing.expectEqual(@as(f32, @floatFromInt(flying)), hub[1]);
+    }
     t.seek(485);
     const delivered = t.state.delivered;
     const total = t.state.revenue;

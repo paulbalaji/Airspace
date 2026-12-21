@@ -9,7 +9,7 @@ const metrics = @import("metrics.zig");
 const colors = [_]u32{ 0x87b6ff, 0xffbc66, 0x58edd1, 0xda99ff, 0xff7886, 0xbdda70 };
 const muted = 0x96adc1;
 const white = 0xeef4fa;
-const Sample = [10]f32;
+const Sample = metrics.Sample;
 const Series = struct {
     data: [archive.minutes]Sample = undefined,
     count: usize = 0,
@@ -62,8 +62,7 @@ pub fn reset() void {
 pub fn record(s: anytype) void {
     if (s.elapsed < next_sample) return;
     next_sample += 10;
-    live[0].push(metrics.metrics(s, null));
-    for (0..@TypeOf(s.*).hubs) |i| live[i + 1].push(metrics.metrics(s, i));
+    for (metrics.samples(s), 0..) |sample, i| live[i].push(sample);
 }
 fn f(i: anytype) f32 {
     return @floatFromInt(i);
