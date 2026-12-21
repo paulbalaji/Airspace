@@ -10,5 +10,11 @@ jobs:
       - run: python3 -m pip install ziglang==0.16.0
       - run: python3 -m ziglang fmt --check build.zig src
       - run: python3 -m ziglang build test --summary all
-      - run: python3 -m ziglang build compare -Doptimize=ReleaseFast
-      - run: python3 -m ziglang build sharing -Doptimize=ReleaseFast
+      - name: Check comparison results
+        run: |
+          python3 -m ziglang build compare -Doptimize=ReleaseFast > "$RUNNER_TEMP/comparison.csv"
+          diff -u docs/comparison.csv "$RUNNER_TEMP/comparison.csv"
+      - name: Check sharing results
+        run: |
+          python3 -m ziglang build sharing -Doptimize=ReleaseFast > "$RUNNER_TEMP/sharing.csv"
+          diff -u docs/sharing.csv "$RUNNER_TEMP/sharing.csv"
