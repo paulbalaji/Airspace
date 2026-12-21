@@ -90,6 +90,7 @@ pub fn Grid(comptime n: usize) type {
     const Slot = struct { pos: Point, layer: Index, next: Index };
     return struct {
         head: [buckets]Index = @splat(n),
+        mask: [buckets]u8 = @splat(0),
         slots: [n]Slot = undefined,
         occupied_by: [n]Index = @splat(n),
 
@@ -102,8 +103,15 @@ pub fn Grid(comptime n: usize) type {
             return ((cell << 1) & (buckets - 1)) | @as(usize, @intFromBool(returning));
         }
 
+        // Layers eight apart share a bit. A clear bit proves the layer
+        // is free. A hit still requires the exact distance and layer checks.
+        fn layerBit(layer: usize) u8 {
+            return @as(u8, 1) << @truncate(layer);
+        }
+
         pub fn reset(self: *@This()) void {
             @memset(&self.head, n);
+            @memset(&self.mask, 0);
             @memset(&self.occupied_by, n);
         }
 
@@ -115,21 +123,33 @@ pub fn Grid(comptime n: usize) type {
             // cells on each axis. Arithmetic shifts also floor negative indices.
             const low_x = (x - 1) >> 1;
             const low_z = (z - 1) >> 1;
-            for (0..2) |i| for (0..2) |j| {
-                var index = self.head[bucket(low_x + @as(i32, @intCast(i)), low_z + @as(i32, @intCast(j)), returning)];
-                while (index != n) {
-                    const slot = self.slots[index];
-                    index = slot.next;
-                    const dx = pos.x - slot.pos.x;
-                    const dz = pos.z - slot.pos.z;
-                    if (dx * dx + dz * dz < separation * separation) self.occupied_by[slot.layer] = @intCast(id);
-                }
-            };
             const base: f32 = if (returning) 63 else 60;
             const preferred: usize = @intFromFloat(@max(0, @floor((prev - base) / 6)));
-            var layer: usize = if (preferred < n and self.occupied_by[preferred] != id) preferred else 0;
-            while (self.occupied_by[layer] == id) layer += 1;
+            const nearby = [_]usize{
+                bucket(low_x, low_z, returning),
+                bucket(low_x, low_z + 1, returning),
+                bucket(low_x + 1, low_z, returning),
+                bucket(low_x + 1, low_z + 1, returning),
+            };
+            var seen: u8 = 0;
+            for (nearby) |cell| seen |= self.mask[cell];
+            var layer = preferred;
+            if (preferred >= n or seen & layerBit(preferred) != 0) {
+                for (nearby) |cell| {
+                    var index = self.head[cell];
+                    while (index != n) {
+                        const slot = self.slots[index];
+                        index = slot.next;
+                        const dx = pos.x - slot.pos.x;
+                        const dz = pos.z - slot.pos.z;
+                        if (dx * dx + dz * dz < separation * separation) self.occupied_by[slot.layer] = @intCast(id);
+                    }
+                }
+                layer = if (preferred < n and self.occupied_by[preferred] != id) preferred else 0;
+                while (self.occupied_by[layer] == id) layer += 1;
+            }
             const hash = bucket(x >> 1, z >> 1, returning);
+            self.mask[hash] |= layerBit(layer);
             self.slots[id] = .{ .pos = pos, .layer = @intCast(layer), .next = self.head[hash] };
             self.head[hash] = @intCast(id);
             return base + 6 * @as(f32, @floatFromInt(layer));
@@ -186,10 +206,26 @@ test "spatial hash matches pairwise separation on a dense fleet" {
         grid.reset();
         for (0..count) |id| {
             positions[id] = p(64 * rng.float(f32) - 32, 64 * rng.float(f32) - 32);
-            altitudes[id] = grid.reserve(positions[id], id % 2 == 0, id, altitudes[id]);
+            const returning = id % 2 == 0;
+            const base: f32 = if (returning) 63 else 60;
+            var occupied = [_]bool{false} ** count;
             for (0..id) |other| {
-                try std.testing.expect(@abs(altitudes[id] - altitudes[other]) >= 3 or positions[id].distance(positions[other]) >= separation);
+                if (id % 2 != other % 2 or positions[id].distance(positions[other]) >= separation) continue;
+                occupied[@intFromFloat((altitudes[other] - base) / 6)] = true;
             }
+            var layer: usize = @intFromFloat((@max(altitudes[id], base) - base) / 6);
+            if (occupied[layer]) layer = std.mem.indexOfScalar(bool, &occupied, false).?;
+            const expected = base + 6 * @as(f32, @floatFromInt(layer));
+            altitudes[id] = grid.reserve(positions[id], returning, id, altitudes[id]);
+            try std.testing.expectEqual(expected, altitudes[id]);
         }
     }
+}
+
+test "a layer mask hit does not imply a collision eight layers up" {
+    var grid = Grid(10){};
+    const point = p(0, 0);
+    try std.testing.expectEqual(60, grid.reserve(point, false, 0, 60));
+    try std.testing.expectEqual(108, grid.reserve(point, false, 1, 108));
+    try std.testing.expectEqual(66, grid.reserve(point, false, 2, 108));
 }
