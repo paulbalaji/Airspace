@@ -91,10 +91,10 @@ pub fn Grid(comptime n: usize) type {
         slots: [n]Slot = undefined,
         occupied_by: [n]usize = @splat(n),
 
-        fn bucket(x: i32, z: i32) usize {
+        fn bucket(x: i32, z: i32, returning: bool) usize {
             const a: u32 = @bitCast(x);
             const b: u32 = @bitCast(z);
-            return ((a *% 73856093) ^ (b *% 19349663)) & (buckets - 1);
+            return ((a *% 73856093) ^ (b *% 19349663) ^ @as(u32, @intFromBool(returning))) & (buckets - 1);
         }
 
         pub fn reset(self: *@This()) void {
@@ -106,8 +106,12 @@ pub fn Grid(comptime n: usize) type {
         pub fn reserve(self: *@This(), pos: Point, returning: bool, id: usize, prev: f32) f32 {
             const x: i32 = @intFromFloat(@floor(pos.x / separation));
             const z: i32 = @intFromFloat(@floor(pos.z / separation));
-            for (0..3) |i| for (0..3) |j| {
-                var index = self.head[bucket(x + @as(i32, @intCast(i)) - 1, z + @as(i32, @intCast(j)) - 1)];
+            // A radius of one separation overlaps at most two double-width
+            // cells on each axis. Arithmetic shifts also floor negative indices.
+            const low_x = (x - 1) >> 1;
+            const low_z = (z - 1) >> 1;
+            for (0..2) |i| for (0..2) |j| {
+                var index = self.head[bucket(low_x + @as(i32, @intCast(i)), low_z + @as(i32, @intCast(j)), returning)];
                 while (index != n) {
                     const slot = self.slots[index];
                     index = slot.next;
@@ -121,7 +125,7 @@ pub fn Grid(comptime n: usize) type {
             const preferred: usize = @intFromFloat(@max(0, @floor((prev - base) / 6)));
             var layer: usize = if (preferred < n and self.occupied_by[preferred] != id) preferred else 0;
             while (self.occupied_by[layer] == id) layer += 1;
-            const hash = bucket(x, z);
+            const hash = bucket(x >> 1, z >> 1, returning);
             self.slots[id] = .{ .pos = pos, .layer = layer, .returning = returning, .next = self.head[hash] };
             self.head[hash] = id;
             return base + 6 * @as(f32, @floatFromInt(layer));

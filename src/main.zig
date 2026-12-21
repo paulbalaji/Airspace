@@ -48,13 +48,17 @@ fn drawZone(points: []const sim.Point) void {
     }
 }
 
-fn drawZones(comptime Model: type) void {
+const metro = @import("metro.zig");
+fn drawZones(comptime Model: type, closed: bool) void {
     // Test against the opaque city without letting translucent walls
     // write depth and hide each other. Flush before changing GPU state.
     r.rlDrawRenderBatchActive();
     r.rlDisableDepthMask();
     r.rlDisableBackfaceCulling();
-    if (Model.thesis) {
+    if (Model.metro) {
+        for (@import("restricted.zig").zones) |poly| drawZone(poly);
+        if (closed) for (metro.events) |poly| drawZone(poly);
+    } else if (Model.thesis) {
         for (@import("airspace.zig").zones) |polygon| drawZone(polygon);
     } else {
         const a = traffic.zone.min;
@@ -68,7 +72,7 @@ fn drawZones(comptime Model: type) void {
 
 fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
     const Model = @TypeOf(s.*);
-    const names = if (Model.thesis) scenario.campus_names else scenario.names;
+    const names = Model.names;
     var hovered: ?usize = null;
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
@@ -108,6 +112,11 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
         const pos = screen(camera, a, 25);
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
+        if (Model.metro and camera.fovy > 90 and !inside(x - 15, y - 20, 30, 30)) {
+            rect(x - 12, y - 11, 24, 21, 0x0a2029);
+            number(x - 8, y - 8, 14, mint, "{d:0>2}", .{i + 1});
+            continue;
+        }
         r.DrawLine(x, y, x, y - 36, c(mint));
         r.DrawCircle(x, y, 4, c(mint));
         const w: i32 = 26 + @as(i32, @intCast(names[i].len)) * 8;
@@ -146,7 +155,7 @@ fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
             view.pivot = view.ground(-delta.x, -delta.y, base / view.zoom);
         }
     }
-    if (r.IsKeyPressed(r.KEY_H)) view.* = .{};
+
     // Landmark views share the same local coordinates as the city mesh.
     const views = [_]Orbit{
         .{ .pivot = .{ -6.72, 0.73, 7.40 }, .yaw = 1.15, .elevation = 18, .zoom = 12 },
@@ -166,27 +175,33 @@ fn mapCamera(view: *Orbit, w: i32, h: i32, dragging: bool) r.Camera3D {
     return .{ .position = vec(target + b.back * @as(V, @splat(250))), .target = vec(target), .up = vec(b.up), .fovy = scale * @as(f32, @floatFromInt(h)), .projection = r.CAMERA_ORTHOGRAPHIC };
 }
 
-fn sidebar(s: anytype, left: i32, height: i32) bool {
+fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
     const Model = @TypeOf(s.*);
-    const names = if (Model.thesis) scenario.campus_names else scenario.names;
+    const names = Model.names;
     const x = left + 22;
     rect(left, 0, 280, height, panel);
     rect(left, 0, 1, height, 0x304053);
     label(x, 22, 13, mint, "NETWORK   /   LONDON");
-    label(x, 44, 25, white, if (Model.thesis) "Small London" else "Fleet stress test");
-    if (button(x, 85, 236, if (Model.thesis) "Switch to 3,000 drones" else "Back to thesis scenario", false)) return true;
-    label(x, 144, 13, muted, "AIRBORNE BY HUB");
+    label(x, 44, 25, white, if (Model.thesis) "Small London" else if (Model.metro) "Metro London" else "Fleet stress test");
+    for ([_][:0]const u8{ "Thesis", "3,000", "6,000" }, 0..) |name, i| {
+        const kind: sim.Kind = @enumFromInt(i);
+        if (button(x + @as(i32, @intCast(i)) * 81, 85, 74, name, Model.kind == kind) and Model.kind != kind) return kind;
+    }
+    if (Model.metro) {
+        if (button(x, 132, 125, "Next 5 hubs >", false)) page.* = (page.* + 1) % 4;
+    } else label(x, 144, 13, muted, "AIRBORNE BY HUB");
     number(x + 148, 140, 17, mint, "{d}/{d}", .{ s.active(), s.drones.len });
-    var counts = [_]i32{0} ** 5;
+    var counts = [_]i32{0} ** Model.hubs;
     var charging: usize = 0;
     for (&s.drones) |*d| switch (d.state) {
         .outbound, .returning => counts[d.depot] += 1,
         .charging => charging += 1,
         else => {},
     };
-    for (names, 0..) |name, i| {
-        const y = 174 + @as(i32, @intCast(i)) * 26;
-        label(x, y, 15, white, name);
+    const start = page.* * 5;
+    for (names[start..][0..@min(5, Model.hubs)], start..) |name, i| {
+        const y = 174 + @as(i32, @intCast(i - start)) * 26;
+        if (Model.metro) number(x, y, 13, white, "{d:0>2}  {s}", .{ i + 1, name }) else label(x, y, 15, white, name);
         rect(x + 125, y + 5, 70, 6, 0x2c3e51);
         rect(x + 125, y + 5, @divTrunc(counts[i] * 70, @as(i32, s.drones.len / Model.hubs)), 6, mint);
         number(x + 204, y, 15, white, "{d}", .{counts[i]});
@@ -230,7 +245,7 @@ fn sidebar(s: anytype, left: i32, height: i32) bool {
         number(x, 638, 15, muted, "{d} charging    /    {d} waiting", .{ charging, s.waiting() });
     }
     label(x, height - 40, 14, muted, "R   Restart     /     H   Recenter");
-    return false;
+    return null;
 }
 
 pub fn main() void {
@@ -242,11 +257,15 @@ pub fn main() void {
     r.SetTargetFPS(60);
     ui.init();
     charts.init();
-    while (viewer(sim.Thesis)) {
-        if (!viewer(sim.Fleet(3000))) break;
-    }
+    var selected: sim.Kind = .thesis;
+    while (true) selected = (switch (selected) {
+        .thesis => viewer(sim.Thesis),
+        .stress => viewer(sim.Fleet(3000)),
+        .metro => viewer(sim.Metro),
+    }) orelse break;
 }
-fn viewer(comptime Model: type) bool {
+fn viewer(comptime Model: type) ?sim.Kind {
+    var page: usize = 0;
     const T = timeline.Timeline(Model);
     const Store = struct {
         var simulated: T = undefined;
@@ -261,7 +280,8 @@ fn viewer(comptime Model: type) bool {
     var simulated = true;
     var dragging = false;
     var target = t.tick;
-    var view = Orbit{};
+    const home: Orbit = if (Model.metro) .{ .pivot = .{ 20, 0, 0 }, .zoom = 0.35, .yaw = 0.04 } else .{};
+    var view = home;
     var paused = false;
     var other_paused = false;
     var routes = Model.thesis;
@@ -349,11 +369,13 @@ fn viewer(comptime Model: type) bool {
             graphs = charts.draw(s, w, h);
             continue;
         }
+        if (r.IsKeyPressed(r.KEY_H)) view = home;
+        const closed = Model.metro and metro.active(s.elapsed, 0);
         const cam = mapCamera(&view, w, h, dragging);
         r.BeginMode3D(cam);
         city.draw(s.depots[0..Model.hubs], cam, view.basis().right);
         @import("landmarks.zig").draw();
-        if (!hide_overlays) drawZones(Model);
+        if (!hide_overlays) drawZones(Model, closed);
         r.EndMode3D();
         if (!hide_overlays) flights(cam, s, routes);
         rect(0, 0, left, 66, 0x0b1522);
@@ -373,6 +395,10 @@ fn viewer(comptime Model: type) bool {
             const progress = @as(i32, @intCast(t.tick * @as(usize, @intCast(width)) / T.end));
             const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / T.end));
             rect(track_start, track_y - 2, width, 4, 0x31455b);
+            if (Model.metro) for (metro.windows) |window| {
+                const scale = @as(f32, @floatFromInt(width)) / T.seconds;
+                rect(track_start + @as(i32, @intFromFloat(window.start * scale)), track_y - 10, @intFromFloat((window.end - window.start) * scale), 3, 0xff8585);
+            };
             rect(track_start, track_y - 2, progress, 4, mint);
             for (0..13) |i| rect(track_start + @divTrunc(width * @as(i32, @intCast(i)), 12), track_y - 5, 1, 10, muted);
             r.DrawCircle(knob, track_y, 7, c(if (dragging) gold else mint));
@@ -394,10 +420,14 @@ fn viewer(comptime Model: type) bool {
             label(30, 92, 15, gold, "Outbound");
             label(128, 92, 15, 0x8ebaff, "Returning");
             label(224, 92, 15, 0xff8585, "No fly zone");
+            if (Model.metro) {
+                rect(18, 118, 301, 28, 0x0b1522);
+                label(30, 124, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
+            }
             if (s.transfers > 0) label(325, 92, 15, mint, "Shared");
         }
-        if (sidebar(s, left, h)) return true;
+        if (sidebar(s, left, h, &page)) |choice| return choice;
         if (simulated) t.edited();
     }
-    return false;
+    return null;
 }

@@ -75,6 +75,7 @@ pub const Drone = struct {
 };
 
 const Order = struct {
+    stop: usize = 0,
     tvf: economics.Tvf,
     tier: economics.Tier,
     package: economics.Package,
@@ -139,20 +140,28 @@ const Queue = struct {
 };
 
 pub const Sim = Fleet(60);
-pub const Thesis = Network(30, true);
+pub const Thesis = Network(30, .thesis);
+pub const Metro = Network(6000, .metro);
+pub const Kind = enum { thesis, stress, metro };
 pub const policies = std.enums.values(Policy);
 pub const labels = [_][:0]const u8{ "FCFS", "SJF", "LLV", "Split", "Rate", "HRRN" };
 
 pub fn Fleet(comptime n: usize) type {
-    return Network(n, false);
+    return Network(n, .stress);
 }
 
-fn Network(comptime n: usize, comptime baseline: bool) type {
+fn Network(comptime n: usize, comptime mode: Kind) type {
     return struct {
         const Self = @This();
-        const plan = if (baseline) @import("airspace.zig").plan else traffic.plan;
-        pub const thesis = baseline;
-        pub const hubs = if (thesis) 2 else 5;
+        const plan = if (thesis) @import("airspace.zig").plan else traffic.plan;
+        pub const kind = mode;
+        pub const thesis = kind == .thesis;
+        pub const metro = kind == .metro;
+        const scenario = @import("scenario.zig");
+        pub const names = if (metro) scenario.metro_names else if (thesis) scenario.campus_names else scenario.names;
+        const slots = if (metro) scenario.metro_depots.len else 5;
+        const stops = if (metro) 1024 else 128;
+        pub const hubs = names.len;
         const per_hub = (n + hubs - 1) / hubs;
         const Dock = struct {
             busy: usize = 0,
@@ -160,17 +169,18 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
             count: usize = 0,
             line: [per_hub]usize = undefined,
         };
+        assignments: [if (metro) stops else 0]@import("metro.zig").Assignment = undefined,
         next_launch: f32 = 10,
-        stats: [5]Stats = @splat(.{}),
-        docks: [5]Dock = @splat(.{}),
-        pads_per_depot: usize = (n + 29) / 30,
+        stats: [slots]Stats = @splat(.{}),
+        docks: [slots]Dock = @splat(.{}),
+        pads_per_depot: usize = if (metro) per_hub / 6 else (n + 29) / 30,
         weather: Weather = .calm,
         grid: traffic.Grid(n) = .{},
         energy_used: f64 = 0,
-        depots: [5]Point,
-        homes: [128]Point,
+        depots: [slots]Point,
+        homes: [stops]Point,
         drones: [n]Drone = undefined,
-        queues: [5]Queue = @splat(.{}),
+        queues: [slots]Queue = @splat(.{}),
         elapsed: f32 = 0,
         delivered: u32 = 0,
         queued: usize = 0,
@@ -186,21 +196,24 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
         random: std.Random.DefaultPrng = std.Random.DefaultPrng.init(724),
         until_next: f32 = 0,
 
-        pub fn init(depots: [5]Point, homes: [128]Point) Self {
+        pub fn init(depots: [slots]Point, homes: [stops]Point) Self {
             var sim = Self{ .depots = depots, .homes = homes };
             for (&sim.drones, 0..) |*drone, i| {
                 const depot = i % hubs;
                 drone.* = .{ .pos = depots[depot], .target = depots[depot], .depot = depot };
             }
+            if (metro) for (&sim.assignments, homes) |*entry, home| {
+                entry.* = .init(home);
+            };
             return sim;
         }
 
         pub fn london() Self {
             const map = @import("scenario.zig");
-            var locations = map.depots;
+            var locations = if (metro) map.metro_depots else map.depots;
             if (thesis) locations[0..2].* = map.campuses;
-            var result = init(locations, map.addresses());
-            result.rate = if (thesis) 60.0 / 11.0 else n;
+            var result = init(locations, if (metro) map.metroAddresses() else map.addresses());
+            result.rate = if (thesis) 60.0 / 11.0 else if (metro) 3000 else n;
             result.random = std.Random.DefaultPrng.init(42);
             return result;
         }
@@ -258,6 +271,9 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
                 }
             }
             if (thesis) nearest = plan(self.depots[depot], destination).distance;
+            self.enqueue(destination, shipment, depot, nearest, 0);
+        }
+        fn enqueue(self: *Self, destination: Point, shipment: economics.Shipment, depot: usize, nearest: f32, stop: usize) void {
             self.requested += 1;
             if (!std.math.isFinite(nearest)) {
                 self.dropped += 1;
@@ -267,6 +283,7 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
             const queue = &self.queues[depot];
             queue.items[queue.len] = .{
                 .destination = destination,
+                .stop = stop,
                 .created = self.elapsed,
                 .duration = if (thesis) nearest / 10 else nearest / self.weather.groundSpeed(self.depots[depot], destination, nearest),
                 .payload = shipment.payload,
@@ -294,13 +311,18 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
                 self.until_next -= dt * self.rate / 60;
                 const rng = self.random.random();
                 while (self.until_next <= 0) {
+                    const stop = if (thesis) 0 else rng.uintLessThan(usize, self.homes.len);
                     const home = if (thesis) block: {
                         while (true) {
                             const pt = Point{ .x = 680 + (rng.float(f32) - 0.5) * 4800, .z = -400 + (rng.float(f32) - 0.5) * 3800 };
                             if (!@import("airspace.zig").contains(pt)) break :block pt;
                         }
-                    } else self.homes[rng.uintLessThan(usize, self.homes.len)];
-                    self.request(home, economics.Shipment.generate(rng));
+                    } else self.homes[stop];
+                    const shipment = economics.Shipment.generate(rng);
+                    if (metro) {
+                        const entry = &self.assignments[stop];
+                        self.enqueue(home, shipment, entry.depot, entry.leg(self.elapsed, false).distance, stop);
+                    } else self.request(home, shipment);
                     self.until_next += if (thesis) 1 else -@log(1 - rng.float(f32));
                 }
             }
@@ -330,7 +352,7 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
                         drone.state = .outbound;
                         drone.dispatched = self.elapsed;
                         drone.payload = drone.order.payload;
-                        drone.route = plan(origin, drone.target);
+                        drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, false) else plan(origin, drone.target);
                     },
                     .charging => {
                         drone.battery = @min(1, drone.battery + dt / charge_seconds);
@@ -370,7 +392,7 @@ fn Network(comptime n: usize, comptime baseline: bool) type {
                                     drone.state = .returning;
                                     drone.target = origin;
                                     drone.payload = 0;
-                                    drone.route = plan(drone.pos, origin);
+                                    drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, true) else plan(drone.pos, origin);
                                 } else {
                                     drone.altitude = 0;
                                     if (thesis) {

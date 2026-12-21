@@ -18,3 +18,9 @@ Run `python3 scripts/restrictions.py` to regenerate the polygon declaration in `
 The planner samples candidate turns 100 metres out from convex vertices. This offset does not impose a fixed clearance along edges. The planner rejects endpoints inside the union, tests line segments against each polygon and chooses the shortest available candidate via a precomputed visibility graph. If no path fits the eight-turn limit it returns an infinite cost.
 
 Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). This attribution covers the UK statutory instruments.
+
+## Metro exercises
+
+Two fictional temporary zones close together at 02:00 to 05:00 and 09:00 to 12:00 on the simulation clock. These times are elapsed minutes and seconds. The dashboard marks both intervals on the scrubber. The same schedule runs once in real time.
+
+Each of 1,024 destinations keeps its nearest reachable depot and two cached routes, one for each configuration. Before each outbound or return leg, the dispatcher checks whether the normal route could still be in progress at a closure. It assumes a 9 m/s headwind-limited ground speed and allows a quarter second per segment. Flights that could overlap the closure take the detour from the start. Airborne flights finish their selected leg even if the zone reopens. This assumes advance notice. There is no live airspace feed or emergency mid-flight rerouting.

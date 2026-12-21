@@ -144,3 +144,25 @@ test "stress replay preserves weather changes and charging queues" {
         try std.testing.expectEqual(a.state, b.state);
     }
 }
+
+test "Metro rewind restores closure, fleet and network totals" {
+    const T = Timeline(sim.Metro);
+    const t = try std.testing.allocator.create(T);
+    defer std.testing.allocator.destroy(t);
+    t.reset(.{ .policy = .fcfs, .rate = 3000, .weather = .calm, .sharing = false });
+    t.seek(485);
+    const delivered = t.state.delivered;
+    const total = t.state.revenue;
+    try std.testing.expect(delivered > 0);
+    t.seek(479);
+    try std.testing.expect(!@import("metro.zig").active(t.state.elapsed, 0));
+    t.seek(485);
+    try std.testing.expect(@import("metro.zig").active(t.state.elapsed, 0));
+    try std.testing.expectEqual(delivered, t.state.delivered);
+    try std.testing.expectEqual(total, t.state.revenue);
+    var outbound: usize = 0;
+    for (&t.state.drones) |*d| if (d.state == .outbound) {
+        outbound += 1;
+    };
+    try std.testing.expectEqual(t.state.requested, t.state.dropped + t.state.delivered + t.state.queued + outbound);
+}

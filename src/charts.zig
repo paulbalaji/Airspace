@@ -5,7 +5,7 @@ const r = @import("ray.zig").r;
 const c = @import("city.zig").color;
 const archive = @import("history.zig");
 const metrics = @import("metrics.zig");
-const scenario = @import("scenario.zig");
+
 const colors = [_]u32{ 0x87b6ff, 0xffbc66, 0x58edd1, 0xda99ff, 0xff7886, 0xbdda70 };
 const muted = 0x96adc1;
 const white = 0xeef4fa;
@@ -26,7 +26,7 @@ const Mode = enum { live, original, replay };
 var original: [3]Series = undefined;
 var replays: [6]Series = @splat(.{});
 var sims: [6]sim.Thesis = undefined;
-var live: [6]Series = @splat(.{});
+var live: [sim.Metro.hubs + 1]Series = @splat(.{});
 var hub: usize = 0;
 var mode: Mode = .live;
 var page: usize = 0;
@@ -156,7 +156,7 @@ pub fn draw(s: anytype, w: i32, h: i32) bool {
     switch (mode) {
         .live => {
             ui.number(24, 76, 16, muted, "Current policy   {s}   /   10 s samples   /   last {d:.1} min", .{ sim.labels[@intFromEnum(s.policy)], f(lines[0].count - 1) / 6 });
-            const names = if (@TypeOf(s.*).thesis) scenario.campus_names else scenario.names;
+            const names = @TypeOf(s.*).names;
             if (ui.button(w - 267, 65, 243, if (hub == 0) "All hubs" else names[hub - 1], true)) hub = (hub + 1) % (names.len + 1);
         },
         .original => ui.label(24, 76, 16, muted, "Original SpatialOS runs   /   16 June   /   both controllers   /   359 min"),
@@ -180,7 +180,7 @@ pub fn draw(s: anytype, w: i32, h: i32) bool {
 }
 
 // Keep the real-time window independent of the simulated playhead.
-var realtime: [6]Series = @splat(.{});
+var realtime: [sim.Metro.hubs + 1]Series = @splat(.{});
 var realtime_next: f32 = 0;
 pub fn beginSession() void {
     realtime_next = 0;

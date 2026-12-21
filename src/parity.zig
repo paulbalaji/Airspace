@@ -101,3 +101,6 @@ test {
     _ = @import("orbit.zig");
     _ = @import("restricted.zig");
 }
+test {
+    _ = @import("metro.zig");
+}
