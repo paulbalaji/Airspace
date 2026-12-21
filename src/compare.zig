@@ -44,15 +44,10 @@ pub fn main(init: std.process.Init) !void {
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
     try out.writeAll(header);
-    for ([_]usize{ 1, 3 }) |load| {
-        for (sim.policies) |policy| {
-            var s = sim.Thesis.london();
-            s.policy = policy;
-            s.rate *= @floatFromInt(load);
-            for (0..(history.minutes - 1) * 60 * 4) |_| s.step(0.25);
-            try snapshot(out, &s, load, null);
-            for (0..sim.Thesis.hubs) |hub| try snapshot(out, &s, load, hub);
-        }
+    for (try @import("experiments.zig").batch(init, 1, false)) |*row| {
+        const s = &row.runs[0];
+        try snapshot(out, s, row.load, null);
+        for (0..sim.Thesis.hubs) |hub| try snapshot(out, s, row.load, hub);
     }
     try out.flush();
 }
