@@ -26,7 +26,7 @@ zig build sharing -Doptimize=ReleaseFast > sharing.csv
 
 ## Explore the network
 
-**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The London timeline spans 359 minutes and the 3,000-drone timeline spans 15 minutes.
+**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. Both larger fleets run for 15 minutes in simulated mode.
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
@@ -97,23 +97,31 @@ The [paired experiment](docs/sharing.csv) uses seeds 42 through 46, 359 minutes 
 
 Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 3.40 per run while mean delivery time rose by 45 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
 
+## Metro London
+
+Select **6,000** for 20 depots and 1,024 mapped destinations. Hover over numbered pins for names or use **Next 5 hubs** to page through the fleet. The live charts cover the whole network and individual depots.
+
+Nine fixed restriction polygons use published boundaries and simplified approximations. Two fictional exercises close the amber zones from 02:00 to 05:00 and 09:00 to 12:00. Scrub across an amber interval to see them appear and expire. Dispatchers anticipate closures on outbound and return legs. [Sources, assumptions and routing details](docs/restrictions.md).
+
+![Metro London with temporary closures in amber and permanent simulation restrictions in red](docs/metro.png)
+
 ## Stress test
 
 Switch to **3,000 drones** for five depots, 128 mapped destinations, varying payloads and finite charging pads. Change the wind in the sidebar and watch the charging queue. The map starts 150 simulated seconds into this scenario.
 
 ![Three thousand drones in the five-hub scenario with charging queues and a Westminster exclusion zone](docs/stress.png)
 
-The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. These are medians of three local runs on an Apple M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
+The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These are medians of three local runs on an Apple M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
 
 | Fleet | Mean airborne (rounded down) | Wall time for 300 simulated seconds (ms) | Time per tick (µs) |
 | ---: | ---: | ---: | ---: |
-| 60 | 27 | 1.19 | 0.99 |
-| 1,000 | 473 | 24.02 | 20.02 |
-| 3,000 | 1,388 | 75.58 | 62.98 |
-| 6,000 | 2,778 | 191.70 | 159.75 |
+| 60 | 27 | 0.84 | 0.70 |
+| 1,000 | 473 | 18.23 | 15.19 |
+| 3,000 | 1,388 | 62.45 | 52.04 |
+| 6,000 | 2,778 | 153.80 | 128.17 |
 
 ## Origins and licensing
 
 The dissertation built on the [AATC group project](https://github.com/samuknet/aatc-visualiser) by Sam Wood, Jan Matas, Galina Peycheva, Andrea Janoscikova, David Cattle and Paul Balaji. Its flight paths and shaded exclusion volumes inspired this viewer.
 
-Code is [MIT licensed](LICENSE). London geography © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under ODbL 1.0. See [data sources and regeneration](src/data/README.md). This is a research simulator. The zones and flight rules are fictional and unsuitable for navigation.
+Code is [MIT licensed](LICENSE). London geography © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under ODbL 1.0. See [data sources and regeneration](src/data/README.md). This is a research simulator. The airspace model is incomplete and unsuitable for navigation.

@@ -19,9 +19,18 @@ const button = ui.button;
 const timeline = @import("timeline.zig");
 const charts = @import("charts.zig");
 const traffic = @import("traffic.zig");
-fn screen(camera: r.Camera3D, a: sim.Point, h: f32) r.Vector2 {
-    return r.GetWorldToScreen(v(a.x, h, a.z), camera);
-}
+const V3 = @Vector(3, f32);
+const Projection = struct {
+    target: V3,
+    right: V3,
+    up: V3,
+    cx: f32,
+    cy: f32,
+    fn screen(self: Projection, a: sim.Point, h: f32) r.Vector2 {
+        const offset = V3{ a.x, h, a.z } - self.target;
+        return .{ .x = self.cx + @reduce(.Add, offset * self.right), .y = self.cy - @reduce(.Add, offset * self.up) };
+    }
+};
 fn remaining(d: sim.Drone) f32 {
     var distance: f32 = 0;
     var start = d.pos;
@@ -31,8 +40,45 @@ fn remaining(d: sim.Drone) f32 {
     }
     return distance + start.distance(d.target);
 }
-fn drawZone(points: []const sim.Point) void {
-    const tint = c(0xff6969);
+// Split a concave cap into horizontal trapezoids. Each band has the
+// same edge ordering throughout, including at inward corners.
+fn shade(points: []const sim.Point, color: r.Color) void {
+    const Edge = struct {
+        lo: f32,
+        hi: f32,
+        fn less(_: void, a: @This(), b: @This()) bool {
+            return a.lo + a.hi < b.lo + b.hi;
+        }
+    };
+    var levels: [64]f32 = undefined;
+    var edges: [64]Edge = undefined;
+    for (points, 0..) |a, i| levels[i] = a.z;
+    std.mem.sort(f32, levels[0..points.len], {}, std.sort.asc(f32));
+    for (levels[0 .. points.len - 1], levels[1..points.len]) |lo, hi| {
+        if (lo == hi) continue;
+        var n: usize = 0;
+        for (points, 0..) |a, i| {
+            const b = points[(i + 1) % points.len];
+            if (@min(a.z, b.z) > lo or @max(a.z, b.z) < hi) continue;
+            const slope = (b.x - a.x) / (b.z - a.z);
+            edges[n] = .{ .lo = a.x + (lo - a.z) * slope, .hi = a.x + (hi - a.z) * slope };
+            n += 1;
+        }
+        std.mem.sort(Edge, edges[0..n], {}, Edge.less);
+        for (0..n / 2) |i| {
+            const left = edges[2 * i];
+            const right = edges[2 * i + 1];
+            const a = v(left.lo, 100, lo);
+            const b = v(right.hi, 100, hi);
+            r.DrawTriangle3D(a, v(right.lo, 100, lo), b, color);
+            r.DrawTriangle3D(a, b, v(left.hi, 100, hi), color);
+        }
+    }
+}
+const temporary = 0xffbd45;
+fn drawZone(points: []const sim.Point, exercise: bool) void {
+    const tint = c(if (exercise) temporary else 0xff6969);
+    shade(points, r.Fade(tint, if (exercise) 0.38 else 0.23));
     const wall = r.Fade(tint, 0.22);
     for (points, 0..) |a, i| {
         const b = points[(i + 1) % points.len];
@@ -56,34 +102,41 @@ fn drawZones(comptime Model: type, closed: bool) void {
     r.rlDisableDepthMask();
     r.rlDisableBackfaceCulling();
     if (Model.metro) {
-        for (@import("restricted.zig").zones) |poly| drawZone(poly);
-        if (closed) for (metro.events) |poly| drawZone(poly);
+        for (@import("restricted.zig").zones) |poly| drawZone(poly, false);
+        if (closed) for (metro.events) |poly| drawZone(poly, true);
     } else if (Model.thesis) {
-        for (@import("airspace.zig").zones) |polygon| drawZone(polygon);
+        for (@import("airspace.zig").zones) |polygon| drawZone(polygon, false);
     } else {
         const a = traffic.zone.min;
         const b = traffic.zone.max;
-        drawZone(&.{ a, scenario.p(b.x, a.z), b, scenario.p(a.x, b.z) });
+        drawZone(&.{ a, scenario.p(b.x, a.z), b, scenario.p(a.x, b.z) }, false);
     }
     r.rlDrawRenderBatchActive();
     r.rlEnableBackfaceCulling();
     r.rlEnableDepthMask();
 }
 
-fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
+fn flights(camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, w: i32, h: i32) void {
+    const width: f32 = @floatFromInt(w);
+    const height: f32 = @floatFromInt(h);
+    const scale: V3 = @splat(height / (camera.fovy * 100));
+    const basis = view.basis();
+    const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = width / 2, .cy = height / 2 };
+    const mouse = r.GetMousePosition();
     const Model = @TypeOf(s.*);
     const names = Model.names;
     var hovered: ?usize = null;
     for (&s.drones, 0..) |*d, id| {
         if (d.state != .outbound and d.state != .returning) continue;
         const tint = c(if (d.order.transferred and d.state == .outbound) mint else if (d.state == .outbound) gold else 0x8ebaff);
-        const pos = screen(camera, d.pos, d.altitude);
-        if (inside(@as(i32, @intFromFloat(pos.x)) - 10, @as(i32, @intFromFloat(pos.y)) - 10, 20, 20)) hovered = id;
-        const dest = screen(camera, d.target, d.altitude);
+        const pos = proj.screen(d.pos, d.altitude);
+        if (!routes and (pos.x < -20 or pos.x > width - 260 or pos.y < 46 or pos.y > height - 189)) continue;
+        if (@abs(mouse.x - pos.x) < 10 and @abs(mouse.y - pos.y) < 10) hovered = id;
         if (routes) {
+            const dest = proj.screen(d.target, d.altitude);
             var previous = pos;
             for (d.route.waypoints[d.route.index..d.route.len]) |turn| {
-                const p = screen(camera, turn, d.altitude);
+                const p = proj.screen(turn, d.altitude);
                 r.DrawLineEx(previous, p, 1.4, r.Fade(tint, 0.55));
                 previous = p;
             }
@@ -91,10 +144,10 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
             if (d.state == .outbound) r.DrawRing(dest, 4, 5, 0, 360, 14, tint);
         }
         if (s.drones.len > 500 and camera.fovy > 16) {
-            r.DrawCircleV(pos, 2.2, tint);
+            r.DrawPoly(pos, 6, 2.2, 0, tint);
             continue;
         }
-        const next = screen(camera, d.route.next(d.target), d.altitude);
+        const next = proj.screen(d.route.next(d.target), d.altitude);
         const angle = std.math.atan2(next.y - pos.y, next.x - pos.x) * 180 / std.math.pi;
         if (camera.fovy < 21) {
             for ([_]f32{ -1, 1 }) |dx| for ([_]f32{ -1, 1 }) |dy| {
@@ -109,7 +162,7 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
         r.DrawPoly(pos, 3, 6, angle, tint);
     }
     for (s.depots[0..Model.hubs], 0..) |a, i| {
-        const pos = screen(camera, a, 25);
+        const pos = proj.screen(a, 25);
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
         if (Model.metro and camera.fovy > 90 and !inside(x - 15, y - 20, 30, 30)) {
@@ -119,8 +172,8 @@ fn flights(camera: r.Camera3D, s: anytype, routes: bool) void {
         }
         r.DrawLine(x, y, x, y - 36, c(mint));
         r.DrawCircle(x, y, 4, c(mint));
-        const w: i32 = 26 + @as(i32, @intCast(names[i].len)) * 8;
-        rect(x - 10, y - 57, w, 23, 0x0a2029);
+        const label_width: i32 = 26 + @as(i32, @intCast(names[i].len)) * 8;
+        rect(x - 10, y - 57, label_width, 23, 0x0a2029);
         rect(x - 10, y - 57, 3, 23, mint);
         label(x, y - 52, 14, mint, names[i]);
     }
@@ -265,6 +318,12 @@ pub fn main() void {
     }) orelse break;
 }
 fn viewer(comptime Model: type) ?sim.Kind {
+    const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
+    defer r.UnloadShader(shader);
+    var layer: r.RenderTexture2D = std.mem.zeroes(r.RenderTexture2D);
+    defer if (layer.id != 0) r.UnloadRenderTexture(layer);
+    const Key = struct { cam: r.Camera3D, hidden: bool, closed: bool };
+    var last: ?Key = null;
     var page: usize = 0;
     const T = timeline.Timeline(Model);
     const Store = struct {
@@ -317,6 +376,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
         if (r.IsKeyPressed(r.KEY_R)) {
             const settings = timeline.Settings.read(s);
             if (simulated) {
+                charts.reset();
                 t.reset(settings);
                 target = 0;
             } else {
@@ -372,12 +432,32 @@ fn viewer(comptime Model: type) ?sim.Kind {
         if (r.IsKeyPressed(r.KEY_H)) view = home;
         const closed = Model.metro and metro.active(s.elapsed, 0);
         const cam = mapCamera(&view, w, h, dragging);
-        r.BeginMode3D(cam);
-        city.draw(s.depots[0..Model.hubs], cam, view.basis().right);
-        @import("landmarks.zig").draw();
-        if (!hide_overlays) drawZones(Model, closed);
-        r.EndMode3D();
-        if (!hide_overlays) flights(cam, s, routes);
+        // Cache only the depth-tested scene. Aircraft and UI stay live.
+        const factor: i32 = if (w <= 1600 and h <= 1000) 2 else 1;
+        if (layer.texture.width != w * factor or layer.texture.height != h * factor) {
+            if (layer.id != 0) r.UnloadRenderTexture(layer);
+            layer = r.LoadRenderTexture(w * factor, h * factor);
+            r.SetTextureFilter(layer.texture, r.TEXTURE_FILTER_BILINEAR);
+            last = null;
+        }
+        const key = Key{ .cam = cam, .hidden = hide_overlays, .closed = closed };
+        if (last == null or !std.meta.eql(last.?, key)) {
+            r.BeginTextureMode(layer);
+            r.ClearBackground(c(0x101b2a));
+            r.BeginMode3D(cam);
+            city.draw(s.depots[0..Model.hubs], cam, view.basis().right);
+            @import("landmarks.zig").draw();
+            if (!hide_overlays) {
+                r.BeginShaderMode(shader);
+                drawZones(Model, closed);
+                r.EndShaderMode();
+            }
+            r.EndMode3D();
+            r.EndTextureMode();
+            last = key;
+        }
+        r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, .{ .width = @floatFromInt(w), .height = @floatFromInt(h) }, .{}, 0, c(0xffffff));
+        if (!hide_overlays) flights(cam, s, routes, view, w, h);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
@@ -397,7 +477,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
             rect(track_start, track_y - 2, width, 4, 0x31455b);
             if (Model.metro) for (metro.windows) |window| {
                 const scale = @as(f32, @floatFromInt(width)) / T.seconds;
-                rect(track_start + @as(i32, @intFromFloat(window.start * scale)), track_y - 10, @intFromFloat((window.end - window.start) * scale), 3, 0xff8585);
+                rect(track_start + @as(i32, @intFromFloat(window.start * scale)), track_y - 10, @intFromFloat((window.end - window.start) * scale), 3, temporary);
             };
             rect(track_start, track_y - 2, progress, 4, mint);
             for (0..13) |i| rect(track_start + @divTrunc(width * @as(i32, @intCast(i)), 12), track_y - 5, 1, 10, muted);

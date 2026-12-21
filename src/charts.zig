@@ -33,6 +33,7 @@ var page: usize = 0;
 var minute: usize = 0;
 var shown = [_]bool{true} ** 6;
 var next_sample: f32 = 0;
+var last_sample: ?usize = null;
 
 pub fn init() void {
     for (&original, 0..) |*line, i| {
@@ -52,6 +53,7 @@ fn startReplay(sharing: bool) void {
     }
 }
 pub fn reset() void {
+    last_sample = null;
     for (&live) |*line| line.count = 0;
     next_sample = 0;
     hub = 0;
@@ -188,6 +190,7 @@ pub fn beginSession() void {
     reset();
 }
 pub fn switchClock(simulated: bool) void {
+    last_sample = null;
     hub = 0;
     mode = .live;
     if (simulated) {
@@ -200,6 +203,8 @@ pub fn switchClock(simulated: bool) void {
 }
 pub fn follow(t: anytype) void {
     const end = t.tick / @import("timeline.zig").sample_ticks + 1;
+    if (last_sample == end) return;
+    last_sample = end;
     const start = end -| archive.minutes;
     for (0..t.samples[0].len) |i| {
         live[i].count = end - start;
