@@ -141,6 +141,7 @@ test "stress replay preserves weather changes and charging queues" {
     try std.testing.expectEqual(s.waiting(), t.state.waiting());
     for (&s.drones, &t.state.drones) |*a, *b| {
         try std.testing.expectEqual(a.battery, b.battery);
+        try std.testing.expectEqual(a.altitude, b.altitude);
         try std.testing.expectEqual(a.state, b.state);
     }
 }

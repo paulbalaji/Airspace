@@ -175,7 +175,6 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         docks: [slots]Dock = @splat(.{}),
         pads_per_depot: usize = if (metro) per_hub / 6 else (n + 29) / 30,
         weather: Weather = .calm,
-        grid: traffic.Grid(n) = .{},
         energy_used: f64 = 0,
         depots: [slots]Point,
         homes: [stops]Point,
@@ -332,7 +331,9 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 launch = @splat(true);
                 self.next_launch += 10;
             }
-            self.grid.reset();
+            // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
+            var grid: traffic.Grid(n) = undefined;
+            grid.reset();
             for (&self.drones, 0..) |*drone, i| {
                 const dock = &self.docks[drone.depot];
                 const stats = &self.stats[drone.depot];
@@ -409,7 +410,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     },
                 }
                 if (drone.state == .outbound or drone.state == .returning) {
-                    drone.altitude = self.grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
+                    drone.altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
                 }
             }
             // Admit only after all arrivals and completions, preserving FIFO order.
