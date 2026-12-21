@@ -161,14 +161,48 @@ fn cathedral() void {
     rod(v(-2, 109, 0), v(2, 109, 0), 0.4, gold);
 }
 
-fn bridge() void {
+fn bascule(s: f32, lift: f32) void {
+    const blue = 0x3989b7;
+    const hinge = s * 33;
+    rod(v(-10, 8.35, hinge), v(10, 8.35, hinge), 1.1, blue);
+    r.rlPushMatrix();
+    defer r.rlPopMatrix();
+    r.rlTranslatef(0, 0.0835, hinge / 100);
+    r.rlRotatef(s * 86 * lift, 1, 0, 0);
+    // Everything on the leaf rotates about the transverse shaft, including
+    // the underside bracing visible to boats when the road is open.
+    const mid = -hinge / 2;
+    block(0, 0.65, mid, 18, 1, 33, slate);
+    for (sides) |side| {
+        block(7 * side, 1.65, mid, 4, 0.2, 33, stone);
+        block(8.7 * side, 2.6, mid, 0.4, 0.3, 33, silver);
+        block(8.7 * side, 0, mid, 0.6, 1.8, 33, blue);
+        block(4 * side, 0, mid, 0.6, 0.8, 33, blue);
+    }
+    for (0..6) |i| {
+        const z = -s * @as(f32, @floatFromInt(i)) * 5.5;
+        block(0, 1.65, z - s * 2.75, 0.22, 0.1, 2.5, ivory);
+        block(0, 0, z - s * 0.3, 17, 0.8, 0.6, steel);
+        for (sides) |side| {
+            const x = 8.7 * side;
+            block(x, 1.8, z - s * 0.3, 0.35, 1, 0.35, blue);
+            rod(v(0, 0.3, z), v(x, 0.3, z - s * 5.5), 0.22, steel);
+        }
+    }
+    block(0, 0, -s * 32.7, 18, 1.5, 0.6, steel);
+}
+
+fn bridge(lift: f32) void {
     place(2404, 499, -23);
     defer r.rlPopMatrix();
-    block(0, 8, 0, 18, 2, 266, slate);
     for (sides) |s| {
+        bascule(s, lift);
+        block(0, 8, s * 83, 18, 2, 100, slate);
         const z = 41 * s;
-        block(0, 0, z, 51, 9, 18, stone);
+        block(0, 0, z, 51, 9, 16, stone);
         for (sides) |side| {
+            block(8.7 * side, 10, s * 83, 0.7, 1.25, 100, steel);
+            block(7 * side, 10, s * 83, 4, 0.2, 100, stone);
             const x = side * 10;
             block(x, 8, z, 9, 40, 15, stone);
             block(x, 22, z, 10, 2, 16, ivory);
@@ -207,7 +241,92 @@ fn bridge() void {
         const x = s * 8;
         block(x, 42, 0, 4, 4, 82, steel);
         block(x, 44, 0, 4.2, 1.2, 82, slate);
-        block(x, 10, 0, 0.7, 1, 266, steel);
+    }
+}
+
+fn belfast() void {
+    const grey = 0x9cabbb;
+    const pale = 0xc3d0d6;
+    const deck = 0x736d65;
+    const dark = 0x22384a;
+    // The dogleg gangway from Queen's Walk meets the port quarter.
+    block(1985, 3, 440, 14, 3, 12, slate);
+    block(2023, 5, 436, 68, 1, 4, grey);
+    for (sides) |s| {
+        block(2023, 6, 436 + s * 1.9, 68, 1, 0.3, silver);
+        drum(1992 + s * 5, 3, 437, 0.7, 0.7, 5, 6, dark);
+    }
+    {
+        place(2061, 421, -16.6);
+        defer r.rlPopMatrix();
+        block(0, 5, 0, 4, 1, 32, grey);
+        for (sides) |s| block(1.9 * s, 6, 0, 0.3, 1, 32, silver);
+    }
+
+    place(1991, 381.5, -16.6);
+    defer r.rlPopMatrix();
+    // From the upstream bow to the stern, each station gives distance
+    // along the keel, half beam and deck elevation above the map plane.
+    const stations = [_][3]f32{
+        .{ -93.5, 0, 11 }, .{ -76, 5.5, 10 }, .{ -60, 8, 9.5 },
+        .{ -43, 9.8, 9 },  .{ -21, 10.5, 9 }, .{ 5, 10.5, 9 },
+        .{ 27, 10.5, 9 },  .{ 44, 9.7, 8 },   .{ 64, 8.2, 8 },
+        .{ 82, 5, 8 },     .{ 91, 2.5, 8 },   .{ 93.5, 0, 8 },
+    };
+    const paint = [_]u32{ grey, slate, pale, grey, slate, grey, pale, slate, grey, pale, grey };
+    for (stations[0 .. stations.len - 1], stations[1..], paint) |a, b, tint| {
+        const x, const w, const y = a;
+        const u, const d, const h = b;
+        facade(v(x, y, -w), v(x, y, w), v(u, h, d), v(u, h, -d), deck);
+        for (sides) |s| {
+            const left = if (s > 0) a else b;
+            const right = if (s > 0) b else a;
+            const start = v(left[0], 3.8, s * left[1] * 0.9);
+            const bottom = v(right[0], 3.8, s * right[1] * 0.9);
+            const top = v(left[0], left[2], s * left[1]);
+            const end = v(right[0], right[2], s * right[1]);
+            facade(v(left[0], 2, s * left[1] * 0.9), v(right[0], 2, s * right[1] * 0.9), bottom, start, dark);
+            r.DrawTriangle3D(start, bottom, end, color(tint));
+            r.DrawTriangle3D(start, end, top, color(if (tint == slate) grey else tint));
+            rod(top, end, 0.18, pale);
+        }
+    }
+
+    block(-4, 7.9, 0, 99, 4.1, 12, grey);
+    block(-36, 12, 0, 20, 7, 11, pale);
+    block(-37, 19, 0, 16, 1.6, 13, dark);
+    block(-37, 20.6, 0, 17, 0.8, 14, silver);
+    drum(-36, 21.4, 0, 3, 2.5, 3, 8, grey);
+    block(33, 12, 0, 12, 5, 9, pale);
+    for (sides) |s| {
+        // Two pairs of triple turrets, the inboard pair firing over the outer.
+        for ([_]f32{ 0, 1 }) |inner| {
+            const x = s * (63 - inner * 10) - 2;
+            const y = 10 + inner * 3;
+            drum(x, 8, 0, 4, 4, y - 8, 10, slate);
+            block(x, y, 0, 8, 3.6, 8, grey);
+            block(x, y + 3.6, 0, 8, 0.4, 8, pale);
+            for ([_]f32{ -2, 0, 2 }) |z| rod(v(x + s * 4, y + 2, z), v(x + s * 11, y + 3, z), 0.38, dark);
+        }
+        for ([_]f32{ -15, 0, 15 }) |x| {
+            const z = 7 * s;
+            rod(v(x - 4, 13, z), v(x + 4, 13, z), 1.35, ivory);
+            block(x, 14, z, 6, 0.5, 1.7, 0xcb7445);
+        }
+    }
+    for ([_]f32{ -5, 23 }) |x| {
+        rod(v(x, 12, 0), v(x + 1, 23, 0), 3.2, grey);
+        rod(v(x + 1, 23, 0), v(x + 1.2, 25, 0), 3.4, dark);
+    }
+    for ([_]f32{ -28, 13 }, [_]f32{ 44, 38 }) |x, h| {
+        for (sides) |s| {
+            rod(v(x + 3, 12, 4 * s), v(x, h - 6, 0), 0.52, slate);
+            rod(v(x, h - 12, 0), v(x, h - 9, 7 * s), 0.22, grey);
+        }
+        rod(v(x, 12, 0), v(x, h, 0), 0.6, grey);
+        block(x, h - 9, 0, 1, 0.6, 15, pale);
+        block(x, h - 5, 0, 3, 0.6, 6, slate);
+        block(x, h - 3, 0, 1.2, 2, 8, pale);
     }
 }
 
@@ -246,11 +365,12 @@ fn elizabeth() void {
     drum(0, 94, 0, 0.45, 0, 2, 6, gold);
 }
 
-pub fn draw() void {
+pub fn draw(lift: f32) void {
     eye();
     shard();
     gherkin();
     cathedral();
-    bridge();
+    bridge(lift);
+    belfast();
     elizabeth();
 }

@@ -80,7 +80,7 @@ def polygons(geometry):
 
 
 # The renderer supplies more detailed models for these OSM footprints.
-LANDMARKS = {9918978, 62221474, 247114296, 408137748, 738323974,
+LANDMARKS = {9918978, 10012122, 62221474, 247114296, 408137748, 738323974,
              735305482, 735305492, 735305574, 735305582, 735315948}
 ROAD_WIDTH = {'motorway': 17, 'trunk': 16, 'primary': 14, 'secondary': 11,
               'tertiary': 9, 'residential': 6, 'pedestrian': 5, 'living_street': 5}
@@ -133,6 +133,10 @@ def build(features):
              heights(tags, i)[1] > 0 and geom.is_valid]
     tree = shapely.STRtree(bases)
     for kind, ident, tags, geom in features:
+        # Tower Bridge's two moving leaves replace the fixed deck and road.
+        if (kind == 'part' and ident in (1868113688, 1868113690)) or (
+                kind == 'bridge' and ident in (97440715, 153173958)):
+            continue
         low = 0
         if kind in ('building', 'part'):
             if ident in LANDMARKS or geom.area < (12 if kind == 'part' else 70):

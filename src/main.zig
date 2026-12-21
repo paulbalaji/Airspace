@@ -246,6 +246,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
         .{ .pivot = .{ 8, 0.5, -4.2 }, .yaw = -0.39, .elevation = 25, .zoom = 13 },
         .{ .pivot = .{ 24.04, 0.34, 4.99 }, .yaw = 1.27, .elevation = 17, .zoom = 11 },
         .{ .pivot = .{ -10.11, 0.45, 10.34 }, .yaw = 1.0, .elevation = 17, .zoom = 16 },
+        .{ .pivot = .{ 22.28, 0.14, 4.58 }, .yaw = 0.62, .elevation = 25, .zoom = 11.6 },
     };
     for (views, 0..) |preset, i| if (r.IsKeyPressed(r.KEY_ONE + @as(i32, @intCast(i)))) {
         view.* = preset;
@@ -350,7 +351,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
     defer r.UnloadShader(shader);
     var layer: r.RenderTexture2D = std.mem.zeroes(r.RenderTexture2D);
     defer if (layer.id != 0) r.UnloadRenderTexture(layer);
-    const Key = struct { cam: r.Camera3D, hidden: bool, closed: bool };
+    const Key = struct { cam: r.Camera3D, hidden: bool, closed: bool, river: f32 };
     var last: ?Key = null;
     var page: usize = 0;
     const T = timeline.Timeline(Model);
@@ -473,13 +474,21 @@ fn viewer(comptime Model: type) ?sim.Kind {
             r.SetTextureFilter(layer.texture, r.TEXTURE_FILTER_BILINEAR);
             last = null;
         }
-        const key = Key{ .cam = cam, .hidden = hide_overlays, .closed = closed };
+        // Only invalidate the city cache for movement at river detail scale.
+        // The boats run within 11 map units of Tower Bridge.
+        const offset = view.pivot - V3{ 24.04, 0.03, 4.99 };
+        const basis = view.basis();
+        const span = cam.fovy * viewport.width / viewport.height;
+        const river = cam.fovy < 13 and
+            @abs(@reduce(.Add, offset * basis.right)) <= 11 + span / 2 and
+            @abs(@reduce(.Add, offset * basis.up)) <= 11 + cam.fovy / 2;
+        const key = Key{ .cam = cam, .hidden = hide_overlays, .closed = closed, .river = if (river) s.elapsed else 0 };
         if (last == null or !std.meta.eql(last.?, key)) {
             r.BeginTextureMode(layer);
             r.ClearBackground(c(0x101b2a));
             r.BeginMode3D(cam);
-            city.draw(s.depots[0..Model.hubs], cam, view.basis().right, cam.fovy * viewport.width / viewport.height);
-            @import("landmarks.zig").draw();
+            city.draw(s.depots[0..Model.hubs], cam, basis.right, span);
+            if (river) @import("thames.zig").draw(s.elapsed) else @import("landmarks.zig").draw(0);
             if (!hide_overlays) {
                 r.BeginShaderMode(shader);
                 drawZones(Model, closed);
@@ -527,7 +536,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
         if (button(if (simulated) 433 else 201, h - 50, 107, "Charts   G", false)) graphs = true;
         label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
         if (hide_overlays) {
-            label(22, 87, 15, white, "M   Show flights     /     1 to 6   Landmarks");
+            label(22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
         } else {
             rect(18, 83, if (s.transfers > 0) 390 else 301, 33, 0x0b1522);
             label(30, 92, 15, gold, "Outbound");
