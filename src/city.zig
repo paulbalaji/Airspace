@@ -31,43 +31,54 @@ const Tile = struct {
     }
 };
 const directory = @embedFile("data/tiles.bin");
-const stride = 14;
+const stride = 18;
 var tiles: [directory.len / stride]Tile = @splat(.{});
 var shader: ?r.Shader = null;
 const palette = [_]u32{ 0x14536a, 0x204941, 0x374458, 0x69899c, 0x819bb3, 0x445970, 0x52647a, 0x3d526b, 0x2c4057, 0x26394d, 0x877f78, 0x516073, 0x667385, 0x173c36, 0x6090ad };
 
 fn load() void {
     const data = @embedFile("data/london.bin");
-    var remaining = std.mem.readInt(u32, data[0..4], .little);
-    var input = std.Io.Reader.fixed(data[4..]);
+    var input = std.Io.Reader.fixed(data);
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var stream = std.compress.flate.Decompress.init(&input, .zlib, &window);
+    var colours: [palette.len]r.Color = undefined;
+    for (&colours, palette) |*entry, hex| entry.* = color(hex);
     shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("london.frag"));
     for (&tiles, 0..) |*tile, i| {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
         if (count == 0) continue;
-        remaining -= count;
+        const index_count = std.mem.readInt(u32, row[4..8], .little);
         var bounds: [5]f32 = undefined;
-        for (&bounds, 0..) |*f, j| f.* = @as(f32, @floatFromInt(std.mem.readInt(i16, row[4 + j * 2 ..][0..2], .little))) / 100;
+        for (&bounds, 0..) |*f, j| f.* = @as(f32, @floatFromInt(std.mem.readInt(i16, row[8 + j * 2 ..][0..2], .little))) / 100;
         const lo = @Vector(3, f32){ bounds[0], 0, bounds[1] };
         const hi = @Vector(3, f32){ bounds[2], bounds[4], bounds[3] };
         tile.center = (lo + hi) * @as(@Vector(3, f32), @splat(0.5));
         tile.extent = hi - tile.center;
         var mesh = std.mem.zeroes(r.Mesh);
         mesh.vertexCount = @intCast(count);
-        mesh.triangleCount = @intCast(count / 3);
+        mesh.triangleCount = @intCast(index_count / 3);
         mesh.vertices = @ptrCast(@alignCast(r.MemAlloc(count * 12) orelse @panic("London vertices")));
         mesh.colors = @ptrCast(r.MemAlloc(count * 4) orelse @panic("London colours"));
         const vertices: [*]r.Vector3 = @ptrCast(mesh.vertices);
         const colors: [*]r.Color = @ptrCast(mesh.colors);
+        var previous: @Vector(7, u8) = @splat(0);
         for (0..count) |j| {
-            const bytes = stream.reader.take(7) catch @panic("Invalid London data");
+            const delta = stream.reader.takeArray(7) catch @panic("Invalid London data");
+            previous +%= delta.*;
+            const bytes: [7]u8 = previous;
             vertices[j] = v(@floatFromInt(std.mem.readInt(i16, bytes[0..2], .little)), @floatFromInt(std.mem.readInt(i16, bytes[4..6], .little)), @floatFromInt(std.mem.readInt(i16, bytes[2..4], .little)));
-            colors[j] = color(palette[bytes[6]]);
+            colors[j] = colours[bytes[6]];
+        }
+        mesh.indices = @ptrCast(@alignCast(r.MemAlloc(index_count * 2) orelse @panic("London indices")));
+        var index: u16 = 0;
+        for (mesh.indices[0..index_count]) |*slot| {
+            index +%= stream.reader.takeInt(u16, .little) catch @panic("Invalid London index");
+            std.debug.assert(index < count);
+            slot.* = index;
         }
         r.UploadMesh(&mesh, false);
-        // Rendering only needs the GPU copy.
+        // raylib uses the indices pointer to select indexed drawing.
         r.MemFree(mesh.vertices);
         r.MemFree(mesh.colors);
         mesh.vertices = null;
@@ -76,7 +87,7 @@ fn load() void {
         model.materials[0].shader = shader.?;
         tile.model = model;
     }
-    std.debug.assert(remaining == 0);
+    if (stream.reader.discardRemaining() catch @panic("Truncated London data") != 0) @panic("Unexpected London data");
 }
 pub fn deinit() void {
     for (&tiles) |*tile| {

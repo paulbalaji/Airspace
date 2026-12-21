@@ -80,7 +80,7 @@ Each row uses 1,959 requests, seed 42 and the same 30 aircraft. The CSV also inc
 
 ## Can South Bank help City University?
 
-Switch on **Share overflow** in Small London to let a controller hand off an order it would otherwise drop. Shared outbound flights appear in mint. Press **R** to start a fresh run with sharing enabled. The independent **Simulate** tab has its own switch that restarts all six policies. Sharing defaults to off, preserving the [v0.1.0 baseline](https://github.com/paulbalaji/drone-sim-zig/releases/tag/v0.1.0).
+Switch on **Share overflow** in Small London to let a controller hand off an order it would otherwise drop. Shared outbound flights appear in mint. Press **R** to start a fresh run with sharing enabled. The independent **Simulate** tab has its own switch that restarts all six policies. Sharing defaults to off, preserving the [v0.1.0 baseline](https://github.com/paulbalaji/Airspace/releases/tag/v0.1.0).
 
 The receiving campus must have an empty queue, an idle aircraft and a route longer than the 250 m minimum in straight-line distance. Expected revenue at the earliest scheduled delivery must cover round-trip electricity. Transfers keep their original age and cannot move again. This assumes either campus can supply the package.
 
