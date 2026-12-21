@@ -43,6 +43,8 @@ zig build sharing -Doptimize=ReleaseFast > sharing.csv
 | Sidebar | Change scheduler, demand or scenario |
 | Esc | Quit |
 
+[See London from a low camera angle](docs/tilt.png). Press **H** to reset tilt, rotation, zoom and position.
+
 **Live** shows totals across the network. Click **All hubs** to cycle individual controllers. The client samples every ten simulated seconds and keeps the latest hour. Hover over a graph to inspect any sample.
 
 ![Live network load and profit](docs/live.png)

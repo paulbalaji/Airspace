@@ -33,10 +33,15 @@ fn load() r.Model {
         colors[i] = color(palette[bytes[6]]);
     }
     r.UploadMesh(&mesh, false);
-    return r.LoadModelFromMesh(mesh);
+    const city = r.LoadModelFromMesh(mesh);
+    city.materials[0].shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("london.frag"));
+    return city;
 }
 pub fn deinit() void {
-    if (model) |m| r.UnloadModel(m);
+    if (model) |m| {
+        r.UnloadShader(m.materials[0].shader);
+        r.UnloadModel(m);
+    }
     model = null;
 }
 pub fn draw(depots: []const @import("sim.zig").Point) void {
