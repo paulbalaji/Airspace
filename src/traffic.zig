@@ -84,10 +84,10 @@ pub fn plan(a: Point, b: Point) Route {
 // This models discrete separation, not continuous vertical manoeuvres.
 pub const separation = 8;
 pub fn Grid(comptime n: usize) type {
-    const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(n * 2, 16));
+    const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(n * 4, 16));
     // Every stored index, including the empty sentinel n, fits this range.
     const Index = std.math.IntFittingRange(0, n);
-    const Slot = struct { pos: Point, layer: Index, returning: bool, next: Index };
+    const Slot = struct { pos: Point, layer: Index, next: Index };
     return struct {
         head: [buckets]Index = @splat(n),
         slots: [n]Slot = undefined,
@@ -96,7 +96,10 @@ pub fn Grid(comptime n: usize) type {
         fn bucket(x: i32, z: i32, returning: bool) usize {
             const a: u32 = @bitCast(x);
             const b: u32 = @bitCast(z);
-            return ((a *% 73856093) ^ (b *% 19349663) ^ @as(u32, @intFromBool(returning))) & (buckets - 1);
+            // Opposite directions use disjoint altitude bands. Reserve the
+            // low bit so they never enter the same collision chain.
+            const cell = (a *% 73856093) ^ (b *% 19349663);
+            return ((cell << 1) & (buckets - 1)) | @as(usize, @intFromBool(returning));
         }
 
         pub fn reset(self: *@This()) void {
@@ -117,7 +120,6 @@ pub fn Grid(comptime n: usize) type {
                 while (index != n) {
                     const slot = self.slots[index];
                     index = slot.next;
-                    if (slot.returning != returning) continue;
                     const dx = pos.x - slot.pos.x;
                     const dz = pos.z - slot.pos.z;
                     if (dx * dx + dz * dz < separation * separation) self.occupied_by[slot.layer] = @intCast(id);
@@ -128,7 +130,7 @@ pub fn Grid(comptime n: usize) type {
             var layer: usize = if (preferred < n and self.occupied_by[preferred] != id) preferred else 0;
             while (self.occupied_by[layer] == id) layer += 1;
             const hash = bucket(x >> 1, z >> 1, returning);
-            self.slots[id] = .{ .pos = pos, .layer = @intCast(layer), .returning = returning, .next = self.head[hash] };
+            self.slots[id] = .{ .pos = pos, .layer = @intCast(layer), .next = self.head[hash] };
             self.head[hash] = @intCast(id);
             return base + 6 * @as(f32, @floatFromInt(layer));
         }
