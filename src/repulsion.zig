@@ -60,7 +60,8 @@ const macos = @import("builtin").os.tag == .macos;
 extern "c" fn dispatch_apply_f(iterations: usize, queue: ?*anyopaque, context: *anyopaque, work: *const fn (*anyopaque, usize) callconv(.c) void) void;
 
 pub fn Field(comptime n: usize) type {
-    const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(16, 2 * n));
+    // Small fleets still span central London. A tiny table aliases distant cells.
+    const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(512, 2 * n));
     const Index = std.math.IntFittingRange(0, n);
     const Cell = struct {
         x: i32,
