@@ -679,10 +679,13 @@ test "version 4 checkpoints retain the original direct flight rules" {
     const s = try t.allocator.create(sim.Lisbon);
     defer t.allocator.destroy(s);
     s.* = sim.Lisbon.start();
+    s.stepSerial(0.25);
     s.rate = 0;
-    const d = &s.drones[0];
-    d.state = .returning;
+    const d = for (&s.drones) |*drone| {
+        if (drone.state == .outbound) break drone;
+    } else return error.NoLaunch;
     d.battery = 0;
+    d.pos = d.target;
     d.pos.x += 120;
     var buffer = Io.Writer.Allocating.init(t.allocator);
     defer buffer.deinit();
