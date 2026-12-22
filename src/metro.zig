@@ -23,7 +23,12 @@ pub fn nearest(pos: Point, is_closed: bool) ?Point {
 }
 
 pub fn visible(a: Point, b: Point, is_closed: bool) bool {
-    return if (is_closed) closed.visible(a, b) else fixed.visible(a, b);
+    // Inclusive band overlap keeps every possible crossing, including tangencies.
+    const geometry = &@import("metal_geometry.zig").data;
+    var edges = geometry.x.starts[closed.band(@max(a.x, b.x))] & geometry.x.ends[closed.band(@min(a.x, b.x))] &
+        geometry.z.starts[closed.band(@max(a.z, b.z))] & geometry.z.ends[closed.band(@min(a.z, b.z))];
+    if (!is_closed) edges &= geometry.permanent;
+    return closed.visibleAmong(a, b, edges);
 }
 
 pub const Assignment = struct {
@@ -98,4 +103,28 @@ test "steering guard starts early enough for a wind-limited approach" {
     try std.testing.expect(a.leg(99.75, false).avoid_events);
     try std.testing.expect(a.leg(100, true).avoid_events);
     try std.testing.expect(!a.leg(720, true).avoid_events);
+}
+
+test "indexed visibility matches the full scan on edges and band boundaries" {
+    var prng = std.Random.DefaultPrng.init(141);
+    const rng = prng.random();
+    for ([_]bool{ false, true }) |active_events| {
+        for (closed.index.edges) |edge| {
+            const mid = p((edge.a.x + edge.b.x) / 2, (edge.a.z + edge.b.z) / 2);
+            for ([_]Point{ edge.a, mid, edge.b }) |a| {
+                for ([_]Point{ a, edge.a, edge.b, p(0, 0), p(a.x, a.z - 0.01), p(a.x + 0.01, a.z) }) |b| {
+                    const expected = if (active_events) closed.visible(a, b) else fixed.visible(a, b);
+                    try std.testing.expectEqual(expected, visible(a, b, active_events));
+                }
+            }
+        }
+        for (0..10000) |i| {
+            const x = (rng.float(f32) - 0.5) * 40000;
+            const z = (rng.float(f32) - 0.5) * 40000;
+            const a = p(if (i % 2 == 0) @floor(x / 256) * 256 else x, z);
+            const b = p((rng.float(f32) - 0.5) * 40000, (rng.float(f32) - 0.5) * 40000);
+            const expected = if (active_events) closed.visible(a, b) else fixed.visible(a, b);
+            try std.testing.expectEqual(expected, visible(a, b, active_events));
+        }
+    }
 }

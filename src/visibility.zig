@@ -53,6 +53,22 @@ pub fn Planner(comptime zones: []const []const Point, comptime clearance: f32) t
         fn between(a: Point, b: Point, c: Point) bool {
             return c.x >= @min(a.x, b.x) and c.x <= @max(a.x, b.x) and c.z >= @min(a.z, b.z) and c.z <= @max(a.z, b.z);
         }
+        fn intersects(line: Bounds, a: Point, b: Point, c: Point, d: Point) bool {
+            return line.overlaps(Bounds.init(c, d)) and
+                cross(a, b, c) * cross(a, b, d) <= 0 and cross(c, d, a) * cross(c, d, b) <= 0;
+        }
+
+        // Bits refer to edges in this planner's index, in polygon order.
+        pub fn visibleAmong(a: Point, b: Point, edges: u128) bool {
+            const line = Bounds.init(a, b);
+            var mask = edges;
+            while (mask != 0) : (mask &= mask - 1) {
+                const edge = index.edges[@ctz(mask)];
+                if (intersects(line, a, b, edge.a, edge.b)) return false;
+            }
+            return true;
+        }
+
         pub fn visible(a: Point, b: Point) bool {
             const line = Bounds.init(a, b);
             for (zones, bounds) |zone, box| {
@@ -60,8 +76,7 @@ pub fn Planner(comptime zones: []const []const Point, comptime clearance: f32) t
                 var c = zone[zone.len - 1];
                 for (zone) |d| {
                     defer c = d;
-                    if (!line.overlaps(Bounds.init(c, d))) continue;
-                    if (cross(a, b, c) * cross(a, b, d) <= 0 and cross(c, d, a) * cross(c, d, b) <= 0) return false;
+                    if (intersects(line, a, b, c, d)) return false;
                 }
             }
             return true;
