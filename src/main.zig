@@ -307,7 +307,7 @@ fn vec(a: @Vector(3, f32)) r.Vector3 {
 fn mapCamera(map: city.Map, view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Camera3D {
     const width = viewport.width;
     const height = viewport.height;
-    const base = @max(58 / width, 37 / height);
+    const base = Orbit.baseScale(width, height);
     if (!dragging and r.CheckCollisionPointRec(r.GetMousePosition(), viewport)) {
         const mouse = r.GetMousePosition();
         const delta = r.GetMouseDelta();
@@ -562,8 +562,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     var realtime_repulsion = true;
     var dragging = false;
     var target = t.position();
-    const home: Orbit = if (Model.metro) .{ .pivot = .{ 20, 0, 0 }, .zoom = 0.35, .yaw = 0.04 } else .{};
-    var view = home;
+    var manual: ?Orbit = null;
     var paused = saved;
     var other_paused = false;
     var routes = Model.thesis;
@@ -716,12 +715,19 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             graphs = charts.draw(s, w, h, saved);
             continue;
         }
-        if (r.IsKeyPressed(r.KEY_H)) view = home;
+        if (r.IsKeyPressed(r.KEY_H)) manual = null;
         const closed = Model.kind == .metro and metro.active(s.elapsed, 0);
         // Keep one pixel under each horizontal HUD edge to preserve framing.
         const map_height = layout.mapHeight();
         const viewport = r.Rectangle{ .x = @floatFromInt(x), .y = 65, .width = @floatFromInt(layout.map_width), .height = @floatFromInt(map_height) };
+        // Follow layout changes until the user moves the camera.
+        const initial: Orbit = manual orelse if (Model.metro)
+            Orbit.metroHome(viewport.width, viewport.height, if (heat == .off) 75 else 117)
+        else
+            .{};
+        var view = initial;
         const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion, dt);
+        if (!std.meta.eql(view, initial)) manual = view;
         // Use the spare real-time model for replay heatmaps. Checkpoint
         // restores share playback's decoder after the frame's seek completes.
         const ready = heat != .off and !dragging and target == t.position() and

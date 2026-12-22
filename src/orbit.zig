@@ -11,6 +11,23 @@ pub const Orbit = struct {
     pending_zoom: f32 = 0,
     focus: [2]f32 = .{ 0, 0 },
 
+    pub fn baseScale(width: f32, height: f32) f32 {
+        return @max(58 / width, 37 / height);
+    }
+
+    pub fn metroHome(width: f32, height: f32, legend: f32) Orbit {
+        const centre = Orbit{ .pivot = .{ 20, 0, 0 }, .yaw = 0.04 };
+        // Project the 18 × 11 km ground rectangle onto the tilted camera.
+        const b = comptime centre.basis();
+        const w = 180 * @abs(b.right[0]) + 110 * @abs(b.right[2]);
+        const h = 180 * @abs(b.up[0]) + 110 * @abs(b.up[2]);
+        const scale = @max(w / (width - 16), h / (height - legend - 16));
+        var home = centre;
+        home.zoom = baseScale(width, height) / scale;
+        home.pivot = home.ground(0, -legend / 2, scale);
+        return home;
+    }
+
     pub fn rotate(self: *Orbit, dx: f32, dy: f32) void {
         self.yaw -= dx * 0.006;
         self.elevation = std.math.clamp(self.elevation + dy * 0.25, 6, 90);
@@ -47,6 +64,26 @@ pub const Orbit = struct {
         self.pivot += anchor - self.ground(dx, dy, base / self.zoom);
     }
 };
+
+test "Metro home fits all four ground corners below both legends" {
+    for ([_][2]f32{ .{ 750, 340 }, .{ 770, 457 }, .{ 1050, 457 }, .{ 1640, 807 }, .{ 750, 1100 } }) |size| {
+        const w, const h = size;
+        for ([_]f32{ 75, 117 }) |legend| {
+            const o = Orbit.metroHome(w, h, legend);
+            const scale = Orbit.baseScale(w, h) / o.zoom;
+            const b = o.basis();
+            try std.testing.expect(o.zoom >= 0.23 and o.zoom <= 18);
+            for ([_]f32{ -70, 110 }) |east| {
+                for ([_]f32{ -55, 55 }) |south| {
+                    const delta = Vec{ east, 0, south } - o.pivot;
+                    const x = w / 2 + @reduce(.Add, delta * b.right) / scale;
+                    const y = h / 2 - @reduce(.Add, delta * b.up) / scale;
+                    try std.testing.expect(x >= 0 and x <= w and y >= legend and y <= h);
+                }
+            }
+        }
+    }
+}
 
 test "camera stays orthogonal and cursor zoom preserves the ground point at both limits" {
     var o = Orbit{};

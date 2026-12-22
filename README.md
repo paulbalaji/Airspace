@@ -306,7 +306,7 @@ To try it, select **3,000** or **6,000** and click **Wind** twice to go from cal
 
 ### London landmarks
 
-Scroll to zoom around the pointer. At city scale, main roads and the Thames stand out and numbered pins identify Metro hubs. As you zoom in, hub names, local streets and building details appear. In the larger fleets, dots become heading arrows, then individual aircraft with rotors. The pink compass pointer tracks north as you rotate and tilt.
+Press **H** to fit Metro London or Lisbon below the map legend. The view follows window and panel changes until you move the camera. Hover over a depot icon or its sidebar row to see its number and name. Scroll to zoom around the pointer and reveal local streets and building details. In the larger fleets, dots become heading arrows, then individual aircraft with rotors. The pink compass pointer tracks north as you rotate and tilt.
 
 The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
 
