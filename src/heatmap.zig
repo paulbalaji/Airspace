@@ -21,21 +21,77 @@ pub fn cell(grid: *Grid, p: sim.Point) !*Cell {
     return &grid[@intFromFloat(z)][@intFromFloat(x)];
 }
 
+// Each worker owns its decoder scratch, simulation and cell totals. The
+// checkpoint index and positional file handle are read-only during export.
+fn Worker(comptime Model: type) type {
+    return struct {
+        playback: replay.Playback(Model),
+        state: Model,
+        grid: Grid,
+        failure: ?anyerror = null,
+
+        fn run(self: *@This(), start: usize, end: usize, index: usize, workers: usize) void {
+            self.collectBlocks(start, end, index, workers) catch |err| {
+                self.failure = err;
+            };
+        }
+
+        fn collectBlocks(self: *@This(), start: usize, end: usize, index: usize, workers: usize) !void {
+            var block = (start / replay.interval + index) * replay.interval;
+            while (block < end) : (block += workers * replay.interval) {
+                const first = @max(start, block);
+                const last = @min(end, block + replay.interval);
+                try self.playback.restoreAt(&self.state, first);
+                // With enough independent intervals, avoid nesting the
+                // simulator's four-way movement and repulsion dispatches.
+                if (workers >= @import("repulsion.zig").lanes) {
+                    try sample(&self.grid, &self.state, last - first, false);
+                } else try advance(&self.grid, &self.state, last - first);
+            }
+        }
+    };
+}
+
 fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize) !*Grid {
     try source.checkWindow(start, horizon);
-    const run = try replay.Playback(Model).init(source, alloc);
-    const state = try alloc.create(Model);
-    try run.restoreAt(state, start);
-    const grid = try alloc.create(Grid);
-    grid.* = @splat(@splat(.{}));
-    try advance(grid, state, horizon);
+    const playback = try replay.Playback(Model).init(source, alloc);
+    const end = start + horizon;
+    const blocks = (end - 1) / replay.interval - start / replay.interval + 1;
+    // Use the fewest workers that can cover the window in the same number
+    // of rounds. For example, 16 blocks on 15 cores need only 8 decoders.
+    const rounds = std.math.divCeil(usize, blocks, std.Thread.getCpuCount() catch 1) catch unreachable;
+    const count = std.math.divCeil(usize, blocks, rounds) catch unreachable;
+    const workers = try alloc.alloc(Worker(Model), count);
+    for (workers, 0..) |*worker, i| {
+        worker.playback = playback;
+        if (i != 0) worker.playback.scratch = try alloc.alloc(u8, playback.scratch.len);
+        worker.grid = @splat(@splat(.{}));
+        worker.failure = null;
+    }
+    var group: Io.Group = .init;
+    for (workers[1..], 1..) |*worker, i| group.async(source.io, Worker(Model).run, .{ worker, start, end, i, count });
+    workers[0].run(start, end, 0, count);
+    try group.await(source.io);
+    for (workers) |*worker| if (worker.failure) |err| return err;
+    const grid = &workers[0].grid;
+    for (workers[1..]) |*worker| {
+        for (grid, &worker.grid) |*dst, *src| for (dst, src) |*a, *b| {
+            a.airborne += b.airborne;
+            a.pulses += b.pulses;
+            a.queued += b.queued;
+        };
+    }
     return grid;
 }
 
 // Sample after each tick, so splitting a window at any tick preserves counts.
 pub fn advance(grid: *Grid, state: anytype, ticks: usize) !void {
+    try sample(grid, state, ticks, true);
+}
+
+fn sample(grid: *Grid, state: anytype, ticks: usize, comptime parallel: bool) !void {
     for (0..ticks) |_| {
-        state.step(0.25);
+        if (parallel) state.step(0.25) else state.stepSerial(0.25);
         for (&state.drones) |*drone| {
             if (drone.state != .outbound and drone.state != .returning) continue;
             const point = try cell(grid, drone.pos);
@@ -132,4 +188,31 @@ test "replayed cell totals match a direct flight trace across a checkpoint" {
     };
     try std.testing.expectEqualDeep(expected, total);
     try std.testing.expect(total.airborne > 0 and total.queued > 0 and total.pulses > 0);
+}
+
+test "heatmap export matches every cell across partial and exact checkpoint boundaries" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var state = sim.Thesis.start();
+    state.rate = 60;
+    try replay.record(io, std.testing.allocator, tmp.dir, "blocks", 11, &state);
+    const source = try replay.Source.open(io, tmp.dir, "blocks");
+    defer source.close();
+
+    const k = replay.interval;
+    const expected = try alloc.create(Grid);
+    for ([_][2]usize{ .{ k - 1, 2 }, .{ k, k }, .{ k + 1, 3 * k - 1 }, .{ 7, source.end - 7 } }) |window| {
+        const start, const ticks = window;
+        state = sim.Thesis.start();
+        state.rate = 60;
+        for (0..start) |_| state.step(0.25);
+        expected.* = @splat(@splat(.{}));
+        try advance(expected, &state, ticks);
+        const actual = try collect(sim.Thesis, source, alloc, start, ticks);
+        try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(actual));
+    }
 }
