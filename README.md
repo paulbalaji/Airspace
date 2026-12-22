@@ -28,6 +28,18 @@ zig build sharing -Doptimize=ReleaseFast > sharing.csv
 
 On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=ReleaseFast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
 
+## Throughput since the first commit
+
+![Throughput at eight commits, starting at 1×. The thesis report peaks at 3.30× on commit 16 and reaches 2.07× on commit 72. The 6,000-drone simulation drops to 0.25× on commit 31 and recovers to 0.44× on commit 72.](docs/throughput.svg)
+
+The thesis report runs at **2.07×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
+
+The single 6,000-drone simulation runs at **0.44×** its original speed. Aircraft began steering away from nearby traffic at [commit 31](https://github.com/paulbalaji/airspace/pull/20). Since then, [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39) helped bring throughput to **1.74×** that first version with repulsion.
+
+Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on one GitHub-hosted Mac (virtual M1, three CPUs, Zig 0.16.0 ReleaseFast). The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
+
+[Raw trials](docs/throughput.csv) · [Run the benchmark](scripts/bench_history.py) with `python3 scripts/bench_history.py` from a full clone.
+
 ## Run paired Metro experiments
 
 Compare all six dispatch policies on the same Metro London orders. This example runs 432 simulations of 6,000 drones each.
