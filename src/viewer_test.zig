@@ -6,11 +6,7 @@ const metrics = @import("metrics.zig");
 const Orbit = @import("orbit.zig").Orbit;
 const Panels = @import("panels.zig");
 const expect = std.testing.expect;
-const gl = @cImport({
-    @cInclude("OpenGL/OpenGL.h");
-    @cInclude("OpenGL/gl3.h");
-    @cInclude("dlfcn.h");
-});
+const gl = @import("bindings");
 
 fn lookup(name: [*:0]const u8) callconv(.c) ?*anyopaque {
     return gl.dlsym(gl.RTLD_DEFAULT, name);
@@ -225,6 +221,6 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     // This also catches a stale map after switching back into a London replay.
     if (lisbon or saved) try expect((water > 35) == lisbon);
     var buf: [80]u8 = undefined;
-    const path = try std.fmt.bufPrintZ(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ if (lisbon) "lisbon-" else "", if (saved) "replay" else "live", if (frame == 8) "right" else "left" });
+    const path = try std.fmt.bufPrintSentinel(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ if (lisbon) "lisbon-" else "", if (saved) "replay" else "live", if (frame == 8) "right" else "left" }, 0);
     try expect(r.ExportImage(img, path.ptr));
 }

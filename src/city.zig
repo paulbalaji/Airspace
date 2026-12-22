@@ -1,6 +1,6 @@
 const std = @import("std");
 const r = @import("ray.zig").r;
-const math = @cImport(@cInclude("raymath.h"));
+const math = @import("bindings");
 pub fn v(x: f32, y: f32, z: f32) r.Vector3 {
     return .{ .x = x / 100, .y = y / 100, .z = z / 100 };
 }
@@ -63,7 +63,7 @@ var tile_buffer: [max_tiles]Tile = undefined;
 var shader: ?r.Shader = null;
 var scale_location: i32 = undefined;
 
-const zlib = @cImport(@cInclude("zlib.h"));
+const zlib = @import("bindings");
 fn readBatch(stream: *zlib.z_stream, bytes: []u8) void {
     stream.next_out = bytes.ptr;
     stream.avail_out = @intCast(bytes.len);
@@ -71,7 +71,7 @@ fn readBatch(stream: *zlib.z_stream, bytes: []u8) void {
     if ((rc != zlib.Z_OK and rc != zlib.Z_STREAM_END) or stream.avail_out != 0) @panic("Invalid city data");
 }
 
-const gl = @cImport(@cInclude("OpenGL/gl3.h"));
+const gl = @import("bindings");
 var vao: u32 = 0;
 var vbo: u32 = 0;
 var ibo: u32 = 0;
@@ -180,8 +180,8 @@ pub fn draw(map: Map, depots: []const @import("sim.zig").Point, view: View, metr
     const program = shader.?;
     r.rlEnableShader(program.id);
     r.rlSetUniform(scale_location, &metres_per_pixel, r.RL_SHADER_UNIFORM_FLOAT, 1);
-    const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
-    r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
+    const mvp = math.MatrixMultiply(r.rlGetMatrixModelview(), r.rlGetMatrixProjection());
+    r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], mvp);
     // Preserve the original tile order for depth ties.
     var counts: [max_tiles]i32 = undefined;
     var offsets: [max_tiles]?*const anyopaque = undefined;

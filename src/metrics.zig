@@ -49,8 +49,8 @@ pub fn summaries(s: anytype) [@TypeOf(s.*).hubs + 1]Summary {
 fn network(s: anytype, flying: usize) Summary {
     var sum: sim.Stats = .{};
     for (&s.stats) |*stats| {
-        inline for (@typeInfo(sim.Stats).@"struct".fields) |field| {
-            @field(sum, field.name) += @field(stats, field.name);
+        inline for (@typeInfo(sim.Stats).@"struct".field_names) |field| {
+            @field(sum, field) += @field(stats, field);
         }
     }
     return values(sum, s.queued, flying);

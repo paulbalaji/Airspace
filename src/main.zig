@@ -211,7 +211,7 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
             r.DrawCircle(x, y, 13, r.Fade(c(ui.base), 1 - name_alpha));
             r.DrawRing(pos, 11, 12, 0, 360, 24, r.Fade(c(mint), 1 - name_alpha));
             var buf: [3]u8 = undefined;
-            ui.caption(x - 8, y - 8, 14, r.Fade(c(mint), 1 - name_alpha), std.fmt.bufPrintZ(&buf, "{d:0>2}", .{i + 1}) catch unreachable);
+            ui.caption(x - 8, y - 8, 14, r.Fade(c(mint), 1 - name_alpha), std.fmt.bufPrintSentinel(&buf, "{d:0>2}", .{i + 1}, 0) catch unreachable);
             if (name_alpha == 0) continue;
         }
         r.DrawLine(x, y, x, y - 36, r.Fade(c(white), name_alpha));
@@ -333,7 +333,7 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
         });
         const tab = @divTrunc(inner + 4, @as(i32, choices.values.len));
         for (choices.values, 0..) |name, i| {
-            const kind: sim.Kind = @enumFromInt(i);
+            const kind: sim.Kind = @fromBackingInt(@intCast(i));
             if (button(x + @as(i32, @intCast(i)) * tab, 80, tab - 4, name, Model.kind == kind) and Model.kind != kind) return kind;
         }
     }
@@ -391,7 +391,7 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
         number(x, 427, 15, ui.white, "{d} queued   /   {d} orders", .{ s.queued, s.requested });
         rect(x, 459, inner, 1, ui.line);
         label(x, 474, 13, ui.muted, "RECORDED SETTINGS");
-        number(x, 496, 16, ui.white, "{s}   /   {d:.2} orders per min", .{ sim.labels[@intFromEnum(s.policy)], s.rate });
+        number(x, 496, 16, ui.white, "{s}   /   {d:.2} orders per min", .{ sim.labels[@backingInt(s.policy)], s.rate });
         if (Model.thesis) {
             label(x, 534, 15, ui.white, if (s.sharing) "Share overflow on" else "Share overflow off");
         } else number(x, 534, 15, ui.white, "Wind   /   {s}", .{@tagName(s.weather)});
@@ -400,7 +400,7 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
 
     label(x, 369, 13, ui.muted, "DISPATCH POLICY");
     for (sim.labels, 0..) |name, i| {
-        if (button(x + @as(i32, @intCast(i % 3)) * col, 391 + @as(i32, @intCast(i / 3)) * 40, col - 7, name, @intFromEnum(s.policy) == i)) s.policy = @enumFromInt(i);
+        if (button(x + @as(i32, @intCast(i % 3)) * col, 391 + @as(i32, @intCast(i / 3)) * 40, col - 7, name, @backingInt(s.policy) == i)) s.policy = @fromBackingInt(@intCast(i));
     }
     label(x, 475, 15, ui.blue, switch (s.policy) {
         .fcfs => "First come, first served",

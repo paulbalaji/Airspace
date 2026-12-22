@@ -33,25 +33,25 @@ pub fn Timeline(comptime Model: type) type {
         // Scenario geometry and route assignments stay fixed for a run.
         // New model fields participate in replay by default.
         pub const Checkpoint = blk: {
-            const fields = std.meta.fields(Model);
+            const fields = @typeInfo(Model).@"struct".field_names;
             const Field = std.meta.FieldEnum(Model);
             var names: [fields.len][:0]const u8 = undefined;
             var types: [fields.len]type = undefined;
             var n: usize = 0;
             for (fields) |field| {
-                switch (@field(Field, field.name)) {
+                switch (@field(Field, field)) {
                     .assignments, .homes, .depots => continue,
                     else => {},
                 }
-                names[n] = field.name;
-                types[n] = field.type;
+                names[n] = field;
+                types[n] = @FieldType(Model, field);
                 n += 1;
             }
             break :blk @Struct(.auto, null, names[0..n], types[0..n], &@splat(.{}));
         };
         fn copyState(dest: anytype, source: anytype) void {
-            inline for (std.meta.fields(Checkpoint)) |field| {
-                @field(dest, field.name) = @field(source, field.name);
+            inline for (@typeInfo(Checkpoint).@"struct".field_names) |field| {
+                @field(dest, field) = @field(source, field);
             }
         }
 

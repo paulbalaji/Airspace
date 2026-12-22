@@ -90,14 +90,14 @@ test "Lisbon allocates aircraft and chargers by site and flies direct in both di
     const model = try t.allocator.create(sim.Lisbon);
     defer t.allocator.destroy(model);
     model.* = sim.Lisbon.start();
-    var fleet = [_]usize{0} ** names.len;
+    var fleet: [names.len]usize = @splat(0);
     for (&model.drones) |*drone| {
         try t.expectEqual(layout.positions[drone.depot], drone.pos);
         try t.expectEqual(fleet[drone.depot] % 2 != 0, drone.split_sjf);
         fleet[drone.depot] += 1;
     }
     try t.expectEqual(layout.fleet, fleet);
-    var served = [_]usize{0} ** names.len;
+    var served: [names.len]usize = @splat(0);
     for (model.homes, model.assignments) |home, assignment| {
         served[assignment.depot] += 1;
         const distance = model.depots[assignment.depot].distance(home);

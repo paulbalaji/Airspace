@@ -21,7 +21,7 @@ pub const Package = enum {
             .parcel => if (grams < 251) 1.73 else if (grams < 501) 1.79 else if (grams < 1001) 1.84 else if (grams < 1501) 2.26 else if (grams < 2001) 2.48 else 3.32,
         };
         const markups = [_]f32{ 1, 1.5, 2.25, 3.375 };
-        return base * markups[@intFromEnum(tier)];
+        return base * markups[@backingInt(tier)];
     }
 };
 
@@ -49,7 +49,7 @@ pub const Shipment = struct {
         // Bounds match Unity's packaging tare and 2300 g aircraft limit.
         const min = [_]f32{ 8, 25, 20, 40, 40, 100 };
         const max = [_]f32{ 100, 250, 100, 500, 1000, 2300 };
-        const i = @intFromEnum(package);
+        const i = @backingInt(package);
         const grams = min[i] + rng.float(f32) * (max[i] - min[i]);
         const tvf = rng.enumValue(Tvf);
         const tier = rng.enumValue(Tier);
@@ -80,10 +80,10 @@ test "TVF changes at each six or thirty minute boundary and expires after an hou
 
 test "generator sets a valid payload and fee for each package and priority" {
     var random = std.Random.DefaultPrng.init(724);
-    var seen = [_]bool{false} ** 6;
+    var seen: [6]bool = @splat(false);
     for (0..512) |_| {
         const shipment = Shipment.generate(random.random());
-        seen[@intFromEnum(shipment.package)] = true;
+        seen[@backingInt(shipment.package)] = true;
         try std.testing.expect(shipment.payload > 0 and shipment.payload <= 2.3);
         try std.testing.expectEqual(shipment.package.fee(shipment.payload * 1000, shipment.tier), shipment.fee);
     }

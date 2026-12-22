@@ -30,7 +30,7 @@ fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
 }
 
 fn report(out: *Io.Writer, results: anytype, start: usize, horizon: usize) !void {
-    const baseline = &results.states[@intFromEnum(results.recorded)];
+    const baseline = &results.states[@backingInt(results.recorded)];
     const reference = metrics.summaries(baseline);
     try out.writeAll("start_tick,end_tick,recorded_policy,policy,hub,profit_gbp,delivered,dropped,mean_wait_s,delta_profit_gbp,delta_delivered,delta_dropped,delta_mean_wait_s\n");
     for (results.states) |*s| {
@@ -80,7 +80,7 @@ test "branch before a closure, keep the recorded policy exact through the last t
     try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, source.end, 1));
     try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, std.math.maxInt(usize)));
     const results = try futures(sim.Metro, source, alloc, start, source.end - start);
-    const unchanged = &results.states[@intFromEnum(original.policy)];
+    const unchanged = &results.states[@backingInt(original.policy)];
     try std.testing.expectEqual(original.policy, results.recorded);
     try std.testing.expectEqualDeep(original.stats, unchanged.stats);
     try std.testing.expectEqualDeep(metrics.samples(original), metrics.samples(unchanged));

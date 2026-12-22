@@ -14,23 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m pip install ziglang==0.16.0
+      - run: python3 -m pip install ziglang==0.17.1
       - run: python3 -m ziglang fmt --check build.zig src
       - run: python3 -m ziglang build test --summary all
       - name: Check comparison results
         run: |
-          python3 -m ziglang build compare -Doptimize=ReleaseFast > "$RUNNER_TEMP/comparison.csv"
+          python3 -m ziglang build compare -Doptimize=fast > "$RUNNER_TEMP/comparison.csv"
           diff -u docs/comparison.csv "$RUNNER_TEMP/comparison.csv"
       - name: Check sharing results
         run: |
-          python3 -m ziglang build sharing -Doptimize=ReleaseFast > "$RUNNER_TEMP/sharing.csv"
+          python3 -m ziglang build sharing -Doptimize=fast > "$RUNNER_TEMP/sharing.csv"
           diff -u docs/sharing.csv "$RUNNER_TEMP/sharing.csv"
       - name: Check paired policies and sweep recovery
         run: |
           python3 -B -m unittest discover -s scripts -v
           sweep="$RUNNER_TEMP/sweep"
           db="$RUNNER_TEMP/study.sqlite"
-          python3 -m ziglang build-exe src/sweep.zig -OReleaseFast -femit-bin="$sweep"
+          python3 -m ziglang build-exe src/sweep.zig -Ofast -femit-bin="$sweep"
           "$sweep" 1 11 6000 calm > "$RUNNER_TEMP/sweep.csv"
           python3 scripts/policy.py < "$RUNNER_TEMP/sweep.csv" > "$RUNNER_TEMP/held-out.csv"
           test "$(wc -l < "$RUNNER_TEMP/held-out.csv")" -eq 7

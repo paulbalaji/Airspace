@@ -11,7 +11,7 @@ const cancelled = std.math.maxInt(usize);
 
 // Keep scratch tracks in the same shared allocation as the packed input.
 // Only the count and active prefix of raw are written by the CPU.
-const Raw = extern struct { pos: @Vector(2, f32), dest: @Vector(2, f32), id: u32, pad: u32 = 0 };
+const Raw = extern struct { pos: Vec align(8), dest: Vec, id: u32, pad: u32 = 0 };
 const Input = extern struct {
     heads: [16385]u32,
     tracks: [capacity][32]u8 align(8),
@@ -37,9 +37,9 @@ comptime {
 
 pub const Mode = enum { forces, flight };
 
-const Vec = @Vector(2, f32);
+const Vec = [2]f32;
 const Agent = extern struct {
-    pos: Vec,
+    pos: Vec align(8),
     dest: Vec,
     battery: f32,
     payload: f32,
@@ -69,7 +69,7 @@ const Agent = extern struct {
 };
 
 const Sample = extern struct {
-    pos: Vec,
+    pos: Vec align(8),
     battery: f32,
     used: f32,
     flags: u32,
@@ -437,7 +437,7 @@ test "Metal sweep switches preserve uneven worlds across both CPU boundaries" {
         if (i != 0) s.* = actual[0];
         s.random = std.Random.DefaultPrng.init(42 + i);
         s.policy = sim.policies[i % sim.policies.len];
-        s.weather = @enumFromInt(i % 3);
+        s.weather = @fromBackingInt(@intCast(i % 3));
         s.rate = if (i == 0) 0 else 6000;
     }
     for (actual) |*s| for (0..96) |_| s.stepSweep(0.25, false);
