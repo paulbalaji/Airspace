@@ -235,7 +235,7 @@ test "offscreen viewer counts partial heatmap ends around indexed intervals" {
     try replay.recordIndexed(io, alloc, tmp.dir, "flight", 8, &scratch);
     const source = try replay.Source.open(io, tmp.dir, "flight");
     defer source.close();
-    const playback = try replay.Playback(Model).init(source, alloc);
+    const playback = try replay.Playback(Model).init(source, alloc, .keep);
     var history: History = .{};
     defer history.deinit();
     const expected = try alloc.create(map.Grid);

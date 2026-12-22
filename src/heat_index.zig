@@ -87,17 +87,10 @@ pub const Index = struct {
         const i = tick / replay.interval;
         if (tick % replay.interval != 0 or i >= self.blocks.len) return error.InvalidTick;
         const checkpoint = self.checkpoints[i];
-        var hash = Hash.init(key(self.source.kind, tick, checkpoint.len, checkpoint.hash));
         var scratch: [@sizeOf(map.Grid)]u8 = undefined;
-        var pos: usize = 0;
-        while (pos < checkpoint.stored) {
-            const bytes = scratch[0..@min(scratch.len, checkpoint.stored - pos)];
-            try self.source.read(checkpoint.offset + pos, bytes);
-            hash.update(bytes);
-            pos += bytes.len;
-        }
+        const seed = try checkpoint.storedHash(self.source, &scratch, key(self.source.kind, tick, checkpoint.len, checkpoint.hash));
         var delta: map.Grid = undefined;
-        try self.blocks[i].load(self.sidecar, std.mem.asBytes(&delta), &scratch, hash.final());
+        try self.blocks[i].load(self.sidecar, std.mem.asBytes(&delta), &scratch, seed);
         // Validate the entire block before modifying any caller-owned cell.
         for (&delta) |*row| for (row) |c| {
             if (c.airborne > 6000 * replay.interval or c.pulses > c.airborne or c.queued > 6000 * replay.interval) return error.InvalidIndex;

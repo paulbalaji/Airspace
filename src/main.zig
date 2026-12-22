@@ -529,7 +529,7 @@ pub fn main(init: std.process.Init) !void {
 }
 fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator, effects: *bool, panels: *Panels) !?sim.Kind {
     const map: city.Map = if (Model.kind == .lisbon) .lisbon else .london;
-    const playback = if (source) |file| try replay.Playback(Model).init(file, arena) else null;
+    const playback = if (source) |file| try replay.Playback(Model).init(file, arena, .keep) else null;
     const saved = playback != null;
     const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
     defer r.UnloadShader(shader);

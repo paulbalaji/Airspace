@@ -76,7 +76,7 @@ fn Worker(comptime Model: type) type {
 
 fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize) !*Grid {
     try source.checkWindow(start, horizon);
-    const playback = try replay.Playback(Model).init(source, alloc);
+    const playback = try replay.Playback(Model).init(source, alloc, .verify);
     const end = start + horizon;
     const blocks = (end - 1) / replay.interval - start / replay.interval + 1;
     const full = (start + replay.interval - 1) / replay.interval < end / replay.interval;
@@ -123,7 +123,7 @@ pub fn buildIndex(comptime Model: type, source: replay.Source, alloc: std.mem.Al
     const name = try std.fmt.allocPrint(alloc, "{s}.heatmap", .{source.path});
     var out = try replay.createNew(source.io, source.dir, name);
     defer out.deinit(source.io);
-    const playback = try replay.Playback(Model).init(source, alloc);
+    const playback = try replay.Playback(Model).init(source, alloc, .verify);
     const workers = try makeWorkers(Model, playback, alloc, blocks, null);
     // Validate the final checkpoint even though it starts no complete interval.
     try playback.restoreAt(&workers[0].state, blocks * replay.interval);
@@ -256,7 +256,7 @@ test "replayed cell totals match a direct flight trace across a checkpoint" {
     const grid = try collect(sim.Thesis, source, alloc, start, source.end - start);
     const partial = try alloc.create(Grid);
     partial.* = @splat(@splat(.{}));
-    try (try replay.Playback(sim.Thesis).init(source, alloc)).restoreAt(&recorded, start);
+    try (try replay.Playback(sim.Thesis).init(source, alloc, .verify)).restoreAt(&recorded, start);
     try advance(partial, &recorded, 32);
     try advance(partial, &recorded, source.end - start - 32);
     try std.testing.expectEqualDeep(grid.*, partial.*);
@@ -329,7 +329,7 @@ test "index validates the checkpoint and falls back without partial counts" {
     try replay.recordIndexed(io, std.testing.allocator, tmp.dir, "day", 3, &state);
     const source = try replay.Source.open(io, tmp.dir, "day");
     defer source.close();
-    const playback = try replay.Playback(sim.Thesis).init(source, alloc);
+    const playback = try replay.Playback(sim.Thesis).init(source, alloc, .verify);
     const index = try Index.open(playback, std.testing.allocator);
     defer index.deinit();
     const grid = try alloc.create(Grid);
@@ -397,7 +397,7 @@ test "offline indexing rejects corrupt checkpoints including the unused last one
     try replay.record(io, alloc, tmp.dir, "day", 6, &state);
     const source = try replay.Source.open(io, tmp.dir, "day");
     defer source.close();
-    const playback = try replay.Playback(sim.Thesis).init(source, alloc);
+    const playback = try replay.Playback(sim.Thesis).init(source, alloc, .verify);
     const file = try tmp.dir.openFile(io, "day", .{ .mode = .write_only });
     defer file.close(io);
     for (playback.blocks) |block| {
