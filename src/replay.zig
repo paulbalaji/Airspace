@@ -9,7 +9,7 @@ const metrics = @import("metrics.zig");
 const Io = std.Io;
 const flate = std.compress.flate;
 const magic = "AIRSPACE";
-const format_version = 2; // Bump when the model or checkpoint format changes.
+const format_version = 3; // Bump when the model or checkpoint format changes.
 const interval = 120 * timeline.ticks_per_second;
 pub const max_minutes = 24 * 60;
 const ticks_per_minute = 60 * timeline.ticks_per_second;
@@ -41,19 +41,35 @@ fn transfer(stream: anytype, ptr: anytype) !void {
         .int => if (reading) {
             ptr.* = try stream.takeInt(T, .little);
         } else try stream.writeInt(T, ptr.*, .little),
-        .float => if (reading) {
-            ptr.* = @bitCast(try stream.takeInt(u32, .little));
-            if (!std.math.isFinite(ptr.*) or @abs(ptr.*) > 1e10) return error.InvalidReplay;
-        } else try stream.writeInt(u32, @bitCast(ptr.*), .little),
+        .float => {
+            const Bits = std.meta.Int(.unsigned, @bitSizeOf(T));
+            if (reading) {
+                ptr.* = @bitCast(try stream.takeInt(Bits, .little));
+                if (!std.math.isFinite(ptr.*) or @abs(ptr.*) > 1e10) return error.InvalidReplay;
+            } else try stream.writeInt(Bits, @bitCast(ptr.*), .little);
+        },
         else => @compileError("unsupported checkpoint field " ++ @typeName(T)),
     }
 }
 
-fn checkpoint(stream: anytype, s: anytype) !void {
+fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     const Model = @TypeOf(s.*);
     const Field = std.meta.FieldEnum(Model);
     inline for (std.meta.fields(timeline.Timeline(Model).Checkpoint)) |field| {
         switch (@field(Field, field.name)) {
+            // Versions 1 and 2 stored the five accumulators as f32.
+            .stats => if (version < 3) {
+                for (&s.stats) |*stats| {
+                    inline for (std.meta.fields(sim.Stats)) |f| {
+                        const value = &@field(stats, f.name);
+                        if (f.type == f64) {
+                            var old: f32 = if (@TypeOf(stream) == *Io.Reader) undefined else @floatCast(value.*);
+                            try transfer(stream, &old);
+                            if (@TypeOf(stream) == *Io.Reader) value.* = old;
+                        } else try transfer(stream, value);
+                    }
+                }
+            } else try transfer(stream, &s.stats),
             .drones => for (&s.drones) |*d| {
                 try transfer(stream, &d.state);
                 try transfer(stream, &d.pos);
@@ -138,7 +154,7 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
         if (tick != 0) s.step(0.25);
         if (tick % interval == 0) {
             buf.clearRetainingCapacity();
-            try checkpoint(&buf.writer, s);
+            try checkpoint(&buf.writer, s, format_version);
             output.clearRetainingCapacity();
             var encoder = try flate.Compress.init(&output.writer, &window, .raw, .fastest);
             try encoder.writer.writeAll(buf.written());
@@ -184,7 +200,7 @@ pub const Source = struct {
         var header: [header_len]u8 = undefined;
         if (try file.readPositionalAll(io, &header, 0) != header.len or !std.mem.eql(u8, header[0..magic.len], magic)) return error.UnsupportedReplay;
         const version = header[magic.len];
-        if (version != 1 and version != format_version) return error.UnsupportedReplay;
+        if (version == 0 or version > format_version) return error.UnsupportedReplay;
         const kind = std.enums.fromInt(sim.Kind, header[magic.len + 1]) orelse return error.InvalidReplay;
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
@@ -271,7 +287,7 @@ pub fn Playback(comptime Model: type) type {
             const bytes = self.scratch[0..b.len];
             try b.load(self.source, bytes, self.scratch[b.len..]);
             var reader = Io.Reader.fixed(bytes);
-            try checkpoint(&reader, s);
+            try checkpoint(&reader, s, self.source.version);
             if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
         }
 
@@ -311,10 +327,13 @@ test "saved runs restore the exact tick, chart history and settings across check
         const reference = try alloc.create(Model);
         reference.* = Model.london();
         reference.policy = .llv;
+        // One fractional penny below f32 resolution at this magnitude.
+        reference.stats[0].revenue = 1_000_000.001;
         if (Model.thesis) reference.sharing = true else reference.weather = .storm;
         try record(io, std.testing.allocator, tmp.dir, name, 3, reference);
         const source = try Source.open(io, tmp.dir, name);
         defer source.close();
+        try std.testing.expectEqual(3, source.version);
         try std.testing.expectEqual(Model.kind, source.kind);
         try std.testing.expectEqual(720, source.end);
         const run = try Playback(Model).init(source, alloc);
@@ -322,6 +341,7 @@ test "saved runs restore the exact tick, chart history and settings across check
         const s = &t.state;
         s.* = Model.london();
         try run.restore(t, 0);
+        try std.testing.expectEqual(@as(f64, 1_000_000.001), s.stats[0].revenue);
         try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
         for ([_]usize{ 481, 479, 0, 720, 480, 720 }) |target| {
             while (t.position() != target) try run.seek(t, target);
@@ -420,7 +440,7 @@ test "reject oversized stored and decoded lengths before allocating, and bound i
     try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
 }
 
-test "version 1 checkpoints and charts still load" {
+test "versions 1 and 2 widen checkpoint statistics and preserve chart samples" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -429,27 +449,35 @@ test "version 1 checkpoints and charts still load" {
     const alloc = arena.allocator();
     var s = sim.Thesis.london();
     s.policy = .sjf;
+    s.stats[1] = .{ .delivered = 5, .dropped = 2, .wait_seconds = 1.25, .delivery_seconds = 50.5, .revenue = 12.75, .evicted_value = 3.5, .energy = 0.125 };
     var state = Io.Writer.Allocating.init(alloc);
-    try checkpoint(&state.writer, &s);
+    try checkpoint(&state.writer, &s, 2);
+    // Pin the original wire layout independently of the reader.
+    const legacy = [_]u32{ 5, 2, 0x3fa00000, 0x424a0000, 0x414c0000, 0x40600000, 0x3e000000 };
+    try std.testing.expect(std.mem.indexOf(u8, state.written(), std.mem.asBytes(&legacy)) != null);
     const rows = [_]row(sim.Thesis){metrics.samples(&s)} ** (ticks_per_minute / timeline.sample_ticks + 1);
 
-    var file = Io.Writer.Allocating.init(alloc);
-    const w = &file.writer;
-    try w.writeAll("AIRSPACE\x01");
-    try w.writeByte(@intFromEnum(sim.Thesis.kind));
-    try w.writeInt(u16, 1, .little);
-    for ([_][]const u8{ state.written(), std.mem.sliceAsBytes(&rows) }) |bytes| {
-        try w.writeInt(u32, @intCast(bytes.len), .little);
-        try w.writeInt(u64, Hash.hash(0, bytes), .little);
-        try w.writeAll(bytes);
+    for ([_]u8{ 1, 2 }) |version| {
+        var file = Io.Writer.Allocating.init(alloc);
+        const w = &file.writer;
+        try w.writeAll(magic);
+        try w.writeByte(version);
+        try w.writeByte(@intFromEnum(sim.Thesis.kind));
+        try w.writeInt(u16, 1, .little);
+        for ([_][]const u8{ state.written(), std.mem.sliceAsBytes(&rows) }) |bytes| {
+            if (version == 2) try w.writeInt(u32, @intCast(bytes.len), .little);
+            try w.writeInt(u32, @intCast(bytes.len), .little);
+            try w.writeInt(u64, Hash.hash(0, bytes), .little);
+            try w.writeAll(bytes);
+        }
+        try tmp.dir.writeFile(io, .{ .sub_path = "legacy", .data = file.written() });
+        const source = try Source.open(io, tmp.dir, "legacy");
+        defer source.close();
+        const run = try Playback(sim.Thesis).init(source, alloc);
+        var restored: sim.Thesis = undefined;
+        try run.restoreAt(&restored, 0);
+        try std.testing.expectEqual(s.policy, restored.policy);
+        try std.testing.expectEqualDeep(s.stats, restored.stats);
+        try std.testing.expectEqualSlices(row(sim.Thesis), &rows, run.samples);
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "v1", .data = file.written() });
-    const source = try Source.open(io, tmp.dir, "v1");
-    defer source.close();
-    const run = try Playback(sim.Thesis).init(source, alloc);
-    const t = try alloc.create(timeline.Timeline(sim.Thesis));
-    t.state = sim.Thesis.london();
-    try run.restore(t, 0);
-    try std.testing.expectEqual(s.policy, t.state.policy);
-    try std.testing.expectEqualSlices(row(sim.Thesis), &rows, run.samples);
 }

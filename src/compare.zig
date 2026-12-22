@@ -1,7 +1,7 @@
 const std = @import("std");
 const sim = @import("sim.zig");
 const history = @import("history.zig");
-const metrics = @import("metrics.zig").metrics;
+const summary = @import("metrics.zig").summary;
 
 // A final snapshot at minute 359, matching the last historical observation.
 // Counts are orders except airborne drones. Empty cells denote undefined means.
@@ -10,7 +10,7 @@ const header = "load_x,policy,hub,elapsed_min,requests_count,dropped_count,outbo
     "evicted_value_gbp,mean_evicted_value_gbp,mean_wait_s,mean_delivery_s,mean_out_for_delivery_s\n";
 
 fn snapshot(out: *std.Io.Writer, s: *const sim.Thesis, load: usize, hub: ?usize) !void {
-    const values = metrics(s, hub);
+    const values = summary(s, hub);
     const delivered = if (hub) |i| s.stats[i].delivered else s.delivered;
     const dropped = if (hub) |i| s.stats[i].dropped else s.dropped;
     const queued = if (hub) |i| s.queues[i].len else s.queued;

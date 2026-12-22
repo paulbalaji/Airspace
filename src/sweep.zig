@@ -13,7 +13,7 @@ const Row = struct {
     policy: sim.Policy,
     requested: u32 = 0,
     dropped: u32 = 0,
-    values: metrics.Sample = undefined,
+    values: metrics.Summary = undefined,
     balanced: bool = false,
     pending_start: usize = 0,
     pending_end: usize = 0,
@@ -65,7 +65,7 @@ const Sweep = struct {
             row.balanced = row.pending_start + s.requested == row.pending_end + s.delivered + s.dropped;
             row.requested = s.requested;
             row.dropped = s.dropped;
-            row.values = metrics.metrics(s, null);
+            row.values = metrics.summary(s, null);
         }
     }
 
