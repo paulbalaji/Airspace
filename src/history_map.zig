@@ -33,6 +33,8 @@ pub const Layer = enum {
 
 start: ?usize = null,
 done: usize = 0,
+prefix_left: usize = 0,
+skipped: bool = false,
 grid: map.Grid = undefined,
 peak: map.Cell = .{},
 checked: bool = false,
@@ -60,26 +62,51 @@ pub fn update(self: *History, at: anytype, scratch: anytype, start: usize, playb
     const duration = window(start, playback.source.end);
     if (duration == 0) return false;
     if (self.start != start) {
-        scratch.* = at.*;
         self.start = start;
         self.done = 0;
+        self.prefix_left = 0;
+        self.skipped = false;
         self.grid = @splat(@splat(.{}));
+        // A prefix of at most a third of the interval saves at least
+        // five 32-tick updates on a full five-minute selection.
+        const offset = start % interval;
+        if (offset > 0 and offset <= interval / 3 and duration > interval - offset and self.addInterval(start - offset, playback, arena)) {
+            try playback.restoreAt(scratch, start - offset);
+            self.prefix_left = offset;
+        } else scratch.* = at.*;
     }
     if (self.done == duration) return true;
     var budget: usize = 32;
-    var skipped = false;
+    if (self.prefix_left != 0) {
+        var excluded: map.Grid = @splat(@splat(.{}));
+        const step = @min(budget, self.prefix_left);
+        try map.advance(&excluded, scratch, step);
+        budget -= step;
+        self.prefix_left -= step;
+        if (!map.subtract(&self.grid, &excluded)) {
+            // Discard the whole summary, including earlier prefix chunks.
+            self.grid = @splat(@splat(.{}));
+            self.prefix_left = 0;
+            scratch.* = at.*;
+        } else if (self.prefix_left != 0) {
+            return false;
+        } else {
+            self.done = interval - start % interval;
+            self.skipped = true;
+        }
+    }
     while (self.done < duration and budget != 0) {
         const tick = start + self.done;
         const left = duration - self.done;
         if (tick % interval == 0 and left >= interval and self.addInterval(tick, playback, arena)) {
             self.done += interval;
-            skipped = true;
+            self.skipped = true;
             continue;
         }
         // A summary advances counts only. Resume from disk once after any
         // consecutive hits, before simulating a missing block or partial tail.
-        if (skipped) try playback.restoreAt(scratch, tick);
-        skipped = false;
+        if (self.skipped) try playback.restoreAt(scratch, tick);
+        self.skipped = false;
         const step = @min(budget, left, interval - tick % interval);
         try map.advance(&self.grid, scratch, step);
         self.done += step;
@@ -213,17 +240,43 @@ test "offscreen viewer counts partial heatmap ends around indexed intervals" {
     defer history.deinit();
     const expected = try alloc.create(map.Grid);
     var at: Model = undefined;
-    // A short tail needs no index. A five-minute view contains either
-    // one or two complete intervals, leaving 720 or 240 ticks to sample.
-    for ([_][2]usize{ .{ source.end - 1, 1 }, .{ 0, 8 }, .{ 1, 23 }, .{ interval - 1, 8 }, .{ interval, 8 }, .{ source.end - interval, 1 } }) |case| {
+    const cases = [_][2]usize{
+        .{ source.end - 1, 1 },
+        .{ source.end - interval + 1, 15 },
+        .{ 0, 8 },
+        .{ 1, 8 },
+        .{ 32, 10 },
+        .{ 160, 18 },
+        .{ 161, 23 },
+        .{ 239, 23 },
+        .{ 240, 8 },
+        .{ interval - 1, 8 },
+        .{ interval, 8 },
+        .{ source.end - interval, 1 },
+    };
+    for (cases) |case| {
         const start, const frames = case;
         try playback.restoreAt(&at, start);
         for (1..frames + 1) |frame| {
             try std.testing.expectEqual(frame == frames, try history.update(&at, &scratch, start, playback, alloc));
         }
-        if (start == source.end - 1) try std.testing.expect(!history.checked);
+        if (start > source.end - interval) try std.testing.expect(!history.checked);
         expected.* = @splat(@splat(.{}));
         try map.advance(expected, &at, window(start, source.end));
         try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(&history.grid));
     }
+
+    // Force subtraction to fail on the second chunk. The remaining 31 ticks
+    // in this frame must be sampled from the actual playhead.
+    const failed_start = interval + 33;
+    try playback.restoreAt(&at, failed_start);
+    try std.testing.expect(!try history.update(&at, &scratch, failed_start, playback, alloc));
+    try std.testing.expectEqual(1, history.prefix_left);
+    history.grid = @splat(@splat(.{}));
+    try std.testing.expect(!try history.update(&at, &scratch, failed_start, playback, alloc));
+    try std.testing.expectEqual(31, history.done);
+    while (!try history.update(&at, &scratch, failed_start, playback, alloc)) {}
+    expected.* = @splat(@splat(.{}));
+    try map.advance(expected, &at, window(failed_start, source.end));
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(&history.grid));
 }
