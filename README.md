@@ -177,6 +177,10 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 | Space, L, H | Pause, toggle routes, recenter |
 | G or click a bottom chart | Open charts |
 | Sidebar | Change scheduler, demand or scenario |
+| Drag the sidebar’s left edge | Resize dispatch |
+| Drag above the bottom charts | Resize charts. Hover over an expanded plot to inspect earlier samples |
+| Tab or the arrow beside the clock | Hide or restore dispatch |
+| Backspace | Reset the panel sizes and show dispatch |
 | Esc | Quit |
 
 ### Weather over Tower Bridge

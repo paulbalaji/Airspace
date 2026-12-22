@@ -68,12 +68,12 @@ pub fn record(s: anytype) void {
 fn f(i: anytype) f32 {
     return @floatFromInt(i);
 }
-// A single strip of quads fades from the curve into the chart background.
-fn ribbon(points: []const r.Vector2, bottom: f32, color: r.Color) void {
+// Submit a whole series together. Plot x coordinates always increase.
+fn curve(points: []const r.Vector2, bottom: f32, color: r.Color, single: bool) void {
     if (points.len < 2) return;
     r.rlSetTexture(r.rlGetTextureIdDefault());
     r.rlBegin(r.RL_QUADS);
-    for (points[0 .. points.len - 1], points[1..]) |a, b| {
+    if (single) for (points[0 .. points.len - 1], points[1..]) |a, b| {
         r.rlColor4ub(color.r, color.g, color.b, 52);
         r.rlVertex2f(a.x, a.y);
         r.rlColor4ub(color.r, color.g, color.b, 2);
@@ -81,6 +81,19 @@ fn ribbon(points: []const r.Vector2, bottom: f32, color: r.Color) void {
         r.rlVertex2f(b.x, bottom);
         r.rlColor4ub(color.r, color.g, color.b, 52);
         r.rlVertex2f(b.x, b.y);
+    };
+    r.rlColor4ub(color.r, color.g, color.b, color.a);
+    const radius: f32 = if (single) 1.125 else 0.9;
+    for (points[0 .. points.len - 1], points[1..]) |a, b| {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const scale = radius / @sqrt(dx * dx + dy * dy);
+        const x = dy * scale;
+        const y = dx * scale;
+        r.rlVertex2f(a.x + x, a.y - y);
+        r.rlVertex2f(a.x - x, a.y + y);
+        r.rlVertex2f(b.x - x, b.y + y);
+        r.rlVertex2f(b.x + x, b.y - y);
     }
     r.rlEnd();
     r.rlSetTexture(0);
@@ -100,11 +113,13 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
     }
     const l = x + 13;
     const right = x + w - 14;
-    const bottom = y + h - (if (compact) @as(i32, 11) else 33);
+    // Reserve room for the time label without making the curve jump on resize.
+    const footer = if (compact) std.math.clamp(h - 107, 11, 33) else 33;
+    const bottom = y + h - footer;
     const top = y + (if (compact) @as(i32, 38) else if (single) @as(i32, 55) else 74);
     const dx = f(right - l) / f(@max(1, count - 1));
     const dy = f(bottom - top) / (high - low);
-    const hover = !compact and ui.inside(l, top, right - l, bottom - top);
+    const hover = footer == 33 and ui.inside(l, top, right - l, bottom - top);
     const selected = if (hover) @min(count - 1, @as(usize, @intFromFloat(@round(f(r.GetMouseX() - l) / dx)))) else count - 1;
     const background: u32 = if (compact and ui.inside(x, y, w, h)) ui.raised else ui.panel;
     r.DrawRectangleRounded(.{ .x = f(x), .y = f(y), .width = f(w), .height = f(h) }, 20 / f(h), 4, c(background));
@@ -121,8 +136,7 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
         for (line.data[0..count], points, 0..) |row, *pt, j| {
             pt.* = .{ .x = f(l) + dx * f(j), .y = f(bottom) - (row[idx] - low) * dy };
         }
-        if (single) ribbon(points, f(bottom), ink);
-        for (points[0 .. count - 1], points[1..]) |a, b| r.DrawLineEx(a, b, if (single) 2.25 else 1.8, ink);
+        curve(points, f(bottom), ink, single);
         const marker = points[selected];
         r.DrawCircleV(marker, 6, r.Fade(ink, 0.24));
         r.DrawCircleV(marker, 3, ink);
@@ -138,19 +152,26 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
             ui.label(xx, y + 40, 17, tint, text);
         }
     }
-    if (!compact) {
+    if (footer < 33) return;
+    if (compact) {
+        if (hover) {
+            ui.number(l, bottom + 10, 13, muted, "{d:.1} min ago", .{f(count - 1 - selected) / 6});
+        } else {
+            ui.number(l, bottom + 10, 13, muted, "Last {d:.1} min", .{f(count - 1) / 6});
+        }
+    } else {
         ui.number(l, bottom + 10, 13, muted, "{d:.1} min", .{if (single) f(selected) / 6 else f(selected)});
         var buf: [80]u8 = undefined;
         const range = std.fmt.bufPrintZ(&buf, "Range  {d:.1} to {d:.1}", .{ low, high }) catch unreachable;
         ui.label(right - ui.textWidth(13, range), bottom + 10, 13, muted, range);
     }
 }
-pub fn strip(left: i32, y: i32) bool {
+pub fn strip(left: i32, y: i32, height: i32) bool {
     const w = @divTrunc(left - 15, 4);
     for ([_]usize{ 0, 4, 2, 8 }, 0..) |idx, i| {
         const x = 5 + @as(i32, @intCast(i)) * (w + 2);
-        plot(x, y, w, 97, idx, live[0..1], true);
-        if (ui.inside(x, y, w, 97) and r.IsMouseButtonPressed(0)) {
+        plot(x, y, w, height, idx, live[0..1], true);
+        if (ui.inside(x, y, w, height) and r.IsMouseButtonPressed(0)) {
             page = switch (i) {
                 0, 1 => 0,
                 2 => 1,
