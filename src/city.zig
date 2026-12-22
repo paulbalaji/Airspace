@@ -50,11 +50,24 @@ var tiles: [directory.len / stride]Tile = @splat(.{});
 var shader: ?r.Shader = null;
 var scale_location: i32 = undefined;
 
+const zlib = @cImport(@cInclude("zlib.h"));
+fn readBatch(stream: *zlib.z_stream, bytes: []u8) void {
+    stream.next_out = bytes.ptr;
+    stream.avail_out = @intCast(bytes.len);
+    const rc = zlib.inflate(stream, zlib.Z_NO_FLUSH);
+    if ((rc != zlib.Z_OK and rc != zlib.Z_STREAM_END) or stream.avail_out != 0) @panic("Invalid London data");
+}
+
 fn load() void {
     const data = @embedFile("data/london.bin");
-    var input = std.Io.Reader.fixed(data);
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var stream = std.compress.flate.Decompress.init(&input, .zlib, &window);
+    var stream = std.mem.zeroes(zlib.z_stream);
+    stream.next_in = @constCast(data.ptr);
+    stream.avail_in = data.len;
+    if (zlib.inflateInit_(&stream, zlib.ZLIB_VERSION, @sizeOf(zlib.z_stream)) != zlib.Z_OK) @panic("London decompression failed");
+    defer _ = zlib.inflateEnd(&stream);
+    // Each batch has at most 65,536 vertices addressed by u16 indices.
+    const deltas = std.heap.page_allocator.alloc([7]u8, 65536) catch @panic("London deltas");
+    defer std.heap.page_allocator.free(deltas);
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
     if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid London shader");
     scale_location = r.rlGetLocationUniform(shader.?.id, "metresPerPixel");
@@ -62,6 +75,7 @@ fn load() void {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
         if (count == 0) continue;
+        if (count > deltas.len) @panic("London vertex limit exceeded");
         const index_count = std.mem.readInt(u32, row[4..8], .little);
         var bounds: [5]f32 = undefined;
         for (&bounds, 0..) |*f, j| f.* = @as(f32, @floatFromInt(std.mem.readInt(i16, row[8 + j * 2 ..][0..2], .little))) / 100;
@@ -73,16 +87,16 @@ fn load() void {
         // palette in london.frag, avoiding a per-vertex CPU colour expansion.
         const vertices = std.heap.page_allocator.alloc([4]i16, count) catch @panic("London vertices");
         defer std.heap.page_allocator.free(vertices);
+        readBatch(&stream, std.mem.sliceAsBytes(deltas[0..count]));
         var previous: @Vector(7, u8) = @splat(0);
-        for (vertices) |*vertex| {
-            const delta = stream.reader.takeArray(7) catch @panic("Invalid London data");
-            previous +%= delta.*;
+        for (vertices, deltas[0..count]) |*vertex, delta| {
+            previous +%= delta;
             const bytes: [7]u8 = previous;
             vertex.* = .{ std.mem.readInt(i16, bytes[0..2], .little), std.mem.readInt(i16, bytes[4..6], .little), std.mem.readInt(i16, bytes[2..4], .little), bytes[6] };
         }
         const indices = std.heap.page_allocator.alloc(u16, index_count) catch @panic("London indices");
         defer std.heap.page_allocator.free(indices);
-        stream.reader.readSliceAll(std.mem.sliceAsBytes(indices)) catch @panic("Invalid London indices");
+        readBatch(&stream, std.mem.sliceAsBytes(indices));
         var index: u16 = 0;
         for (indices) |*slot| {
             index +%= std.mem.littleToNative(u16, slot.*);
@@ -101,7 +115,9 @@ fn load() void {
         r.rlDisableVertexArray();
         r.rlDisableVertexBuffer();
     }
-    if (stream.reader.discardRemaining() catch @panic("Truncated London data") != 0) @panic("Unexpected London data");
+    stream.next_out = &deltas[0][0];
+    stream.avail_out = 1;
+    if (zlib.inflate(&stream, zlib.Z_FINISH) != zlib.Z_STREAM_END or stream.avail_out == 0 or stream.avail_in != 0) @panic("Invalid London data length");
 }
 pub fn deinit() void {
     for (&tiles) |*tile| {
