@@ -408,8 +408,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     live.* = Model.london();
     if (playback) |run| {
         t.state = live.*;
-        t.tick = 0;
-        try run.restore(&t.state, 0);
+        try run.restore(t, 0);
     } else {
         t.reset(timeline.Settings.read(live));
         t.seek(if (Model.thesis) 4800 else 600);
@@ -417,7 +416,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     charts.beginSession();
     var simulated = true;
     var dragging = false;
-    var target = t.tick;
+    var target = t.position();
     const home: Orbit = if (Model.metro) .{ .pivot = .{ 20, 0, 0 }, .zoom = 0.35, .yaw = 0.04 } else .{};
     var view = home;
     var paused = saved;
@@ -481,9 +480,9 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 acc = 0;
             }
         } else dragging = false;
-        if (!paused and (!simulated or target == t.tick)) acc += r.GetFrameTime() * (if (simulated) speeds[speed] else 1);
+        if (!paused and (!simulated or target == t.position())) acc += r.GetFrameTime() * (if (simulated) speeds[speed] else 1);
         if (simulated) {
-            if (!paused and t.tick == end and target == end) {
+            if (!paused and t.position() == end and target == end) {
                 target = 0;
                 acc = 0;
             }
@@ -492,13 +491,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             target = @min(end, target + steps);
             // Bound work per frame for a cold seek through a large fleet.
             if (playback) |run| {
-                try run.seek(s, &t.tick, target);
-                charts.follow(t.tick, run.samples);
+                try run.seek(t, target);
             } else {
-                t.seek(@min(target, t.frontier + if (Model.thesis) @as(usize, 4800) else 160));
-                charts.follow(t.tick, &t.samples);
+                t.seekBounded(target, if (Model.thesis) 4800 else 160);
             }
-            if (t.tick == end) paused = true;
+            charts.follow(t.position(), if (playback) |run| run.samples else &t.samples);
+            if (t.position() == end) paused = true;
         } else {
             charts.record(s);
             while (acc >= 0.25) : (acc -= 0.25) {
@@ -565,15 +563,15 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             _ = button(208, 16, 99, "Real time", !simulated);
             _ = button(310, 16, 109, "Simulated", simulated);
         }
-        if (simulated and paused and left >= 840) number(440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.tick, (t.tick % 4) * 250 });
+        if (simulated and paused and left >= 840) number(440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.position(), (t.position() % 4) * 250 });
         const sec: u32 = @intFromFloat(s.elapsed);
-        label(left - 223, 25, 15, if (paused) gold else mint, if (simulated and t.tick != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
+        label(left - 223, 25, 15, if (paused) gold else mint, if (simulated and t.position() != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
         number(left - 142, 19, 24, white, "{d:0>2}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 });
         rect(0, h - 209, left, 209, 0x0b1522);
         if (charts.strip(left, h - 204)) graphs = true;
         if (simulated) {
             const width = track_end - track_start;
-            const progress = @as(i32, @intCast(t.tick * @as(usize, @intCast(width)) / end));
+            const progress = @as(i32, @intCast(t.position() * @as(usize, @intCast(width)) / end));
             const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / end));
             rect(track_start, track_y - 2, width, 4, 0x31455b);
             if (Model.metro) for (metro.windows) |window| {
