@@ -6,6 +6,8 @@ A native Zig simulator for drone delivery networks. Watch a fleet cross one of [
 
 Open **Change scenario**, select **Stress 3,000**, press **7** and click **Wind** twice for the storm. The bridge starts lifting at **02:30**. Cyan rings show avoidance manoeuvres. [Toggle the rain with W](#weather-over-tower-bridge). Watch the [6,000-drone overview](docs/avoidance.gif) to see where they cluster. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
+[Explore the ten cities and dispatch results](https://airspace.pbio.xyz/) · [Website source](website/)
+
 ## Run locally
 
 Tested on Apple Silicon with Zig 0.17.1 and raylib 6.2. The maps and historical results work offline. The viewer embeds 65.7 MB of compressed maps and keeps one city in GPU memory at a time.
