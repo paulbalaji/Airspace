@@ -53,6 +53,26 @@ The viewer opens paused at the start of the run. [See the same run at noon.](doc
 
 The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 65 seconds and wrote 136 MiB on an M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
 
+## Compare alternate futures
+
+Branch at noon and compare the next five minutes under all six dispatch policies. Both arguments after the filename are counts of 250 ms ticks. The second gives the duration, which must fit within the recording.
+
+```sh
+zig build branch -Doptimize=ReleaseFast -- day.airspace 172800 1200 > futures.csv
+```
+
+Each branch starts with the same flights, queues and random state. Only the dispatch policy changes. The CSV reports cumulative results at the end of the window for the network and each depot. Deltas subtract the recorded policy’s result from each alternative. The source file stays unchanged.
+
+## Map congestion in a recording
+
+Export five minutes from noon using the same start tick and duration as `branch`.
+
+```sh
+zig build heatmap -Doptimize=ReleaseFast -- day.airspace 172800 1200 > cells.csv
+```
+
+Each row gives the centre of a nonempty 100 m square in [London map coordinates](src/data/README.md). Every 250 ms after the start through the last tick, each airborne drone contributes 0.25 drone-seconds to its cell and each queued order contributes 0.25 order-seconds at its depot. Divide by the window length in seconds for mean occupancy. Avoidance counts each pulse once where it starts. A pulse can signal a turn or altitude change and does not establish a separation breach.
+
 ## Check flight separation on Apple Silicon
 
 With the macOS SDK installed, run `zig build audit -Doptimize=ReleaseFast`. It replays 15 minutes of Metro and checks every airborne pair at every 250 ms tick, independently of the spatial hash. A breach prints the tick and both aircraft IDs and fails the command. This checks simulated positions at tick boundaries. It cannot detect a crossing between ticks.

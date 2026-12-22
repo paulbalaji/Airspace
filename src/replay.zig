@@ -153,6 +153,20 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     try out.link(io);
 }
 
+pub fn windowArgs(init: std.process.Init, comptime command: []const u8) !struct { Source, usize, usize } {
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
+    const path = args.next() orelse {
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS\n", .{command});
+        return error.MissingPath;
+    };
+    const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
+    const horizon = try std.fmt.parseInt(usize, args.next() orelse return error.MissingHorizon, 10);
+    if (args.next() != null) return error.UnexpectedArgument;
+    const source = try Source.open(init.io, .cwd(), path);
+    return .{ source, start, horizon };
+}
+
 pub const Source = struct {
     file: Io.File,
     io: Io,
@@ -175,6 +189,10 @@ pub const Source = struct {
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
         return .{ .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+    }
+
+    pub fn checkWindow(source: Source, start: usize, horizon: usize) !void {
+        if (start >= source.end or horizon == 0 or horizon > source.end - start) return error.InvalidHorizon;
     }
 
     pub fn close(self: Source) void {
@@ -247,14 +265,26 @@ pub fn Playback(comptime Model: type) type {
             return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
         }
 
-        pub fn restore(self: Self, t: *T, index: usize) !void {
+        fn decode(self: Self, s: *Model, index: usize) !void {
             if (index >= self.blocks.len) return error.InvalidTick;
             const b = self.blocks[index];
             const bytes = self.scratch[0..b.len];
             try b.load(self.source, bytes, self.scratch[b.len..]);
             var reader = Io.Reader.fixed(bytes);
-            try checkpoint(&reader, &t.state);
-            if (reader.bufferedLen() != 0 or t.state.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+            try checkpoint(&reader, s);
+            if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+        }
+
+        // A one-off branch has no need for the viewer's rewind storage.
+        pub fn restoreAt(self: Self, s: *Model, tick: usize) !void {
+            if (tick > self.source.end) return error.InvalidTick;
+            s.* = Model.london();
+            try self.decode(s, tick / interval);
+            for (0..tick % interval) |_| s.step(0.25);
+        }
+
+        pub fn restore(self: Self, t: *T, index: usize) !void {
+            try self.decode(&t.state, index);
             t.begin(index * interval);
         }
 
@@ -352,6 +382,8 @@ test "reject invalid durations, accidental overwrites, truncated and damaged rec
     const run = try Player.init(damaged, arena.allocator());
     const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
     try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
+    try std.testing.expectError(error.CorruptReplay, run.restoreAt(&t.state, 1));
+    try std.testing.expectError(error.InvalidTick, run.restoreAt(&t.state, damaged.end + 1));
 }
 
 test "reject oversized stored and decoded lengths before allocating, and bound inflation" {
