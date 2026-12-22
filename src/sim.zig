@@ -394,33 +394,46 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
-            self.stepInner(dt, true, .full, null, null);
+            self.stepInner(dt, true, .full, .{}, null);
         }
 
         // Across independent worlds the caller already occupies the worker pool.
         pub fn stepSerial(self: *Self, dt: f32) void {
-            self.stepInner(dt, false, .full, null, null);
+            self.stepInner(dt, false, .full, .{}, null);
         }
 
         /// Policy sweeps discard altitude and pulse history. Never resume
         /// one of these worlds as a replay or use it to audit separation.
         pub fn stepSweep(self: *Self, dt: f32, comptime parallel: bool) void {
-            self.stepInner(dt, parallel, .sweep, null, null);
+            self.stepInner(dt, parallel, .sweep, .{}, null);
+        }
+
+        // Start each chunk at the last non-idle ID, including waiting and
+        // charging drones. Launches in increasing ID order extend the bound.
+        pub fn advanceSweep(self: *Self, ticks: usize, comptime parallel: bool) void {
+            var limit: usize = n;
+            while (limit > 0 and self.drones[limit - 1].state == .idle) limit -= 1;
+            for (0..ticks) |_| self.stepInner(0.25, parallel, .sweep, .{ .prefix = &limit }, null);
         }
 
         // Redirect only new demand. Existing orders keep their original stop
         // and return route when a neighbourhood burst starts or ends.
         pub fn stepMapped(self: *Self, dt: f32, destinations: *const [stops]usize) void {
-            self.stepInner(dt, false, .full, destinations, null);
+            self.stepInner(dt, false, .full, .{ .destinations = destinations }, null);
         }
 
         /// Consume forces for the current tick and collect the next snapshot
         /// during the same ID-ordered pass over the fleet.
         pub fn stepWithForces(self: *Self, comptime purpose: Purpose, dt: f32, field: *const Field, next: anytype) void {
-            self.stepInner(dt, false, purpose, null, .{ .field = field, .next = next });
+            self.stepInner(dt, false, purpose, .{}, .{ .field = field, .next = next });
         }
 
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: Purpose, destinations: ?*const [stops]usize, batch: anytype) void {
+        const StepOptions = struct {
+            destinations: ?*const [stops]usize = null,
+            prefix: ?*usize = null,
+        };
+
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: Purpose, options: StepOptions, batch: anytype) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -429,7 +442,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 const rng = self.random.random();
                 while (self.until_next <= 0) {
                     const draw = if (thesis) 0 else rng.uintLessThan(usize, self.homes.len);
-                    const stop = if (destinations) |map| map[draw] else draw;
+                    const stop = if (options.destinations) |map| map[draw] else draw;
                     const home = if (thesis) block: {
                         while (true) {
                             const pt = Point{ .x = 680 + (rng.float(f32) - 0.5) * 4800, .z = -400 + (rng.float(f32) - 0.5) * 3800 };
@@ -453,7 +466,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
             const external = @TypeOf(batch) != @TypeOf(null);
             var local: Field = undefined;
-            if (!external) local.buildFor(&self.drones, parallel);
+            const limit = if (options.prefix) |end| end.* else n;
+            if (!external) local.buildFor(self.drones[0..limit], parallel);
             const field = if (external) batch.field else &local;
             var flights = Flights{ .model = self, .field = field, .dt = dt };
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
@@ -468,7 +482,10 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 switch (before) {
                     .idle => {
                         const queue = &self.queues[drone.depot];
-                        if (queue.len == 0) continue;
+                        if (queue.len == 0) {
+                            if (i >= limit and self.queued == 0) break;
+                            continue;
+                        }
                         if (thesis) {
                             if (!launch[drone.depot]) continue;
                             launch[drone.depot] = false;
@@ -478,6 +495,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         self.queued -= 1;
                         drone.target = drone.order.destination;
                         drone.state = .outbound;
+                        if (options.prefix) |end| end.* = @max(limit, i + 1);
                         drone.pulse_start = -2;
                         drone.dispatched = self.elapsed;
                         drone.payload = drone.order.payload;
@@ -879,4 +897,35 @@ test "small flight energy debits survive a long run" {
     }
     try std.testing.expect(fresh.stats[0].energy > 0);
     try std.testing.expectApproxEqAbs(fresh.stats[0].energy, sim.stats[0].energy - 16384, 1e-9);
+}
+
+test "sweep advances through idle gaps and resumes waiting and charging drones" {
+    var s = Sim.init(@splat(base), @splat(address));
+    s.rate = 0;
+    s.pads_per_depot = 1;
+    // All three orders go to depot zero. Their drone IDs are separated by
+    // idle aircraft, and simultaneous returns queue for the one pad.
+    for (0..3) |_| s.request(address, .{ .fee = 10, .payload = 0 });
+    var reference = s;
+    for ([_]usize{ 2, 79, 4, 90 }, 0..) |ticks, phase| {
+        s.advanceSweep(ticks, false);
+        for (0..ticks) |_| reference.stepSweep(0.25, false);
+        try std.testing.expectEqualDeep(reference.stats, s.stats);
+        try std.testing.expectEqual(reference.queued, s.queued);
+        try std.testing.expectEqual(reference.waiting(), s.waiting());
+        try std.testing.expectEqual(reference.requested, s.requested);
+        try std.testing.expectEqualDeep(reference.random, s.random);
+        for (&s.drones, &reference.drones) |*actual, *expected| {
+            try std.testing.expectEqual(expected.state, actual.state);
+            try std.testing.expectEqual(expected.pos, actual.pos);
+            try std.testing.expectEqual(expected.battery, actual.battery);
+        }
+        if (phase == 0) try std.testing.expectEqual(3, s.active());
+        if (phase == 1) try std.testing.expectEqual(2, s.waiting());
+        if (phase == 2) {
+            // New arrivals after a CPU handoff must still find idle IDs.
+            s.rate = 60;
+            reference.rate = s.rate;
+        }
+    }
 }

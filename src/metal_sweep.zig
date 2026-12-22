@@ -15,7 +15,8 @@ fn worker(worlds: []World, ticks: usize, next: *std.atomic.Value(usize)) void {
     while (true) {
         const i = next.fetchAdd(1, .monotonic);
         if (i >= worlds.len) return;
-        sweep.advance(&worlds[i], ticks, false);
+        // Keep the calibration sample comparable to a full tick after takeoff.
+        for (0..ticks) |_| worlds[i].stepSweep(0.25, false);
     }
 }
 

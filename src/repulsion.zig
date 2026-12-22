@@ -104,7 +104,7 @@ pub fn Field(comptime n: usize) type {
             ids: [n]Index = undefined,
             count: usize = 0,
 
-            fn collect(self: *@This(), drones: *const [n]sim.Drone) void {
+            fn collect(self: *@This(), drones: []const sim.Drone) void {
                 var heads: [buckets]Index = @splat(n);
                 for (drones, 0..) |*d, id| {
                     if (d.state != .outbound and d.state != .returning) continue;
@@ -202,10 +202,12 @@ pub fn Field(comptime n: usize) type {
             self.buildFor(drones, true);
         }
 
-        pub fn buildFor(self: *@This(), drones: *const [n]sim.Drone, comptime allow_parallel: bool) void {
+        // Only IDs in the supplied prefix have defined forces.
+        pub fn buildFor(self: *@This(), drones: []const sim.Drone, comptime allow_parallel: bool) void {
+            std.debug.assert(drones.len <= n);
             var batch = Batch{};
             batch.collect(drones);
-            @memset(&self.forces, .{});
+            @memset(self.forces[0..drones.len], .{});
             // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
             self.parallel = allow_parallel and macos and n >= threshold and batch.count >= threshold;
             if (self.parallel) {

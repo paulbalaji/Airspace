@@ -51,12 +51,8 @@ fn pending(s: *const sim.Metro) usize {
     return orders;
 }
 
-pub fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
-    if (single) {
-        for (0..ticks) |_| s.stepSweep(0.25, true);
-    } else {
-        for (0..ticks) |_| s.stepSweep(0.25, false);
-    }
+fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
+    if (single) s.advanceSweep(ticks, true) else s.advanceSweep(ticks, false);
 }
 
 pub const Sweep = struct {
