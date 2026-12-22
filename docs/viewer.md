@@ -18,7 +18,9 @@ In [Metro London](metro.png), scrub across 02:00 or 09:00 to see the [temporary 
 
 Click a depot row or hover over a depot and press **X** to hold launches. Pink pause icons mark held sites. The sidebar shows their queue lengths. Deliveries in flight, returns and charging continue. Orders still arrive and can overflow. Click again or press **X** over the depot to resume.
 
-In Stress or Metro, click **S Squall** or press **S**. The whole city gets 30 seconds of breeze, 60 of storm and 30 of breeze. The countdown uses simulation time. **S** cancels and restores the previous wind. Selecting a wind manually replaces the event. **W** only changes how the weather looks.
+In Stress or Metro, click **F Front** or press **F**. A band of rain moves east over eight simulated minutes in Metro and four in Stress. A stationary observer sees 30 seconds of breeze, 60 of storm and 30 of breeze. Watch the band cross London at 60×, then rewind and press **S** to give the whole city the same two-minute squall at once.
+
+The countdown follows simulation time. Repeat the key to cancel and restore the previous wind. Starting another event or selecting a wind preset replaces the current event. **W** hides or shows the weather without changing flights. [How wind affects battery use](model.md#metro).
 
 Try both at Bermondsey in London at 02:30. Release the hold at 04:30 and compare drops after recovery. Rewind before 02:30 and change a control to replace the future. Each clock has its own disruptions. Restart clears them. Saved replays stay read-only.
 
@@ -33,7 +35,8 @@ Try both at Bermondsey in London at 02:30. Release the hold at 04:30 and compare
 | M | Hide or restore map overlays |
 | P | Toggle horizontal repulsion and restart the selected clock with the same seed |
 | X | Hold or resume launches at the highlighted depot |
-| S | Start or cancel a squall in Stress or Metro |
+| F | Start or cancel a west-to-east weather front in Stress or Metro |
+| S | Start or cancel a citywide squall in Stress or Metro |
 | W | Toggle weather effects in the 3,000 and 6,000 drone views |
 | B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |

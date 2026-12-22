@@ -179,7 +179,7 @@ pub fn recordIndexed(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []cons
 fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype, index: ?*heat.Builder) !void {
     if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
     // Headless recordings have fixed inputs and no interactive control stream.
-    if (s.events.holds.count() != 0 or s.events.squall != null) return error.InteractiveRun;
+    if (s.events.holds.count() != 0 or s.events.squall != null or s.events.front != null) return error.InteractiveRun;
     if (!@TypeOf(s.*).kind.isLondon() and !s.enforce_range) return error.UnsupportedReplay;
     var out = try createNew(io, dir, path);
     defer out.deinit(io);

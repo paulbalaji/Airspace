@@ -23,12 +23,68 @@ const charge_seconds = 360;
 // Thesis chapter 7, 8355.1 W in motion and £55/MWh wholesale electricity.
 pub const battery_cost: f32 = 8355.1 * (range / speed) / 3600.0 * 0.000055;
 
+// Synthetic front in map metres. At a fixed point the two shoulders and core
+// last 30, 60 and 30 seconds, matching the uniform squall.
+pub const Front = struct {
+    start: f32,
+    metro: bool,
+    pub const outer = 3000.0;
+    pub const core = 1500.0;
+    const pace = 50.0;
+
+    pub fn center(self: Front, elapsed: f32) f32 {
+        return (elapsed - self.start) * pace - @as(f32, if (self.metro) 10000 else 6000);
+    }
+
+    pub fn end(self: Front) f32 {
+        return self.start + @as(f32, if (self.metro) 480 else 240);
+    }
+
+    pub fn at(self: Front, x: f32, elapsed: f32) Weather {
+        const dx = x - self.center(elapsed);
+        if (dx >= -core and dx < core) return .storm;
+        if (dx >= -outer and dx < outer) return .breeze;
+        return .calm;
+    }
+};
+
 // Live edits belong to the current clock. The timeline logs them at tick boundaries.
 pub const Interventions = struct {
     holds: std.StaticBitSet(32) = .empty,
+    front: ?Front = null,
     squall: ?struct { end: f32, previous: Weather } = null,
 
+    // The front overtakes even a downwind aircraft. Each straight leg can
+    // therefore cross each edge only once. Carry time into the return leg.
+    // A uniform squall has the same phases at every x, so only time
+    // advances its forecast. Both events restore the prior preset.
+    fn leg(self: *const Interventions, x: f32, east: f32, length: f32, payload: f32, preset: Weather, now: *f32) f32 {
+        const end = if (self.front) |f| f.end() else self.squall.?.end;
+        const background = if (self.squall) |s| s.previous else preset;
+        const drift = if (self.front != null) east else 0;
+        var dx = if (self.front) |f| x - f.center(now.*) else (end - now.* - 60) * Front.pace;
+        var left = length;
+        var energy: f32 = 0;
+        for ([_]f32{ Front.outer, Front.core, -Front.core, -Front.outer, -std.math.inf(f32) }, [_]Weather{ .calm, .breeze, .storm, .breeze, .calm }) |edge, wind| {
+            if (dx <= edge) continue;
+            const velocity = speed + wind.wind() * east;
+            const seconds = @min((dx - edge) / (Front.pace - velocity * drift), end - now.*);
+            if (seconds <= 0) break;
+            const travel = @min(left, velocity * seconds);
+            const duration = travel / velocity;
+            energy += duration * wind.power(payload);
+            now.* += duration;
+            left -= travel;
+            if (left == 0) return energy;
+            dx = edge;
+        }
+        const remaining = left / (speed + background.wind() * east);
+        now.* += remaining;
+        return energy + remaining * background.power(payload);
+    }
+
     pub fn toggleStorm(self: *Interventions, weather: *Weather, now: f32) void {
+        self.front = null;
         if (self.squall) |event| {
             weather.* = event.previous;
             self.squall = null;
@@ -38,7 +94,15 @@ pub const Interventions = struct {
         }
     }
 
-    fn advance(self: *Interventions, weather: *Weather, now: f32) void {
+    pub fn toggleFront(self: *Interventions, weather: *Weather, now: f32, metro: bool) void {
+        if (self.squall != null) self.toggleStorm(weather, now);
+        self.front = if (self.front != null) null else .{ .start = now, .metro = metro };
+    }
+
+    pub fn advance(self: *Interventions, weather: *Weather, now: f32) void {
+        if (self.front) |front| {
+            if (now >= front.end()) self.front = null;
+        }
         const event = self.squall orelse return;
         const left = event.end - now;
         if (left <= 0) return self.toggleStorm(weather, now);
@@ -413,6 +477,13 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             if (thesis) nearest = plan(self.depots[depot], destination).distance;
             self.enqueue(destination, shipment, depot, nearest, 0);
         }
+        pub fn weatherAt(self: *const Self, x: f32, elapsed: f32) Weather {
+            if (self.events.front) |front| {
+                if (elapsed < front.end()) return front.at(x, elapsed);
+            }
+            return self.weather;
+        }
+
         fn enqueue(self: *Self, destination: Point, shipment: economics.Shipment, depot: usize, nearest: f32, stop: usize) void {
             self.requested += 1;
             if (!std.math.isFinite(nearest)) {
@@ -425,7 +496,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 .destination = destination,
                 .stop = stop,
                 .created = self.elapsed,
-                .duration = if (thesis) nearest / 10 else nearest / self.weather.groundSpeed(self.depots[depot], destination, nearest),
+                .duration = if (thesis) nearest / 10 else nearest / self.weatherAt(self.depots[depot].x, self.elapsed).groundSpeed(self.depots[depot], destination, nearest),
                 .payload = shipment.payload,
                 .fee = shipment.fee,
                 .tvf = shipment.tvf,
@@ -504,9 +575,10 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             // Even a 2.3 kg payload in a storm uses less than 0.002 packs/s.
             if (!direct or !self.enforce_range or d.battery > dt * 0.002) return false;
             const distance = d.pos.distance(d.target);
-            const velocity = self.weather.groundSpeed(d.pos, d.target, distance);
+            const wind = self.weatherAt(d.pos.x, self.elapsed);
+            const velocity = wind.groundSpeed(d.pos, d.target, distance);
             const travel = @min(distance, velocity * dt);
-            const needed = travel / velocity * (speed / @as(f32, range)) * self.weather.power(d.payload);
+            const needed = travel / velocity * (speed / @as(f32, range)) * wind.power(d.payload);
             if (d.state == .returning and travel == distance) return d.battery < needed;
             return d.battery <= needed;
         }
@@ -518,7 +590,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 return .{ .used = available, .arrived = false };
             }
             if (@TypeOf(results) != @TypeOf(null)) return results[i].apply(d, self.elapsed);
-            return move(field, i, d, self.weather, self.elapsed, dt);
+            return move(field, i, d, self.weatherAt(d.pos.x, self.elapsed), self.elapsed, dt);
         }
 
         // Each aircraft moves using the position snapshot at the start of the tick.
@@ -635,6 +707,14 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         fn roundTrip(self: *const Self, origin: Point, order: Order) f32 {
             const dest = order.destination;
             const distance = self.assignments[order.stop].distance;
+            if (self.events.front != null or self.events.squall != null) {
+                if (distance == 0) return 0;
+                var at = self.elapsed;
+                const east = (dest.x - origin.x) / distance;
+                const loaded = self.events.leg(origin.x, east, distance, order.payload, self.weather, &at);
+                const empty = self.events.leg(dest.x, -east, distance, 0, self.weather, &at);
+                return (loaded + empty) * (speed / @as(f32, range));
+            }
             const outbound = distance / self.weather.groundSpeed(origin, dest, distance);
             const returning = distance / self.weather.groundSpeed(dest, origin, distance);
             return (outbound * self.weather.power(order.payload) + returning * self.weather.power(0)) * (speed / @as(f32, range));
@@ -647,8 +727,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             while (queue.len > 0) {
                 const order = queue.remove(policy, self.elapsed, false);
                 self.queued -= 1;
-                // Use launch weather, not the estimate made at enqueue. Keep
-                // ten percent of a full pack for steering and rounding.
+                // Recheck wind and scheduled changes at launch. Keep ten
+                // percent of a full pack for steering and rounding.
                 if (direct and self.enforce_range and self.roundTrip(origin, order) + 0.10 > drone.battery) {
                     self.range_drops += 1;
                     self.drop(drone.depot, order);
@@ -714,10 +794,10 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     const dx = dest.x - d.pos.x;
                     const dz = dest.z - d.pos.z;
                     // Pad the maximum step so borderline arrivals use the exact test.
-                    const bound = (speed + @abs(self.weather.wind())) * 0.25 + 1;
+                    const bound = (speed + 7) * @as(f32, 0.25) + 1;
                     if (dx * dx + dz * dz > bound * bound) continue;
                     const distance = d.pos.distance(dest);
-                    const travel = @min(distance, self.weather.groundSpeed(d.pos, dest, distance) * 0.25);
+                    const travel = @min(distance, self.weatherAt(d.pos.x, self.elapsed).groundSpeed(d.pos, dest, distance) * 0.25);
                     if (travel < distance) continue;
                     var copy = d.*;
                     if (!copy.route.advance()) {
@@ -858,7 +938,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     dock.busy += 1;
                 }
             }
-            if (purpose == .full and !thesis) self.events.advance(&self.weather, self.elapsed);
+            if (!thesis) self.events.advance(&self.weather, self.elapsed);
         }
     };
 }
@@ -1358,4 +1438,62 @@ test "direct flights unable to cover another step land in place, except a reacha
     try t.expectEqual(address, returning.pos);
     try t.expectEqual(0, returning.altitude);
     try t.expectEqual(0, outbound.battery);
+}
+
+test "front crosses each fixed stop with the same exposure as a squall" {
+    const f = Front{ .start = 150, .metro = true };
+    var model = Fleet(60).start();
+    model.events.front = f;
+    for ([_]f32{ -7000, 0, 10999 }) |x| {
+        var counts: [3]usize = @splat(0);
+        for (1..1921) |tick| {
+            const weather = model.weatherAt(x, f.start + 0.25 * @as(f32, @floatFromInt(tick)));
+            counts[@backingInt(weather)] += 1;
+        }
+        try std.testing.expectEqual([_]usize{ 1440, 240, 240 }, counts);
+    }
+    model.weather = .storm;
+    try std.testing.expectEqual(Weather.storm, model.weatherAt(0, f.end()));
+}
+
+test "front forecast follows loaded and empty legs across weather boundaries" {
+    const f = Front{ .start = 0, .metro = true };
+    // Compare continuous crossings with the existing quarter-second movement.
+    for ([_]f32{ 0, 135, 290, 470 }) |launch| {
+        for ([_]f32{ -1, 0, 1 }) |east| {
+            const origin = Point{ .x = -1300 * east, .z = 0 };
+            const stop = Point{ .x = 1300 * east, .z = if (east == 0) 2600 else 0 };
+            var at = launch;
+            var tick = launch;
+            var d = Drone{ .pos = origin, .target = stop, .depot = 0, .state = .outbound, .payload = 2 };
+            for ([_]f32{ east, -east }) |direction| {
+                const events = Interventions{ .front = f };
+                const expected = events.leg(d.pos.x, direction, 2600, d.payload, .storm, &at);
+                const start = d.battery;
+                while (true) {
+                    tick += 0.25;
+                    const wind = if (tick < f.end()) f.at(d.pos.x, tick) else Weather.storm;
+                    if (Lisbon.move(null, 0, &d, wind, tick, 0.25).arrived) break;
+                }
+                try std.testing.expectApproxEqAbs(expected / 1000, start - d.battery, 0.001);
+                try std.testing.expectApproxEqAbs(at, tick, 1);
+                d.state = .returning;
+                d.target = origin;
+                d.payload = 0;
+            }
+        }
+    }
+}
+
+test "uniform squall forecast uses its clearing time and the previous preset" {
+    var events = Interventions{};
+    var wind = Weather.calm;
+    events.toggleStorm(&wind, 10);
+    var at: f32 = 10;
+    // Northbound for 100 seconds, then south for 100. No projected wind.
+    const loaded = events.leg(1000, 0, 1600, 2, wind, &at);
+    const empty = events.leg(1000, 0, 1600, 0, wind, &at);
+    try std.testing.expectApproxEqAbs(@as(f32, (40 * 1.05 + 60 * 1.25) * 1.3), loaded, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 20 * 1.05 + 80), empty, 0.001);
+    try std.testing.expectEqual(210, at);
 }

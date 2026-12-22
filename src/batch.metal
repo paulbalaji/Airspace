@@ -39,7 +39,8 @@ struct Agent {
 struct Batch {
     uint count;
     float wind, factor;
-    uint active;
+    uint active, front;
+    float center;
     Agent changes[6000];
     ushort ids[6000], inverse[6000];
 };
@@ -372,14 +373,23 @@ void move(float4 force, float distance, device Agent &agent, device const Batch 
           device Sample &record, constant Geometry &map) {
     const Agent a = agent;
     const float2 delta = a.dest - a.pos;
-    const float velocity = distance == 0 ? 16.f : 16.f + batch.wind * delta.x / distance;
+    float wind = batch.wind, factor = batch.factor;
+    if (batch.front) {
+        // Match sim.Front.at, including the half-open boundaries.
+        const float dx = a.pos.x - batch.center;
+        const bool storm = dx >= -1500.f && dx < 1500.f;
+        const bool wet = dx >= -3000.f && dx < 3000.f;
+        wind = storm ? 7.f : wet ? 3.f : 0.f;
+        factor = storm ? 1.25f : wet ? 1.05f : 1.f;
+    }
+    const float velocity = distance == 0 ? 16.f : 16.f + wind * delta.x / distance;
     const float travel = min(distance, dt * velocity);
-    const float used = travel / velocity * 0.001f * (batch.factor * (1.f + 0.15f * a.payload));
+    const float used = travel / velocity * 0.001f * (factor * (1.f + 0.15f * a.payload));
     const float battery = max(0.f, a.battery - used);
     uint flags = a.stage << 8;
     float2 to;
     if (travel < distance) {
-        if (steer(map, a, force, batch.wind, distance, travel, to)) {
+        if (steer(map, a, force, wind, distance, travel, to)) {
             if (abs(orient(a.pos, a.dest, to)) >= 0.1f * distance * travel) flags |= 4;
         } else {
             to = a.pos + delta * travel / distance;

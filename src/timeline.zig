@@ -368,3 +368,46 @@ test "rewinding and editing a squall and two dispatch holds preserves the order 
     try std.testing.expectEqual(sim.Weather.calm, t.state.weather);
     try std.testing.expectEqual(2, t.state.events.holds.count());
 }
+
+test "moving weather replays through edits and restores the underlying preset" {
+    const Model = sim.Fleet(60);
+    const T = Timeline(Model);
+    const t = try std.testing.allocator.create(T);
+    defer std.testing.allocator.destroy(t);
+    const s = &t.state;
+    s.* = Model.start();
+    s.weather = .breeze;
+    t.begin(0);
+    t.seek(119);
+    s.events.toggleStorm(&s.weather, s.elapsed);
+    t.edited();
+    t.seek(241);
+    try std.testing.expectEqual(sim.Weather.storm, s.weather);
+    s.events.toggleFront(&s.weather, s.elapsed, false);
+    t.edited();
+    try std.testing.expect(s.events.squall == null);
+    try std.testing.expectEqual(sim.Weather.breeze, Settings.restart(s).weather);
+    t.seek(721);
+    try std.testing.expectEqual(sim.Weather.storm, s.weatherAt(0, s.elapsed));
+    try std.testing.expectEqual(sim.Weather.calm, s.weatherAt(3100, s.elapsed));
+    const drones = s.drones;
+    t.seek(1201);
+    try std.testing.expect(s.events.front == null);
+    try std.testing.expectEqual(sim.Weather.breeze, s.weather);
+    const stats = s.stats;
+    t.seek(240);
+    try std.testing.expect(s.events.squall != null and s.events.front == null);
+    t.seek(721);
+    for (&drones, &s.drones) |*a, *b| {
+        try std.testing.expectEqual(a.pos, b.pos);
+        try std.testing.expectEqual(a.battery, b.battery);
+    }
+    t.seek(1201);
+    try std.testing.expectEqualDeep(stats, s.stats);
+    t.seek(481);
+    s.events.toggleStorm(&s.weather, s.elapsed);
+    t.edited();
+    try std.testing.expect(s.events.squall != null and s.events.front == null);
+    t.seek(721);
+    try std.testing.expectEqual(sim.Weather.storm, s.weather);
+}
