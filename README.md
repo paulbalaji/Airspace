@@ -161,8 +161,6 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
-**Weather FX** is on by default. Select **3,000** or **6,000** and click **Wind** to cycle from calm to a breeze with drifting streaks, then [a storm with rain and mist](docs/storm.png). Press **W** or click **Weather FX** to hide the effects. Wind still affects speed and battery use. The animation runs at normal speed during fast playback, freezes on pause and stays off heatmaps. To record a storm, run `zig build record -Doptimize=ReleaseFast -- metro 15 storm.airspace fcfs 3000 storm`.
-
 | Control | Action |
 | --- | --- |
 | M | Hide or restore map overlays |
@@ -181,6 +179,16 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 | Sidebar | Change scheduler, demand or scenario |
 | Esc | Quit |
 
+### Weather over Tower Bridge
+
+![Rain and mist switch on as Tower Bridge lifts, a sailing barge passes and drones steer apart.](docs/storm.gif)
+
+The wind holds at 7 m/s throughout the clip. Press **W** or click **Weather FX** to toggle the [rain and mist](docs/storm.png). Wind still affects speed and battery use. Effects start enabled, run at normal speed during fast playback, freeze on pause and stay off heatmaps.
+
+To try it, select **3,000** or **6,000** and click **Wind** twice to go from calm through a breeze to a storm. Press **7** for the river view. To record a storm for later playback, run `zig build record -Doptimize=ReleaseFast -- metro 15 storm.airspace fcfs 3000 storm`.
+
+### London landmarks
+
 The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
 
 At close range the boats and bridge follow the selected simulation clock. The city overview keeps the bridge closed and omits moving boats.
@@ -188,6 +196,8 @@ At close range the boats and bridge follow the selected simulation clock. The ci
 ![Tower Bridge in the London viewer](docs/bridge.png)
 
 [See London from a low camera angle](docs/tilt.png). Press **H** to reset tilt, rotation, zoom and position.
+
+### Charts
 
 **Live** shows totals across the network. Click **All hubs** to cycle individual controllers. The client samples every ten simulated seconds and keeps the latest hour. Hover over a graph to inspect any sample.
 
