@@ -136,7 +136,15 @@ pub fn Field(comptime n: usize) type {
                     const dir = self.tracks[k].dir;
                     const remaining = self.tracks[k].remaining;
                     var current = Force{};
-                    for (self.previous[k]) |first| {
+                    // Pack nonempty chains without branching on each cell. Keep
+                    // the original cell order because the first tied force wins.
+                    var heads: [9]Index = undefined;
+                    var count: usize = 0;
+                    inline for (self.previous[k]) |head| {
+                        heads[count] = head;
+                        count += @intFromBool(head != n);
+                    }
+                    for (heads[0..count]) |first| {
                         var other = first;
                         while (other != n) {
                             const b = &self.tracks[other];
@@ -327,4 +335,16 @@ test "partitioned forces preserve single-scan ties across ranges" {
     try std.testing.expectEqualDeep(serial.forces, parallel);
     try std.testing.expectEqual(Vec{ 24, 5 }, parallel[0].nearest);
     try std.testing.expect(parallel[0].predicted < 0);
+}
+
+test "all nine occupied cells retain the first equal-distance neighbour" {
+    var drones: [10]sim.Drone = undefined;
+    const cells = [_]f32{ -1, 66, 68 };
+    for (cells, 0..) |x, i| for (cells, 0..) |z, j| {
+        drones[3 * i + j] = drone(p(x, z), p(x + 100, z));
+    };
+    drones[9] = drone(p(67, 67), p(167, 67));
+    var field: Field(drones.len) = undefined;
+    field.build(&drones);
+    try std.testing.expectEqual(Vec{ -1, -1 }, field.forces[9].nearest);
 }
