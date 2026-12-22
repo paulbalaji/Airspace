@@ -30,7 +30,7 @@ fn cpu(io: std.Io, worlds: []World, ticks: usize, cpus: usize) !void {
 
 fn run(io: std.Io, worlds: []World, ticks: usize, cpus: usize, metal: bool) !void {
     if (metal) {
-        try batch.hybrid(.sweep, worlds, ticks, @max(1, cpus -| 2), false);
+        try batch.hybrid(.sweep, worlds, ticks, @max(1, cpus -| 2), false, .flight);
     } else try cpu(io, worlds, ticks, cpus);
 }
 
@@ -91,12 +91,12 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             }
             const probe_seconds = used / ticks_per_second;
             if (!ready) {
-                try batch.initMetal(size);
+                try batch.initMetal(size, .flight);
                 ready = true;
             }
-            // Check force bytes before timing. A failed probe or command
+            // Check forces and motion before timing. A failed probe or command
             // aborts this invocation before any rows reach stdout.
-            try batch.hybrid(.sweep, worlds, 1, @max(1, cpus -| 2), true);
+            try batch.hybrid(.sweep, worlds, 1, @max(1, cpus -| 2), true, .flight);
             // CPU samples bracket the hybrid sample as traffic grows.
             const start = batch.now();
             try cpu(io, worlds, window, cpus);
@@ -111,7 +111,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             // Commit once per batch, keeping marginal results on the CPU.
             metal = gpu_us < cpu_us * 0.9;
             std.debug.print("{d} worlds, {d} airborne per world at 8 s, probe at {d} s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
-                worlds.len, active / worlds.len, probe_seconds, window, cpu_us, gpu_us, if (metal) "Metal" else "CPU",
+                worlds.len, active / worlds.len, probe_seconds, window, cpu_us, gpu_us, if (metal) "Metal (flight)" else "CPU",
             });
         }
         if (study.warmup != 0) {

@@ -5,11 +5,11 @@
 #include <time.h>
 
 // The submitting thread owns the queue. Workers only touch released slots.
-enum { slots = 4 };
+enum { slots = 4, forceBuffers = 2, flightBuffers = 5 };
 static id<MTLCommandQueue> queue;
 static id<MTLSharedEvent> event;
-static id<MTLComputePipelineState> clear, count, scan, scatter, pairs;
-static id<MTLBuffer> inputs[slots], outputs[slots];
+static id<MTLComputePipelineState> clear, count, scan, scatter, pairs, movement;
+static id<MTLBuffer> buffers[slots][flightBuffers], geometry;
 static id<MTLCommandBuffer> commands[slots];
 static uint64_t sequence, markers[slots];
 
@@ -36,10 +36,11 @@ void batchDeinit(void) {
     batchFinish();
     for (unsigned i = 0; i < slots; ++i) {
         commands[i] = nil;
-        inputs[i] = outputs[i] = nil;
+        for (unsigned j = 0; j < flightBuffers; ++j) buffers[i][j] = nil;
         markers[i] = 0;
     }
-    clear = count = scan = scatter = pairs = nil;
+    clear = count = scan = scatter = pairs = movement = nil;
+    geometry = nil;
     queue = nil;
     event = nil;
     sequence = 0;
@@ -55,13 +56,13 @@ static id<MTLComputePipelineState> kernel(id<MTLLibrary> lib, NSString *name, un
     return p;
 }
 
-bool batchInit(const char *source, size_t inputBytesPerSlot, size_t outputBytesPerSlot) {
+bool batchInit(const char *source, const size_t *sizes, const void *map, size_t mapBytes) {
     @autoreleasepool {
         batchDeinit();
-        if (!source || !inputBytesPerSlot || !outputBytesPerSlot) return false;
+        const unsigned n = map ? flightBuffers : forceBuffers;
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (![device supportsFamily:MTLGPUFamilyApple7] || inputBytesPerSlot > device.maxBufferLength ||
-            outputBytesPerSlot > device.maxBufferLength) return false;
+        if (![device supportsFamily:MTLGPUFamilyApple7] || mapBytes > device.maxBufferLength) return false;
+        for (unsigned j = 0; j < n; ++j) if (!sizes[j] || sizes[j] > device.maxBufferLength) return false;
         MTLCompileOptions *options = [MTLCompileOptions new];
         if (@available(macOS 15.0, *)) {
             options.mathMode = MTLMathModeSafe;
@@ -75,28 +76,37 @@ bool batchInit(const char *source, size_t inputBytesPerSlot, size_t outputBytesP
         scan = kernel(lib, @"scanHeads", 256);
         scatter = kernel(lib, @"scatter", 128);
         pairs = kernel(lib, @"checkPairs", 128);
+        if (map) {
+            movement = kernel(lib, @"movement", 128);
+            geometry = [device newBufferWithBytes:map length:mapBytes options:MTLResourceStorageModeShared];
+        }
         queue = [device newCommandQueue];
         event = [device newSharedEvent];
-        if (!clear || !count || !scan || !scatter || !pairs || !queue || !event) {
+        if (!clear || !count || !scan || !scatter || !pairs || !queue || !event ||
+            (map && (!movement || !geometry))) {
             batchDeinit();
             return false;
         }
         for (unsigned i = 0; i < slots; ++i) {
-            inputs[i] = [device newBufferWithLength:inputBytesPerSlot options:MTLResourceStorageModeShared];
-            outputs[i] = [device newBufferWithLength:outputBytesPerSlot options:MTLResourceStorageModeShared];
-            if (!inputs[i] || !outputs[i]) {
-                batchDeinit();
-                return false;
+            for (unsigned j = 0; j < n; ++j) {
+                // With resident movement the GPU alone builds and reads the force input.
+                MTLResourceOptions storage = map && j == 0 ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
+                buffers[i][j] = [device newBufferWithLength:sizes[j] options:storage];
+                if (!buffers[i][j]) {
+                    batchDeinit();
+                    return false;
+                }
             }
-            // The shader only writes active forces, never the host metadata tail.
-            memset(outputs[i].contents, 0, outputBytesPerSlot);
+            // The shader never writes the host metadata tail of a force row.
+            memset(buffers[i][1].contents, 0, sizes[1]);
         }
         return true;
     }
 }
 
-void *batchInput(unsigned slot) { return slot < slots ? inputs[slot].contents : NULL; }
-void *batchOutput(unsigned slot) { return slot < slots ? outputs[slot].contents : NULL; }
+void *batchBuffer(unsigned slot, unsigned index) {
+    return slot < slots && index < flightBuffers ? buffers[slot][index].contents : NULL;
+}
 
 static void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> p,
                      unsigned width, unsigned worlds, unsigned threads) {
@@ -110,13 +120,15 @@ bool batchSubmit(unsigned slot, unsigned width, unsigned worlds) {
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [cmd computeCommandEncoder];
         if (!encoder) return false;
-        [encoder setBuffer:inputs[slot] offset:0 atIndex:0];
-        [encoder setBuffer:outputs[slot] offset:0 atIndex:1];
+        const unsigned n = movement ? flightBuffers : forceBuffers;
+        for (unsigned i = 0; i < n; ++i) [encoder setBuffer:buffers[slot][i] offset:0 atIndex:i];
+        if (movement) [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
         dispatch(encoder, clear, 4096, worlds, 128);
         dispatch(encoder, count, width, worlds, 128);
         dispatch(encoder, scan, 256, worlds, 256);
         dispatch(encoder, scatter, width, worlds, 128);
         dispatch(encoder, pairs, width * 2, worlds, 128);
+        if (movement) dispatch(encoder, movement, width, worlds, 128);
         [encoder endEncoding];
         commands[slot] = cmd;
         markers[slot] = ++sequence;
