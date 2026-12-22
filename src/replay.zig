@@ -1,6 +1,7 @@
 // Saved runs use the same fixed ticks and mutable fields as the interactive
 // timeline. A file contains a header, length-prefixed checkpoints and chart
-// samples. Only the index, charts and one checkpoint need to be resident.
+// samples. Keep the index, charts and one disk buffer. The interactive
+// timeline holds the short-range snapshots within the active interval.
 const std = @import("std");
 const sim = @import("sim.zig");
 const timeline = @import("timeline.zig");
@@ -189,6 +190,7 @@ const Block = struct {
 pub fn Playback(comptime Model: type) type {
     return struct {
         const Self = @This();
+        const T = timeline.Timeline(Model);
         source: Source,
         blocks: []Block,
         samples: []row(Model),
@@ -211,26 +213,24 @@ pub fn Playback(comptime Model: type) type {
             return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
         }
 
-        pub fn restore(self: Self, s: *Model, index: usize) !void {
+        pub fn restore(self: Self, t: *T, index: usize) !void {
             if (index >= self.blocks.len) return error.InvalidTick;
             const b = self.blocks[index];
             const bytes = self.scratch[0..b.len];
             try b.load(self.source, bytes);
             var reader = Io.Reader.fixed(bytes);
-            try checkpoint(&reader, s);
-            if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+            try checkpoint(&reader, &t.state);
+            if (reader.bufferedLen() != 0 or t.state.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+            t.begin(index * interval);
         }
 
-        pub fn seek(self: Self, s: *Model, tick: *usize, target: usize) !void {
+        pub fn seek(self: Self, t: *T, target: usize) !void {
             if (target > self.source.end) return error.InvalidTick;
-            const base = target / interval;
-            if (target < tick.* or tick.* < base * interval) {
-                try self.restore(s, base);
-                tick.* = base * interval;
-            }
-            // Limit the catch-up work per rendered frame, including while dragging.
-            const stop = @min(target, tick.* + 80);
-            while (tick.* < stop) : (tick.* += 1) s.step(0.25);
+            // Only cross a file checkpoint when leaving the current interval.
+            // Reuse the viewer's short-range snapshots for reverse stepping.
+            const index = target / interval;
+            if (index * interval != t.origin) try self.restore(t, index);
+            t.seekBounded(target - t.origin, 80);
         }
     };
 }
@@ -254,15 +254,15 @@ test "saved runs restore the exact tick, chart history and settings across check
         try std.testing.expectEqual(Model.kind, source.kind);
         try std.testing.expectEqual(720, source.end);
         const run = try Playback(Model).init(source, alloc);
-        const s = try alloc.create(Model);
+        const t = try alloc.create(timeline.Timeline(Model));
+        const s = &t.state;
         s.* = Model.london();
-        var tick: usize = 0;
-        try run.restore(s, 0);
+        try run.restore(t, 0);
         try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
         for ([_]usize{ 481, 479, 0, 720, 480, 720 }) |target| {
-            while (tick != target) try run.seek(s, &tick, target);
+            while (t.position() != target) try run.seek(t, target);
             try std.testing.expectEqual(@as(f32, @floatFromInt(target)) / 4, s.elapsed);
-            if (tick % timeline.sample_ticks == 0) try std.testing.expectEqualDeep(run.samples[tick / timeline.sample_ticks], metrics.samples(s));
+            if (target % timeline.sample_ticks == 0) try std.testing.expectEqualDeep(run.samples[target / timeline.sample_ticks], metrics.samples(s));
         }
         try std.testing.expectEqualDeep(reference.random, s.random);
         try std.testing.expectEqualDeep(reference.stats, s.stats);
@@ -273,7 +273,17 @@ test "saved runs restore the exact tick, chart history and settings across check
             try std.testing.expectEqual(a.altitude, b.altitude);
             try std.testing.expectEqual(a.state, b.state);
         }
-        try std.testing.expectError(error.InvalidTick, run.seek(s, &tick, 721));
+        try std.testing.expectError(error.InvalidTick, run.seek(t, 721));
+
+        // The decoded interval remains usable without rereading the file.
+        run.blocks[1].hash ^= 1;
+        try run.seek(t, 719);
+        try std.testing.expectEqual(680, t.position()); // 80 ticks after the 600 checkpoint
+        try run.seek(t, 719);
+        try std.testing.expectEqual(719, t.position());
+        try run.seek(t, 0);
+        try std.testing.expectEqual(0, t.position());
+        try std.testing.expectError(error.CorruptReplay, run.seek(t, 480));
     }
 }
 
@@ -302,5 +312,6 @@ test "reject invalid durations, accidental overwrites, truncated and damaged rec
     const damaged = try Source.open(io, tmp.dir, name);
     defer damaged.close();
     const run = try Player.init(damaged, arena.allocator());
-    try std.testing.expectError(error.CorruptReplay, run.restore(&s, 0));
+    const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
+    try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
 }

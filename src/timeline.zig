@@ -56,6 +56,8 @@ pub fn Timeline(comptime Model: type) type {
         }
 
         state: Model,
+        // In a saved run this timeline covers the current disk interval.
+        origin: usize,
         tick: usize,
         frontier: usize,
         checkpoints: [end / interval + 1]Checkpoint,
@@ -67,11 +69,18 @@ pub fn Timeline(comptime Model: type) type {
 
         pub fn reset(self: *Self, settings: Settings) void {
             self.state = Model.london();
+            settings.apply(&self.state);
+            self.begin(0);
+        }
+        pub fn position(self: *const Self) usize {
+            return self.origin + self.tick;
+        }
+        pub fn begin(self: *Self, origin: usize) void {
+            self.origin = origin;
             self.tick = 0;
             self.frontier = 0;
-            settings.apply(&self.state);
             for (&self.recent) |*mark| mark.tick = 0;
-            self.controls[0] = settings;
+            self.controls[0] = Settings.read(&self.state);
             copyState(&self.checkpoints[0], &self.state);
             self.sample();
         }
@@ -86,6 +95,9 @@ pub fn Timeline(comptime Model: type) type {
             self.controls[self.tick] = settings;
         }
         pub fn seek(self: *Self, target: usize) void {
+            self.seekBounded(target, end);
+        }
+        pub fn seekBounded(self: *Self, target: usize, budget: usize) void {
             std.debug.assert(target <= end);
             const base = @min(target, self.frontier) / interval;
             if (target < self.tick or base * interval > self.tick) {
@@ -100,7 +112,8 @@ pub fn Timeline(comptime Model: type) type {
                 copyState(&self.state, source);
                 self.controls[self.tick].apply(&self.state);
             }
-            while (self.tick < target) {
+            const stop = @min(target, self.tick + budget);
+            while (self.tick < stop) {
                 self.state.step(0.25);
                 self.tick += 1;
                 if (self.tick <= self.frontier) {
