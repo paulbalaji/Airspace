@@ -1,7 +1,6 @@
 const sim = @import("sim.zig");
 pub const titles = [_][:0]const u8{ "Queued", "In flight", "Profit / GBP", "GBP per delivery", "Delivered", "Evicted / GBP", "GBP per eviction", "Mean wait / s", "Mean delivery / s", "Time out / s" };
 pub const Sample = [titles.len]f32;
-
 pub const Summary = [titles.len]f64;
 
 fn chart(row: Summary) Sample {
@@ -30,14 +29,20 @@ fn activeByHub(s: anytype) [@TypeOf(s.*).hubs]usize {
 
 // Row zero is the network, followed by depots in chart order.
 pub fn samples(s: anytype) [@TypeOf(s.*).hubs + 1]Sample {
+    var row: [@TypeOf(s.*).hubs + 1]Sample = undefined;
+    for (&row, summaries(s)) |*out, data| out.* = chart(data);
+    return row;
+}
+
+pub fn summaries(s: anytype) [@TypeOf(s.*).hubs + 1]Summary {
     const flying = activeByHub(s);
-    var row: [flying.len + 1]Sample = undefined;
+    var row: [flying.len + 1]Summary = undefined;
     var total: usize = 0;
     for (flying, 0..) |count, i| {
         total += count;
-        row[i + 1] = chart(values(s.stats[i], s.queues[i].len, count));
+        row[i + 1] = values(s.stats[i], s.queues[i].len, count);
     }
-    row[0] = chart(network(s, total));
+    row[0] = network(s, total);
     return row;
 }
 

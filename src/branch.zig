@@ -31,17 +31,17 @@ fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
 
 fn report(out: *Io.Writer, results: anytype, start: usize, horizon: usize) !void {
     const baseline = &results.states[@intFromEnum(results.recorded)];
-    const reference = metrics.samples(baseline);
+    const reference = metrics.summaries(baseline);
     try out.writeAll("start_tick,end_tick,recorded_policy,policy,hub,profit_gbp,delivered,dropped,mean_wait_s,delta_profit_gbp,delta_delivered,delta_dropped,delta_mean_wait_s\n");
     for (results.states) |*s| {
-        for (metrics.samples(s), reference, 0..) |row, ref, i| {
+        for (metrics.summaries(s), reference, 0..) |row, ref, i| {
             const name = if (i == 0) "network" else @TypeOf(s.*).names[i - 1];
             const dropped: i64 = if (i == 0) s.dropped else s.stats[i - 1].dropped;
             const original: i64 = if (i == 0) baseline.dropped else baseline.stats[i - 1].dropped;
             try out.print("{d},{d},{s},{s},{s},{d:.4},{d:.0},{d},{d:.4},{d:.4},{d:.0},{d},{d:.4}\n", .{
-                start,            start + horizon,    @tagName(results.recorded), @tagName(s.policy), name,
-                @as(f64, row[2]), row[4],             dropped,                    @as(f64, row[7]),   @as(f64, row[2]) - ref[2],
-                row[4] - ref[4],  dropped - original, @as(f64, row[7]) - ref[7],
+                start,           start + horizon,    @tagName(results.recorded), @tagName(s.policy), name,
+                row[2],          row[4],             dropped,                    row[7],             row[2] - ref[2],
+                row[4] - ref[4], dropped - original, row[7] - ref[7],
             });
         }
     }
