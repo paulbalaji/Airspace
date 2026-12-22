@@ -392,6 +392,15 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
+            self.stepInner(dt, true);
+        }
+
+        // Across independent worlds the caller already occupies the worker pool.
+        pub fn stepSerial(self: *Self, dt: f32) void {
+            self.stepInner(dt, false);
+        }
+
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -422,9 +431,9 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             }
             // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
             var field: Field = undefined;
-            field.build(&self.drones);
+            field.buildFor(&self.drones, parallel);
             var flights = Flights{ .model = self, .field = &field, .dt = dt };
-            const distribute = @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
+            const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
             if (distribute) repulsion.dispatch(&flights, Flights.run);
             var grid: traffic.Grid(n) = undefined;
             grid.reset();

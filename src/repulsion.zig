@@ -199,11 +199,15 @@ pub fn Field(comptime n: usize) type {
         };
 
         pub fn build(self: *@This(), drones: *const [n]sim.Drone) void {
+            self.buildFor(drones, true);
+        }
+
+        pub fn buildFor(self: *@This(), drones: *const [n]sim.Drone, comptime allow_parallel: bool) void {
             var batch = Batch{};
             batch.collect(drones);
             @memset(&self.forces, .{});
             // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
-            self.parallel = macos and n >= threshold and batch.count >= threshold;
+            self.parallel = allow_parallel and macos and n >= threshold and batch.count >= threshold;
             if (self.parallel) {
                 var job = Job{ .batch = &batch };
                 job.parallel(&self.forces);

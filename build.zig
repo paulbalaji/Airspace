@@ -21,6 +21,10 @@ pub fn build(b: *std.Build) void {
     b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
     const sharing = b.addExecutable(.{ .name = "sharing", .root_module = b.createModule(.{ .root_source_file = b.path("src/sharing.zig"), .target = target, .optimize = optimize }) });
     b.step("sharing", "Measure shared dispatch across five paired seeds").dependOn(&b.addRunArtifact(sharing).step);
+    const sweep = b.addExecutable(.{ .name = "sweep", .root_module = b.createModule(.{ .root_source_file = b.path("src/sweep.zig"), .target = target, .optimize = optimize }) });
+    const experiments = b.addRunArtifact(sweep);
+    if (b.args) |args| experiments.addArgs(args);
+    b.step("sweep", "Compare Metro policies over paired seeds, demand and weather").dependOn(&experiments.step);
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
     b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
     if (target.result.os.tag == .macos) {
