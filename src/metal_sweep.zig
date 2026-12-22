@@ -38,9 +38,10 @@ fn run(io: std.Io, worlds: []World, ticks: usize, cpus: usize, metal: bool) !voi
 // even the busiest scenario is unlikely to justify a Metal probe.
 const window = 32;
 const min_active = 200;
+const takeoff = 3 * window;
 const minute = 60 * @import("timeline.zig").ticks_per_second;
 comptime {
-    if (4 * window + 1 > minute) @compileError("Probe would cross a warmup boundary");
+    if (4 * window + takeoff + 1 > minute) @compileError("Probe would cross a warmup boundary");
 }
 
 pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
@@ -60,14 +61,25 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
         const worlds = pool[0..rows.len];
         for (rows, worlds) |*row, *s| row.start(s, study.initial);
 
-        // Live calibration. The CPU samples bracket the Metal sample to
-        // account for rising demand. All four windows fit in the first minute.
         try cpu(io, worlds, window, cpus);
         var used: usize = window;
         var metal = false;
         var active: usize = 0;
-        for (worlds) |*s| active += s.active();
+        var weighted: usize = 0;
+        for (worlds) |*s| {
+            const count = s.active();
+            active += count;
+            weighted += count * count;
+        }
         if (active >= worlds.len * min_active) {
+            // Weight each world by its airborne count. Sparse neighbours
+            // should not delay a busy world. At the midpoint of the next
+            // window, steady launches would bring the fleet to 1.5x its
+            // current size. Delay only if that still looks like a small fleet.
+            if (3 * weighted < 2 * active * @import("repulsion.zig").threshold) {
+                try cpu(io, worlds, takeoff, cpus);
+                used += takeoff;
+            }
             if (!ready) {
                 try batch.initMetal(size);
                 ready = true;
@@ -75,6 +87,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             // Check force bytes before timing. A failed probe or command
             // aborts this invocation before any rows reach stdout.
             try batch.hybrid(.sweep, worlds, 1, @max(1, cpus -| 2), true);
+            // CPU samples bracket the hybrid sample as traffic grows.
             const start = batch.now();
             try cpu(io, worlds, window, cpus);
             const mid = batch.now();
@@ -87,7 +100,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             const gpu_us = end - mid;
             // Commit once per batch, keeping marginal results on the CPU.
             metal = gpu_us < cpu_us * 0.9;
-            std.debug.print("{d} worlds, {d} airborne per world, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
+            std.debug.print("{d} worlds, {d} airborne per world at 8 s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
                 worlds.len, active / worlds.len, window, cpu_us, gpu_us, if (metal) "Metal" else "CPU",
             });
         }
