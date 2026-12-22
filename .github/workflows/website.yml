@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: [website/**, scripts/policy.py, .github/workflows/website.yml]
+    paths: [README.md, website/**, scripts/policy.py, .github/workflows/website.yml]
   push:
     branches: [main]
-    paths: [website/**, scripts/policy.py, .github/workflows/website.yml]
+    paths: [README.md, website/**, scripts/policy.py, .github/workflows/website.yml]
 permissions:
   contents: read
 jobs:

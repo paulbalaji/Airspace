@@ -1,13 +1,13 @@
 # Website media
 
-Deploy `public/` directly. To refresh the captures on a Mac with the [viewer prerequisites](../README.md) and FFmpeg with libwebp and libx264, run these commands from the repository root.
+From the repo root on a [configured Mac](../README.md#run-locally) with FFmpeg, libwebp and libx264, run the viewer test first. Stop if CGL skips it or the script may reuse stale captures in `zig-out/viewer/`.
 
 ```sh
 zig build viewer-test -Doptimize=fast --summary all
 sh website/media.sh
 ```
 
-Check that the offscreen viewer test ran. A skipped CGL test can leave older captures in `zig-out/viewer/`. The script encodes the ten right-docked Metro views at 1050 × 730, using the visible RGB channels from the viewer. London uses `metro-live-right.png`. It also converts [the Thames recording](../docs/thames.gif) to a silent 15 fps H.264 clip and a matching first-frame poster. Both have a single extra row for 4:2:0 playback. The 1100 × 585 JPEG used by social previews keeps the original first frame without padding. The checked-in files were encoded with FFmpeg 7.1. Encoder versions can affect file hashes.
+The script encodes the ten right-docked Metro views at 1050 × 730, using the visible RGB channels from the viewer. London uses `metro-live-right.png`. It also converts [the Thames recording](../docs/thames.gif) to a silent 15 fps H.264 clip and a matching first-frame poster. Both have a single extra row for 4:2:0 playback. The 1100 × 585 JPEG used by social previews keeps the original first frame without padding. The checked-in files were encoded with FFmpeg 7.1. Encoder versions can affect file hashes.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Keep this credit visible alongside the media. The SVG mark reproduces the header drawn in [the viewer](../src/main.zig).
 
