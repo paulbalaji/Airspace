@@ -68,7 +68,7 @@ pub fn Timeline(comptime Model: type) type {
         samples: [end / sample_ticks + 1][Model.hubs + 1]metrics.Sample,
 
         pub fn reset(self: *Self, settings: Settings) void {
-            self.state = Model.london();
+            self.state = Model.start();
             settings.apply(&self.state);
             self.begin(0);
         }
@@ -148,7 +148,7 @@ test "seeking restores state, edits and samples and replaces only the edited fut
     const T = Timeline(sim.Thesis);
     const t = try std.testing.allocator.create(T);
     defer std.testing.allocator.destroy(t);
-    var reference = sim.Thesis.london();
+    var reference = sim.Thesis.start();
     t.reset(Settings.read(&reference));
     t.seek(120);
     t.state.policy = .rate;
@@ -187,7 +187,7 @@ test "stress replay preserves weather changes and charging queues" {
     const Fleet = sim.Fleet(60);
     const t = try std.testing.allocator.create(Timeline(Fleet));
     defer std.testing.allocator.destroy(t);
-    var s = Fleet.london();
+    var s = Fleet.start();
     t.reset(Settings.read(&s));
     t.seek(153);
     t.state.weather = .storm;

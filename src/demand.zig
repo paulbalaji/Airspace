@@ -128,7 +128,7 @@ pub fn main(init: std.process.Init) !void {
     if (count == 0 or start > std.math.maxInt(u64) - @as(u64, count - 1)) return error.InvalidSeeds;
     const alloc = init.arena.allocator();
     const initial = try alloc.create(Model);
-    initial.* = Model.london();
+    initial.* = Model.start();
     const patterns = std.enums.values(Pattern);
     const jobs = patterns.len * count;
     const trials = try alloc.alloc(Trial, @min(jobs, std.Thread.getCpuCount() catch 1));
@@ -165,7 +165,7 @@ pub fn main(init: std.process.Init) !void {
 test "lunch shifts preserve expected volume and leave the arrival clock running" {
     const model = try std.testing.allocator.create(Model);
     defer std.testing.allocator.destroy(model);
-    model.* = Model.london();
+    model.* = Model.start();
     for (0..12) |seed| {
         const plan = Schedule.init(model, seed);
         var sum: f32 = 0;
@@ -184,7 +184,7 @@ test "lunch shifts preserve expected volume and leave the arrival clock running"
 test "paired windows preserve demand and charge each new order to one depot" {
     const initial = try std.testing.allocator.create(Model);
     defer std.testing.allocator.destroy(initial);
-    initial.* = Model.london();
+    initial.* = Model.start();
     const t = try std.testing.allocator.create(Trial);
     defer std.testing.allocator.destroy(t);
     const plan = Schedule.init(initial, 42);

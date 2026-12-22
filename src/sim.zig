@@ -74,6 +74,7 @@ pub const Drone = struct {
     altitude: f32 = 0,
     pulse_start: f32 = -2,
     state: State = .idle,
+    split_sjf: bool = false,
     order: Order = undefined,
 
     pub const pulse_duration = 1.5;
@@ -164,7 +165,22 @@ const Queue = struct {
 pub const Sim = Fleet(60);
 pub const Thesis = Network(30, .thesis);
 pub const Metro = Network(6000, .metro);
-pub const Kind = enum { thesis, stress, metro };
+pub const Lisbon = Network(6000, .lisbon);
+pub const Kind = enum {
+    thesis,
+    stress,
+    metro,
+    lisbon,
+
+    pub fn model(comptime kind: Kind) type {
+        return switch (kind) {
+            .thesis => Thesis,
+            .stress => Fleet(3000),
+            .metro => Metro,
+            .lisbon => Lisbon,
+        };
+    }
+};
 pub const policies = std.enums.values(Policy);
 pub const labels = [_][:0]const u8{ "FCFS", "SJF", "LLV", "Split", "Rate", "HRRN" };
 
@@ -181,20 +197,27 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         const Field = repulsion.Field(n);
         pub const kind = mode;
         pub const thesis = kind == .thesis;
-        pub const metro = kind == .metro;
+        const lisbon = @import("lisbon.zig");
+        pub const metro = kind == .metro or kind == .lisbon;
         const scenario = @import("scenario.zig");
-        pub const names = if (metro) scenario.metro_names else if (thesis) scenario.campus_names else scenario.names;
-        const slots = if (metro) scenario.metro_depots.len else 5;
+        pub const names = switch (kind) {
+            .thesis => scenario.campus_names,
+            .stress => scenario.names,
+            .metro => scenario.metro_names,
+            .lisbon => lisbon.names,
+        };
+        const slots = if (metro) names.len else 5;
         pub const stops = if (metro) 1024 else 128;
         pub const hubs = names.len;
-        const per_hub = (n + hubs - 1) / hubs;
+        const per_hub = if (kind == .lisbon) std.mem.max(usize, &lisbon.layout.fleet) else (n + hubs - 1) / hubs;
+        const Assignment = if (kind == .lisbon) lisbon.Assignment else @import("metro.zig").Assignment;
         const Dock = struct {
             busy: usize = 0,
             head: usize = 0,
             count: usize = 0,
             line: [per_hub]usize = undefined,
         };
-        assignments: [if (metro) stops else 0]@import("metro.zig").Assignment = undefined,
+        assignments: [if (metro) stops else 0]Assignment = undefined,
         next_launch: f32 = 10,
         stats: [hubs]Stats = @splat(.{}),
         docks: [hubs]Dock = @splat(.{}),
@@ -217,11 +240,24 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         random: std.Random.DefaultPrng = std.Random.DefaultPrng.init(724),
         until_next: f32 = 0,
 
+        pub fn fleetAt(depot: usize) usize {
+            return if (kind == .lisbon) lisbon.layout.fleet[depot] else n / hubs + @as(usize, @intFromBool(depot < n % hubs));
+        }
+
+        pub fn padsAt(self: *const Self, depot: usize) usize {
+            return if (kind == .lisbon) lisbon.layout.pads[depot] else self.pads_per_depot;
+        }
+
         pub fn init(depots: [slots]Point, homes: [stops]Point) Self {
             var sim = Self{ .depots = depots, .homes = homes };
-            for (&sim.drones, 0..) |*drone, i| {
-                const depot = i % hubs;
-                drone.* = .{ .pos = depots[depot], .target = depots[depot], .depot = depot };
+            // Keep ID order round-robin even when the depots have unequal fleets.
+            var id: usize = 0;
+            for (0..per_hub) |round| {
+                for (0..hubs) |depot| {
+                    if (round >= fleetAt(depot)) continue;
+                    sim.drones[id] = .{ .pos = depots[depot], .target = depots[depot], .depot = depot, .split_sjf = round % 2 != 0 };
+                    id += 1;
+                }
             }
             if (metro) for (&sim.assignments, homes) |*entry, home| {
                 entry.* = .init(home);
@@ -229,11 +265,16 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             return sim;
         }
 
-        pub fn london() Self {
-            const map = @import("scenario.zig");
-            var locations = if (metro) map.metro_depots else map.depots;
-            if (thesis) locations[0..2].* = map.campuses;
-            var result = init(locations, if (metro) map.metroAddresses() else map.addresses());
+        pub fn start() Self {
+            var result = switch (kind) {
+                .lisbon => init(lisbon.layout.positions, scenario.decodeAddresses(@embedFile("data/lisbon/metro.bin"))),
+                .metro => init(scenario.metro_depots, scenario.metroAddresses()),
+                .stress, .thesis => blk: {
+                    var locations = scenario.depots;
+                    if (thesis) locations[0..2].* = scenario.campuses;
+                    break :blk init(locations, scenario.addresses());
+                },
+            };
             result.rate = if (thesis) 60.0 / 11.0 else if (metro) 3000 else n;
             result.random = std.Random.DefaultPrng.init(42);
             return result;
@@ -327,7 +368,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         fn steer(field: *const Field, id: usize, drone: *const Drone, next: Point, travel: f32, distance: f32, wind: Weather, dt: f32) ?Point {
             const from = drone.pos;
             const events = drone.route.avoid_events;
-            const wall = if (metro) space.nearest(from, events) else space.nearest(from);
+            const wall: ?Point = if (kind == .lisbon) null else if (metro) space.nearest(from, events) else space.nearest(from);
             var to = field.steer(id, from, next, travel, wall) orelse return null;
             if (!thesis and wind != .calm) {
                 const length = from.distance(to);
@@ -339,6 +380,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             // Even against a 7 m/s headwind, preserve the minimum progress
             // used to anticipate temporary closures in metro.Assignment.
             if (metro and to.distance(next) > distance - 6 * dt) return null;
+            if (kind == .lisbon) return to;
             // Metro's nearest-edge query already covers a short step, including
             // wind drift. The remaining leg can still cross a restriction.
             const short_clear = metro and wall == null and from.distance(to) < repulsion.influence;
@@ -497,7 +539,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                             if (!launch[drone.depot]) continue;
                             launch[drone.depot] = false;
                         }
-                        const policy: Policy = if (self.policy == .split) (if ((i / hubs) % 2 == 0) .llv else .sjf) else self.policy;
+                        const policy: Policy = if (self.policy == .split) (if (drone.split_sjf) .sjf else .llv) else self.policy;
                         drone.order = queue.remove(policy, self.elapsed, false);
                         self.queued -= 1;
                         drone.target = drone.order.destination;
@@ -568,8 +610,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 }
             }
             // Admit only after all arrivals and completions, preserving FIFO order.
-            for (&self.docks) |*dock| {
-                while (dock.count > 0 and dock.busy < self.pads_per_depot) {
+            for (&self.docks, 0..) |*dock, depot| {
+                while (dock.count > 0 and dock.busy < self.padsAt(depot)) {
                     self.drones[dock.line[dock.head]].state = .charging;
                     dock.head = (dock.head + 1) % per_hub;
                     dock.count -= 1;
@@ -795,7 +837,7 @@ test "blocked delivery is rejected before dispatch" {
 }
 
 test "overflow changes campus once, keeps age, and counts against normal launch slots" {
-    var s = Thesis.london();
+    var s = Thesis.start();
     s.sharing = true;
     s.rate = 0;
     const home = Point{ .x = 900, .z = -1700 };
@@ -818,7 +860,7 @@ test "overflow changes campus once, keeps age, and counts against normal launch 
 }
 
 test "sharing needs idle aircraft, a viable fee and an eligible destination" {
-    var s = Thesis.london();
+    var s = Thesis.start();
     const home = Point{ .x = 900, .z = -1700 };
     s.request(home, .{ .fee = 5, .payload = 1 });
     var order = s.queues[0].items[0];

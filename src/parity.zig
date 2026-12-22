@@ -6,7 +6,7 @@ const history = @import("history.zig");
 const metrics = @import("metrics.zig").metrics;
 
 test "London uses two campuses with 15 drones each, original cadence and 359 minute observation horizon" {
-    var model = sim.Thesis.london();
+    var model = sim.Thesis.start();
     try testing.expectEqual(2, sim.Thesis.hubs);
     try testing.expectEqual(360, history.minutes);
     try testing.expectEqual(scenario.campuses, model.depots[0..2].*);
@@ -30,7 +30,7 @@ test "matched arrivals and conservation under all six scheduling policies" {
     try testing.expectEqual(6, sim.policies.len);
     var baseline: [2]usize = undefined;
     for (sim.policies, 0..) |policy, i| {
-        var s = sim.Thesis.london();
+        var s = sim.Thesis.start();
         s.policy = policy;
         s.rate *= 3;
         for (0..2400) |_| s.step(0.25);
@@ -62,7 +62,7 @@ test "matched arrivals and conservation under all six scheduling policies" {
 }
 
 test "network ratios use completed deliveries or evictions as weights" {
-    var s = sim.Thesis.london();
+    var s = sim.Thesis.start();
     for (metrics(&s, null)) |value| try testing.expectEqual(0, value);
     s.stats[0] = .{ .delivered = 1, .dropped = 2, .evicted_value = 6, .wait_seconds = 10, .delivery_seconds = 40, .revenue = 4, .energy = 1 };
     s.stats[1] = .{ .delivered = 3, .dropped = 1, .evicted_value = 6, .wait_seconds = 70, .delivery_seconds = 200, .revenue = 6, .energy = 2 };

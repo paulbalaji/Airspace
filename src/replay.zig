@@ -4,12 +4,15 @@
 // timeline holds the short-range snapshots within the active interval.
 const std = @import("std");
 const sim = @import("sim.zig");
+const lisbon = @import("lisbon.zig");
 const timeline = @import("timeline.zig");
 const metrics = @import("metrics.zig");
 const Io = std.Io;
 const flate = std.compress.flate;
 const magic = "AIRSPACE";
-const format_version = 3; // Bump when the model or checkpoint format changes.
+// London keeps its v3 wire format. Lisbon's v4 header adds the map and
+// depot fingerprint because checkpoints omit fixed scenario data.
+const format_version = 4;
 const interval = 120 * timeline.ticks_per_second;
 pub const max_minutes = 24 * 60;
 const ticks_per_minute = 60 * timeline.ticks_per_second;
@@ -76,7 +79,7 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                 try transfer(stream, &d.battery);
                 try transfer(stream, &d.altitude);
                 try transfer(stream, &d.pulse_start);
-                // Depot is fixed by London initialisation. A new dispatch
+                // Depot is fixed by scenario initialisation. A new dispatch
                 // overwrites all leg-specific fields before using them.
                 if (d.state != .outbound and d.state != .returning) continue;
                 try transfer(stream, &d.target);
@@ -99,19 +102,23 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                     if (order.stop >= s.homes.len) return error.InvalidReplay;
                 }
             },
-            .docks => for (&s.docks) |*dock| {
+            .docks => for (&s.docks, 0..) |*dock, hub| {
                 try transfer(stream, &dock.busy);
                 try transfer(stream, &dock.head);
                 try transfer(stream, &dock.count);
-                if (dock.head >= dock.line.len or dock.count > dock.line.len) return error.InvalidReplay;
+                const fleet = Model.fleetAt(hub);
+                if (dock.head >= dock.line.len or dock.count > fleet or dock.busy > fleet - dock.count) return error.InvalidReplay;
                 for (0..dock.count) |i| {
                     const id = &dock.line[(dock.head + i) % dock.line.len];
                     try transfer(stream, id);
-                    if (id.* >= s.drones.len) return error.InvalidReplay;
+                    if (id.* >= s.drones.len or s.drones[id.*].depot != hub) return error.InvalidReplay;
                 }
             },
             else => try transfer(stream, &@field(s, field.name)),
         }
+    }
+    for (&s.docks, 0..) |*dock, hub| {
+        if (dock.busy > s.padsAt(hub)) return error.InvalidReplay;
     }
     if (s.rate < 0 or s.rate > 7500 or s.until_next < 0) return error.InvalidReplay;
 }
@@ -147,14 +154,16 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     var file = out.file.writer(io, &buffer);
     const w = &file.interface;
     try w.writeAll(magic);
-    try w.writeByte(format_version);
+    const version: u8 = if (Model.kind == .lisbon) format_version else 3;
+    try w.writeByte(version);
     try w.writeByte(@intFromEnum(Model.kind));
     try w.writeInt(u16, minutes, .little);
+    if (Model.kind == .lisbon) try w.writeInt(u64, lisbon.fingerprint(), .little);
     for (0..end + 1) |tick| {
         if (tick != 0) s.step(0.25);
         if (tick % interval == 0) {
             buf.clearRetainingCapacity();
-            try checkpoint(&buf.writer, s, format_version);
+            try checkpoint(&buf.writer, s, version);
             output.clearRetainingCapacity();
             var encoder = try flate.Compress.init(&output.writer, &window, .raw, .fastest);
             try encoder.writer.writeAll(buf.written());
@@ -204,7 +213,14 @@ pub const Source = struct {
         const kind = std.enums.fromInt(sim.Kind, header[magic.len + 1]) orelse return error.InvalidReplay;
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
-        return .{ .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+        if ((kind == .lisbon) != (version == format_version)) return error.InvalidScenario;
+        const source = Source{ .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+        if (kind == .lisbon) {
+            var fingerprint: [8]u8 = undefined;
+            try source.read(header_len, &fingerprint);
+            if (std.mem.readInt(u64, &fingerprint, .little) != lisbon.fingerprint()) return error.ScenarioMismatch;
+        }
+        return source;
     }
 
     pub fn checkWindow(source: Source, start: usize, horizon: usize) !void {
@@ -267,7 +283,7 @@ pub fn Playback(comptime Model: type) type {
         pub fn init(source: Source, arena: std.mem.Allocator) !Self {
             if (source.kind != Model.kind) return error.InvalidScenario;
             const blocks = try arena.alloc(Block, source.end / interval + 1);
-            var offset: u64 = header_len;
+            var offset: u64 = header_len + if (Model.kind == .lisbon) @sizeOf(u64) else 0;
             var largest: usize = 0;
             for (blocks) |*b| {
                 b.* = try Block.index(source, &offset);
@@ -294,7 +310,7 @@ pub fn Playback(comptime Model: type) type {
         // A one-off branch has no need for the viewer's rewind storage.
         pub fn restoreAt(self: Self, s: *Model, tick: usize) !void {
             if (tick > self.source.end) return error.InvalidTick;
-            s.* = Model.london();
+            s.* = Model.start();
             try self.decode(s, tick / interval);
             for (0..tick % interval) |_| s.step(0.25);
         }
@@ -319,13 +335,14 @@ test "saved runs restore the exact tick, chart history and settings across check
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    inline for (.{ sim.Thesis, sim.Fleet(3000), sim.Metro }) |Model| {
+    inline for (std.enums.values(sim.Kind)) |kind| {
+        const Model = kind.model();
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
         defer arena.deinit();
         const alloc = arena.allocator();
         const name = @tagName(Model.kind);
         const reference = try alloc.create(Model);
-        reference.* = Model.london();
+        reference.* = Model.start();
         reference.policy = .llv;
         // One fractional penny below f32 resolution at this magnitude.
         reference.stats[0].revenue = 1_000_000.001;
@@ -333,13 +350,13 @@ test "saved runs restore the exact tick, chart history and settings across check
         try record(io, std.testing.allocator, tmp.dir, name, 3, reference);
         const source = try Source.open(io, tmp.dir, name);
         defer source.close();
-        try std.testing.expectEqual(3, source.version);
+        try std.testing.expectEqual(if (kind == .lisbon) 4 else 3, source.version);
         try std.testing.expectEqual(Model.kind, source.kind);
         try std.testing.expectEqual(720, source.end);
         const run = try Playback(Model).init(source, alloc);
         const t = try alloc.create(timeline.Timeline(Model));
         const s = &t.state;
-        s.* = Model.london();
+        s.* = Model.start();
         try run.restore(t, 0);
         try std.testing.expectEqual(@as(f64, 1_000_000.001), s.stats[0].revenue);
         try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
@@ -375,12 +392,51 @@ test "saved runs restore the exact tick, chart history and settings across check
     }
 }
 
+test "reject a stale Lisbon map, a missing fingerprint and swapped city IDs" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const name = "city.airspace";
+    var header = magic.* ++ [_]u8{ 4, @intFromEnum(sim.Kind.lisbon), 1, 0 } ++ [_]u8{0} ** 8;
+    std.mem.writeInt(u64, header[header_len..], lisbon.fingerprint() ^ 1, .little);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
+    try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
+    try std.testing.expectError(error.TruncatedReplay, Source.open(io, tmp.dir, name));
+    header[magic.len] = 3;
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
+    try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
+    header[magic.len] = 4;
+    header[magic.len + 1] = @intFromEnum(sim.Kind.metro);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
+    try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
+}
+
+test "Lisbon checkpoint rejects excess charging and waiting aircraft from another depot" {
+    const alloc = std.testing.allocator;
+    const s = try alloc.create(sim.Lisbon);
+    defer alloc.destroy(s);
+    s.* = sim.Lisbon.start();
+    var buffer = Io.Writer.Allocating.init(alloc);
+    defer buffer.deinit();
+    const hub = s.drones[0].depot;
+    const dock = &s.docks[hub];
+    dock.busy = s.padsAt(hub) + 1;
+    try std.testing.expectError(error.InvalidReplay, checkpoint(&buffer.writer, s, format_version));
+    buffer.clearRetainingCapacity();
+    dock.busy = 0;
+    const other = &s.docks[(hub + 1) % s.docks.len];
+    other.count = 1;
+    other.line[0] = 0;
+    try std.testing.expectError(error.InvalidReplay, checkpoint(&buffer.writer, s, format_version));
+}
+
 test "reject invalid durations, accidental overwrites, truncated and damaged recordings" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const name = "test.airspace";
-    var s = sim.Thesis.london();
+    var s = sim.Thesis.start();
     for ([_]u16{ 0, max_minutes + 1 }) |duration| try std.testing.expectError(error.InvalidDuration, record(io, std.testing.allocator, tmp.dir, name, duration, &s));
     try record(io, std.testing.allocator, tmp.dir, name, 1, &s);
     try std.testing.expectError(error.PathAlreadyExists, record(io, std.testing.allocator, tmp.dir, name, 1, &s));
@@ -411,7 +467,7 @@ test "reject oversized stored and decoded lengths before allocating, and bound i
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const name = "size.airspace";
-    var s = sim.Thesis.london();
+    var s = sim.Thesis.start();
     try record(io, std.testing.allocator, tmp.dir, name, 1, &s);
     const data = try tmp.dir.readFileAlloc(io, name, std.testing.allocator, .limited(1024 * 1024));
     defer std.testing.allocator.free(data);
@@ -447,7 +503,7 @@ test "versions 1 and 2 widen checkpoint statistics and preserve chart samples" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var s = sim.Thesis.london();
+    var s = sim.Thesis.start();
     s.policy = .sjf;
     s.stats[1] = .{ .delivered = 5, .dropped = 2, .wait_seconds = 1.25, .delivery_seconds = 50.5, .revenue = 12.75, .evicted_value = 3.5, .energy = 0.125 };
     var state = Io.Writer.Allocating.init(alloc);

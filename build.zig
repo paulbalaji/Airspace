@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
     b.step("branch", "Compare six policies from a saved tick").dependOn(&branch.step);
     const heatmap = b.addRunArtifact(b.addExecutable(.{ .name = "heatmap", .root_module = b.createModule(.{ .root_source_file = b.path("src/heatmap.zig"), .target = target, .optimize = optimize }) }));
     if (b.args) |args| heatmap.addArgs(args);
-    b.step("heatmap", "Export airborne activity by London cell").dependOn(&heatmap.step);
+    b.step("heatmap", "Export airborne activity by map cell").dependOn(&heatmap.step);
     const compare = b.addExecutable(.{ .name = "compare", .root_module = b.createModule(.{ .root_source_file = b.path("src/compare.zig"), .target = target, .optimize = optimize }) });
     b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
     const sharing = b.addExecutable(.{ .name = "sharing", .root_module = b.createModule(.{ .root_source_file = b.path("src/sharing.zig"), .target = target, .optimize = optimize }) });

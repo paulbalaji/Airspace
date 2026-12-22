@@ -47,7 +47,7 @@ fn startReplay(sharing: bool) void {
     minute = 0;
     for (&sims, 0..) |*s, i| {
         replays[i].count = 0;
-        s.* = sim.Thesis.london();
+        s.* = sim.Thesis.start();
         s.policy = @enumFromInt(i);
         s.sharing = sharing;
         replays[i].push(metrics.metrics(s, null));

@@ -18,7 +18,11 @@ var regular: r.Font = undefined;
 
 fn font(path: [:0]const u8, size: i32) r.Font {
     if (!r.FileExists(path.ptr)) return r.GetFontDefault();
-    const f = r.LoadFontEx(path.ptr, size, null, 0);
+    // Raylib defaults to ASCII. Include Latin-1 letters used in depot names.
+    var glyphs: [95 + 64]c_int = undefined;
+    for (glyphs[0..95], 32..) |*g, cp| g.* = @intCast(cp);
+    for (glyphs[95..], 192..) |*g, cp| g.* = @intCast(cp);
+    const f = r.LoadFontEx(path.ptr, size, &glyphs, glyphs.len);
     r.SetTextureFilter(f.texture, r.TEXTURE_FILTER_BILINEAR);
     return f;
 }

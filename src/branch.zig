@@ -54,9 +54,7 @@ pub fn main(init: std.process.Init) !void {
     var stdout = Io.File.stdout().writer(init.io, &buf);
     const out = &stdout.interface;
     switch (source.kind) {
-        .thesis => try report(out, try futures(sim.Thesis, source, init.arena.allocator(), start, horizon), start, horizon),
-        .stress => try report(out, try futures(sim.Fleet(3000), source, init.arena.allocator(), start, horizon), start, horizon),
-        .metro => try report(out, try futures(sim.Metro, source, init.arena.allocator(), start, horizon), start, horizon),
+        inline else => |kind| try report(out, try futures(kind.model(), source, init.arena.allocator(), start, horizon), start, horizon),
     }
     try out.flush();
 }
@@ -69,7 +67,7 @@ test "branch before a closure, keep the recorded policy exact through the last t
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const original = try alloc.create(sim.Metro);
-    original.* = sim.Metro.london();
+    original.* = sim.Metro.start();
     original.policy = .sjf;
     original.weather = .storm;
     original.rate = 6000;
