@@ -27,11 +27,11 @@ fn passage(seconds: f32) Passage {
     };
 }
 
-pub fn draw(elapsed: f32) void {
+pub fn draw(view: @import("city.zig").View, elapsed: f32) void {
     // The two larger scenarios open at 02:30 as the first lift begins.
     const seconds = elapsed - 150;
     const b = passage(seconds);
-    @import("landmarks.zig").draw(b.lift);
+    @import("landmarks.zig").draw(view, b.lift);
     @import("clippers.zig").draw(seconds);
     @import("sailing.zig").draw(2404 + b.x * @cos(heading) - b.z * @sin(heading), 499 + b.x * @sin(heading) + b.z * @cos(heading), heading + b.angle);
 }

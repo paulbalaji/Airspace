@@ -11,6 +11,22 @@ fn box(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, c: u32) void {
     r.DrawCube(v(x, y + h / 2, z), w / 100, h / 100, d / 100, color(c));
 }
 
+const Vec = @Vector(3, f32);
+pub const View = struct {
+    target: Vec,
+    right: Vec,
+    up: Vec,
+    span: [2]f32,
+
+    pub fn visible(self: View, center: Vec, radius: [2]f32) bool {
+        const offset = center - self.target;
+        inline for (.{ self.right, self.up }, self.span, radius) |axis, span, padding| {
+            if (@abs(@reduce(.Add, offset * axis)) > span * 0.5 + padding) return false;
+        }
+        return true;
+    }
+};
+
 // Tile bounds describe actual geometry, including streets and waterways
 // that extend beyond the cell containing their centre.
 const Tile = struct {
@@ -18,18 +34,14 @@ const Tile = struct {
     vertices: u32 = 0,
     indices: u32 = 0,
     index_count: i32 = 0,
-    center: @Vector(3, f32) = @splat(0),
-    extent: @Vector(3, f32) = @splat(0),
+    center: Vec = @splat(0),
+    extent: Vec = @splat(0),
 
-    fn visible(self: *const Tile, cam: r.Camera3D, right: @Vector(3, f32), horizontal_span: f32) bool {
-        const up = @Vector(3, f32){ cam.up.x, cam.up.y, cam.up.z };
-        const offset = self.center - @Vector(3, f32){ cam.target.x, cam.target.y, cam.target.z };
-        inline for (.{ right, up }, .{ horizontal_span, cam.fovy }) |axis, span| {
-            const distance = @abs(@reduce(.Add, offset * axis));
-            const radius = @reduce(.Add, self.extent * @abs(axis));
-            if (distance > span * 0.5 + radius) return false;
-        }
-        return true;
+    fn visible(self: *const Tile, view: View) bool {
+        return view.visible(self.center, .{
+            @reduce(.Add, self.extent * @abs(view.right)),
+            @reduce(.Add, self.extent * @abs(view.up)),
+        });
     }
 };
 const directory = @embedFile("data/tiles.bin");
@@ -100,14 +112,14 @@ pub fn deinit() void {
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
 }
-pub fn draw(depots: []const @import("sim.zig").Point, cam: r.Camera3D, right: @Vector(3, f32), horizontal_span: f32) void {
+pub fn draw(depots: []const @import("sim.zig").Point, view: View) void {
     if (shader == null) load();
     const program = shader.?;
     r.rlEnableShader(program.id);
     const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
     r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
     for (&tiles) |*tile| {
-        if (tile.vao == 0 or !tile.visible(cam, right, horizontal_span)) continue;
+        if (tile.vao == 0 or !tile.visible(view)) continue;
         _ = r.rlEnableVertexArray(tile.vao);
         r.rlDrawVertexArrayElements(0, tile.index_count, null);
     }
