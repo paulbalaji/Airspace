@@ -1,6 +1,7 @@
 const std = @import("std");
 const replay = @import("replay.zig");
 const sim = @import("sim.zig");
+const Index = @import("heat_index.zig").Index;
 const Io = std.Io;
 
 // 100 m cells over each city extract (src/data/README.md). Even if all
@@ -26,6 +27,7 @@ pub fn cell(grid: *Grid, p: sim.Point) !*Cell {
 fn Worker(comptime Model: type) type {
     return struct {
         playback: replay.Playback(Model),
+        cache: ?*const Index,
         state: Model,
         grid: Grid,
         failure: ?anyerror = null,
@@ -41,6 +43,11 @@ fn Worker(comptime Model: type) type {
             while (block < end) : (block += workers * replay.interval) {
                 const first = @max(start, block);
                 const last = @min(end, block + replay.interval);
+                if (last - first == replay.interval) {
+                    if (self.cache) |cache| {
+                        if (cache.add(first, &self.grid)) |_| continue else |_| {}
+                    }
+                }
                 try self.playback.restoreAt(&self.state, first);
                 // With enough independent intervals, avoid nesting the
                 // simulator's four-way movement and repulsion dispatches.
@@ -56,6 +63,9 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     try source.checkWindow(start, horizon);
     const playback = try replay.Playback(Model).init(source, alloc);
     const end = start + horizon;
+    const full = (start + replay.interval - 1) / replay.interval < end / replay.interval;
+    var cache: ?Index = if (full) Index.open(playback, alloc) catch null else null;
+    defer if (cache) |*idx| idx.deinit();
     const blocks = (end - 1) / replay.interval - start / replay.interval + 1;
     // Use the fewest workers that can cover the window in the same number
     // of rounds. For example, 16 blocks on 15 cores need only 8 decoders.
@@ -63,6 +73,7 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     const count = std.math.divCeil(usize, blocks, rounds) catch unreachable;
     const workers = try alloc.alloc(Worker(Model), count);
     for (workers, 0..) |*worker, i| {
+        worker.cache = if (cache) |*idx| idx else null;
         worker.playback = playback;
         if (i != 0) worker.playback.scratch = try alloc.alloc(u8, playback.scratch.len);
         worker.grid = @splat(@splat(.{}));
@@ -74,14 +85,16 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     try group.await(source.io);
     for (workers) |*worker| if (worker.failure) |err| return err;
     const grid = &workers[0].grid;
-    for (workers[1..]) |*worker| {
-        for (grid, &worker.grid) |*dst, *src| for (dst, src) |*a, *b| {
-            a.airborne += b.airborne;
-            a.pulses += b.pulses;
-            a.queued += b.queued;
-        };
-    }
+    for (workers[1..]) |*worker| merge(grid, &worker.grid);
     return grid;
+}
+
+pub fn merge(grid: *Grid, other: *const Grid) void {
+    for (grid, other) |*dst, *src| for (dst, src) |*a, *b| {
+        a.airborne += b.airborne;
+        a.pulses += b.pulses;
+        a.queued += b.queued;
+    };
 }
 
 // Sample after each tick, so splitting a window at any tick preserves counts.
@@ -93,17 +106,21 @@ fn sample(grid: *Grid, state: anytype, ticks: usize, comptime parallel: bool) !v
     var run = state.run();
     for (0..ticks) |_| {
         run.step(parallel);
-        for (state.drones[0..run.limit]) |*drone| {
-            if (drone.state != .outbound and drone.state != .returning) continue;
-            const point = try cell(grid, drone.pos);
-            point.airborne += 1;
-            point.pulses += @intFromBool(drone.pulse_start == state.elapsed);
-        }
-        for (&state.queues, 0..) |*q, i| {
-            if (q.len == 0) continue;
-            const depot = try cell(grid, state.depots[i]);
-            depot.queued += @intCast(q.len);
-        }
+        try sampleTick(grid, state, run.limit);
+    }
+}
+
+pub fn sampleTick(grid: *Grid, state: anytype, limit: usize) !void {
+    for (state.drones[0..limit]) |*drone| {
+        if (drone.state != .outbound and drone.state != .returning) continue;
+        const point = try cell(grid, drone.pos);
+        point.airborne += 1;
+        point.pulses += @intFromBool(drone.pulse_start == state.elapsed);
+    }
+    for (&state.queues, 0..) |*q, i| {
+        if (q.len == 0) continue;
+        const depot = try cell(grid, state.depots[i]);
+        depot.queued += @intCast(q.len);
     }
 }
 
@@ -216,4 +233,57 @@ test "heatmap export matches every cell across partial and exact checkpoint boun
         const actual = try collect(sim.Thesis, source, alloc, start, ticks);
         try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(actual));
     }
+}
+
+test "index validates the checkpoint and falls back without partial counts" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var state = sim.Thesis.start();
+    state.rate = 60;
+    const expected = try alloc.create(Grid);
+    expected.* = @splat(@splat(.{}));
+    var trace = state;
+    try advance(expected, &trace, replay.interval);
+    try replay.recordIndexed(io, std.testing.allocator, tmp.dir, "day", 3, &state);
+    const source = try replay.Source.open(io, tmp.dir, "day");
+    defer source.close();
+    const playback = try replay.Playback(sim.Thesis).init(source, alloc);
+    const index = try Index.open(playback, std.testing.allocator);
+    defer index.deinit();
+    const grid = try alloc.create(Grid);
+    grid.* = @splat(@splat(.{}));
+    try index.add(0, grid);
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(grid));
+    try std.testing.expectError(error.InvalidTick, index.add(1, grid));
+    try std.testing.expectError(error.InvalidTick, index.add(replay.interval, grid));
+
+    // A damaged uncompressed length must not let an otherwise identical
+    // checkpoint bypass the decoder. The destination stays unchanged.
+    playback.blocks[0].len -= 1;
+    try std.testing.expectError(error.CorruptReplay, index.add(0, grid));
+    try std.testing.expectError(error.CorruptReplay, playback.restoreAt(&state, 0));
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(grid));
+    playback.blocks[0].len += 1;
+
+    const broken = try tmp.dir.openFile(io, "day.heatmap", .{ .mode = .write_only });
+    defer broken.close(io);
+    var bad: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bad, index.blocks[0].hash ^ 1, .little);
+    try broken.writePositionalAll(io, &bad, index.blocks[0].offset - bad.len);
+    const fallback = try collect(sim.Thesis, source, alloc, 0, replay.interval);
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(fallback));
+}
+
+test "indexed recording refuses to overwrite a sibling file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var state = sim.Thesis.start();
+    try tmp.dir.writeFile(io, .{ .sub_path = "saved.heatmap", .data = "existing" });
+    try std.testing.expectError(error.PathAlreadyExists, replay.recordIndexed(io, std.testing.allocator, tmp.dir, "saved", 2, &state));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "saved", .{}));
 }

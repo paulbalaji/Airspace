@@ -3,6 +3,8 @@ const r = @import("ray.zig").r;
 const ui = @import("ui.zig");
 const city = @import("city.zig");
 const map = @import("heatmap.zig");
+const Index = @import("heat_index.zig").Index;
+const interval = @import("replay.zig").interval;
 const ticks = @import("timeline.zig").ticks_per_second;
 const History = @This();
 
@@ -33,13 +35,29 @@ start: ?usize = null,
 done: usize = 0,
 grid: map.Grid = undefined,
 peak: map.Cell = .{},
+checked: bool = false,
+index: ?Index = null,
+
+pub fn deinit(self: *History) void {
+    if (self.index) |*index| index.deinit();
+}
 
 fn window(start: usize, end: usize) usize {
     return @min(300 * ticks, end - start);
 }
 
-pub fn update(self: *History, at: anytype, scratch: anytype, start: usize, end: usize) !bool {
-    const duration = window(start, end);
+fn addInterval(self: *History, tick: usize, playback: anytype, arena: std.mem.Allocator) bool {
+    if (!self.checked) {
+        self.index = Index.open(playback, arena) catch null;
+        self.checked = true;
+    }
+    const index = self.index orelse return false;
+    index.add(tick, &self.grid) catch return false;
+    return true;
+}
+
+pub fn update(self: *History, at: anytype, scratch: anytype, start: usize, playback: anytype, arena: std.mem.Allocator) !bool {
+    const duration = window(start, playback.source.end);
     if (duration == 0) return false;
     if (self.start != start) {
         scratch.* = at.*;
@@ -48,9 +66,25 @@ pub fn update(self: *History, at: anytype, scratch: anytype, start: usize, end: 
         self.grid = @splat(@splat(.{}));
     }
     if (self.done == duration) return true;
-    const step = @min(32, duration - self.done);
-    try map.advance(&self.grid, scratch, step);
-    self.done += step;
+    var budget: usize = 32;
+    var skipped = false;
+    while (self.done < duration and budget != 0) {
+        const tick = start + self.done;
+        const left = duration - self.done;
+        if (tick % interval == 0 and left >= interval and self.addInterval(tick, playback, arena)) {
+            self.done += interval;
+            skipped = true;
+            continue;
+        }
+        // A summary advances counts only. Resume from disk once after any
+        // consecutive hits, before simulating a missing block or partial tail.
+        if (skipped) try playback.restoreAt(scratch, tick);
+        skipped = false;
+        const step = @min(budget, left, interval - tick % interval);
+        try map.advance(&self.grid, scratch, step);
+        self.done += step;
+        budget -= step;
+    }
     if (self.done < duration) return false;
     self.peak = .{};
     for (&self.grid) |*row| for (row) |cell| {
@@ -158,4 +192,38 @@ pub fn inspect(self: *History, layer: Layer, view: @import("orbit.zig").Orbit, v
     const y = @max(r.GetMouseY() - 30, 68);
     ui.rect(x, y, 149, 24, ui.base);
     if (layer == .pulses) ui.number(x + 7, y + 4, 15, ui.mint, "{d} pulses", .{value}) else ui.number(x + 7, y + 4, 15, ui.mint, "{d:.2} avg airborne", .{@as(f32, @floatFromInt(value)) / duration});
+}
+
+test "offscreen viewer counts partial heatmap ends around indexed intervals" {
+    const replay = @import("replay.zig");
+    const Model = @import("sim.zig").Thesis;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var scratch = Model.start();
+    scratch.rate = 60;
+    try replay.recordIndexed(io, alloc, tmp.dir, "flight", 8, &scratch);
+    const source = try replay.Source.open(io, tmp.dir, "flight");
+    defer source.close();
+    const playback = try replay.Playback(Model).init(source, alloc);
+    var history: History = .{};
+    defer history.deinit();
+    const expected = try alloc.create(map.Grid);
+    var at: Model = undefined;
+    // A short tail needs no index. A five-minute view contains either
+    // one or two complete intervals, leaving 720 or 240 ticks to sample.
+    for ([_][2]usize{ .{ source.end - 1, 1 }, .{ 0, 8 }, .{ 1, 23 }, .{ interval - 1, 8 }, .{ interval, 8 }, .{ source.end - interval, 1 } }) |case| {
+        const start, const frames = case;
+        try playback.restoreAt(&at, start);
+        for (1..frames + 1) |frame| {
+            try std.testing.expectEqual(frame == frames, try history.update(&at, &scratch, start, playback, alloc));
+        }
+        if (start == source.end - 1) try std.testing.expect(!history.checked);
+        expected.* = @splat(@splat(.{}));
+        try map.advance(expected, &at, window(start, source.end));
+        try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(&history.grid));
+    }
 }
