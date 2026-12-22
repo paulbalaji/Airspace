@@ -8,7 +8,7 @@
 enum { slots = 4, forceBuffers = 2, flightBuffers = 5 };
 static id<MTLCommandQueue> queue;
 static id<MTLSharedEvent> event;
-static id<MTLComputePipelineState> clear, count, scan, scatter, pairs, movement;
+static id<MTLComputePipelineState> clear, count, scan, scatter, pairs;
 static id<MTLBuffer> buffers[slots][flightBuffers], geometry;
 static id<MTLCommandBuffer> commands[slots];
 static uint64_t sequence, markers[slots];
@@ -46,7 +46,7 @@ void batchDeinit(void) {
         for (unsigned j = 0; j < flightBuffers; ++j) buffers[i][j] = nil;
         markers[i] = 0;
     }
-    clear = count = scan = scatter = pairs = movement = nil;
+    clear = count = scan = scatter = pairs = nil;
     geometry = nil;
     queue = nil;
     event = nil;
@@ -84,13 +84,12 @@ bool batchInit(const char *source, const size_t *sizes, const void *map, size_t 
         scatter = kernel(lib, @"scatter", 128);
         pairs = kernel(lib, @"checkPairs", 128);
         if (map) {
-            movement = kernel(lib, @"movement", 128);
             geometry = [device newBufferWithBytes:map length:mapBytes options:MTLResourceStorageModeShared];
         }
         queue = [device newCommandQueue];
         event = [device newSharedEvent];
         if (!clear || !count || !scan || !scatter || !pairs || !queue || !event ||
-            (map && (!movement || !geometry))) {
+            (map && !geometry)) {
             batchDeinit();
             return false;
         }
@@ -121,21 +120,23 @@ static void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipeline
     [encoder dispatchThreads:MTLSizeMake(width, worlds, 1) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
 }
 
-bool batchSubmit(unsigned slot, unsigned width, unsigned worlds) {
+bool batchSubmit(unsigned slot, unsigned width, unsigned worlds, bool verify) {
     @autoreleasepool {
         if (slot >= slots || !width || width > 6000 || !worlds || worlds > 16 || !retire(slot)) return false;
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [cmd computeCommandEncoder];
         if (!encoder) return false;
-        const unsigned n = movement ? flightBuffers : forceBuffers;
+        const unsigned n = geometry ? flightBuffers : forceBuffers;
         for (unsigned i = 0; i < n; ++i) [encoder setBuffer:buffers[slot][i] offset:0 atIndex:i];
-        if (movement) [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
+        if (geometry) {
+            [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
+            [encoder setBytes:&verify length:sizeof(verify) atIndex:6];
+        }
         dispatch(encoder, clear, 4096, worlds, 128);
         dispatch(encoder, count, width, worlds, 128);
         dispatch(encoder, scan, 256, worlds, 256);
         dispatch(encoder, scatter, width, worlds, 128);
         dispatch(encoder, pairs, width * 2, worlds, 128);
-        if (movement) dispatch(encoder, movement, width, worlds, 128);
         [encoder endEncoding];
         commands[slot] = cmd;
         markers[slot] = ++sequence;

@@ -44,6 +44,26 @@ struct Sample {
     float battery, used;
     uint flags, pad;
 };
+
+// See metal_geometry.zig. One bit per edge, in planner order.
+struct Axis {
+    uint4 near[128], starts[128], ends[128];
+};
+
+struct Geometry {
+    float4 edges[128];
+    uint4 permanent;
+    Axis x, z;
+};
+void move(float4 force, float distance, device Agent &agent, device const Batch &batch,
+          device Sample &record, constant Geometry &map);
+
+void arrive(device Agent &a, device Sample &record, float battery, float used) {
+    const uint flags = (a.stage << 8) | ((a.stage & 4) ? 1u : 2u);
+    record = Sample{a.dest, battery, used, flags, 0};
+    a.pos = a.dest;
+    a.battery = battery;
+}
 #endif
 
 // One row per world. Each of 4096 threads clears four buckets.
@@ -80,8 +100,10 @@ kernel void clearHeads(device Input *inputs [[buffer(0)]],
 kernel void countTracks(device Input *inputs [[buffer(0)]],
 #if FLIGHT
                         device float4 *out [[buffer(1)]],
-                        device const Agent *agents [[buffer(2)]],
+                        device Agent *agents [[buffer(2)]],
                         device const Batch *batches [[buffer(3)]],
+                        device Sample *records [[buffer(4)]],
+                        constant bool &verify [[buffer(6)]],
 #endif
                         uint2 p [[thread_position_in_grid]]) {
     device Input &w = inputs[p.y];
@@ -92,7 +114,9 @@ kernel void countTracks(device Input *inputs [[buffer(0)]],
     // Arrivals still produce a movement sample but have no direction
     // and must not enter the neighbourhood scan.
     if (all(a.pos == a.dest)) {
-        out[forceStride * p.y + id] = float4(0, 0, 1024, 0);
+        if (verify) out[forceStride * p.y + id] = float4(0, 0, 1024, 0);
+        const uint i = 6000 * p.y + id;
+        arrive(agents[i], records[i], max(0.f, a.battery), 0.f);
         w.unsorted[p.x].hash = 0xffffffffu;
         return;
     }
@@ -162,6 +186,13 @@ float product(float2 a, float2 b) {
 
 kernel void checkPairs(device const Input *inputs [[buffer(0)]],
                        device float4 *out [[buffer(1)]],
+#if FLIGHT
+                       device Agent *agents [[buffer(2)]],
+                       device const Batch *batches [[buffer(3)]],
+                       device Sample *records [[buffer(4)]],
+                       constant Geometry &map [[buffer(5)]],
+                       constant bool &verify [[buffer(6)]],
+#endif
                        uint2 p [[thread_position_in_grid]]) {
     device const Input &w = inputs[p.y];
     const uint count = w.heads[16384];
@@ -229,21 +260,20 @@ kernel void checkPairs(device const Input *inputs [[buffer(0)]],
     }
     if (abs(lateral) > abs(pred) || (abs(lateral) == abs(pred) && turnKey < predKey))
         pred = lateral;
-    if (lane == 0) out[a.id] = float4(nearest, best, pred);
+    if (lane != 0) return;
+    const float4 force = float4(nearest, best, pred);
+#if FLIGHT
+    // All neighbours read the immutable track snapshot. Only the owning
+    // lane writes its agent and sample, even at simultaneous crossings.
+    if (verify) out[a.id] = force;
+    const uint i = 6000 * p.y + a.id;
+    move(force, a.remaining, agents[i], batches[p.y], records[i], map);
+#else
+    out[a.id] = force;
+#endif
 }
 
 #if FLIGHT
-// See metal_geometry.zig. One bit per edge, in planner order.
-struct Axis {
-    uint4 near[128], starts[128], ends[128];
-};
-
-struct Geometry {
-    float4 edges[128];
-    uint4 permanent;
-    Axis x, z;
-};
-
 int2 band(float2 point) {
     return clamp(int2(floor(point / 256.f)) + 64, 0, 127);
 }
@@ -332,19 +362,10 @@ bool steer(constant Geometry &map, Agent a, float4 force, float wind,
     return visible(map, mask, to, a.dest);
 }
 
-kernel void movement(device const float4 *field [[buffer(1)]],
-                     device Agent *agents [[buffer(2)]],
-                     device const Batch *batches [[buffer(3)]],
-                     device Sample *records [[buffer(4)]],
-                     constant Geometry &map [[buffer(5)]],
-                     uint2 p [[thread_position_in_grid]]) {
-    device const Batch &batch = batches[p.y];
-    if (p.x >= batch.active) return;
-    const uint local = batch.ids[p.x];
-    const uint id = 6000 * p.y + local;
-    const Agent a = agents[id];
+void move(float4 force, float distance, device Agent &agent, device const Batch &batch,
+          device Sample &record, constant Geometry &map) {
+    const Agent a = agent;
     const float2 delta = a.dest - a.pos;
-    const float distance = magnitude(delta);
     const float velocity = distance == 0 ? 16.f : 16.f + batch.wind * delta.x / distance;
     const float travel = min(distance, dt * velocity);
     const float used = travel / velocity * 0.001f * (batch.factor * (1.f + 0.15f * a.payload));
@@ -352,18 +373,17 @@ kernel void movement(device const float4 *field [[buffer(1)]],
     uint flags = a.stage << 8;
     float2 to;
     if (travel < distance) {
-        const float4 force = field[forceStride * p.y + local];
         if (steer(map, a, force, batch.wind, distance, travel, to)) {
             if (abs(orient(a.pos, a.dest, to)) >= 0.1f * distance * travel) flags |= 4;
         } else {
             to = a.pos + delta * travel / distance;
         }
     } else {
-        to = a.dest;
-        flags |= (a.stage & 4) ? 1 : 2; // final arrival or intermediate waypoint
+        arrive(agent, record, battery, used);
+        return;
     }
-    records[id] = Sample{to, battery, used, flags, 0};
-    agents[id].pos = to;
-    agents[id].battery = battery;
+    record = Sample{to, battery, used, flags, 0};
+    agent.pos = to;
+    agent.battery = battery;
 }
 #endif

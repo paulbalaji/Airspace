@@ -137,7 +137,7 @@ comptime {
 extern fn batchInit(source: [*:0]const u8, sizes: *const [5]usize, map: ?*const anyopaque, map_bytes: usize) bool;
 pub extern fn batchDeinit() void;
 extern fn batchBuffer(slot: u32, index: u32) [*]align(16) u8;
-extern fn batchSubmit(slot: u32, width: u32, worlds: u32) bool;
+extern fn batchSubmit(slot: u32, width: u32, worlds: u32, verify: bool) bool;
 extern fn batchReady(slot: u32) c_int;
 extern fn batchFinish() bool;
 extern fn waitCpu(address: *Atomic, minimum: usize) void;
@@ -161,7 +161,7 @@ pub fn profileForces(drones: []const sim.Drone, reference: anytype, tracks: usiz
     input.pack(drones);
     const packed_at = now();
     if (input.count != tracks) return error.TrackCountMismatch;
-    if (!batchSubmit(0, @max(input.count, 1), 1)) return error.SubmitFailed;
+    if (!batchSubmit(0, @max(input.count, 1), 1, true)) return error.SubmitFailed;
     const gpu_us = batchProfileFinish();
     const end = now();
     if (gpu_us <= 0) return error.MetalTimingUnavailable;
@@ -322,7 +322,7 @@ const Pool = struct {
                 if (check) {
                     for (group.output) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
                 }
-                if (!batchSubmit(index, width, @intCast(group.output.len))) return error.MetalSubmission;
+                if (!batchSubmit(index, width, @intCast(group.output.len), check)) return error.MetalSubmission;
                 sent += 1;
             } else std.atomic.spinLoopHint();
         }
@@ -507,4 +507,38 @@ test "Metal sweep switches the last active ID from a zero-length waypoint to an 
     try std.testing.expectEqual(1, drone.route.index);
     try std.testing.expectEqual(.idle, drone.state);
     try std.testing.expectEqual(1, drone.battery);
+}
+
+test "Metal sweep switches retain equal-distance turns at the wrapped bucket and an arriving neighbour" {
+    const worlds = try std.testing.allocator.alloc(World, slots + 1);
+    defer std.testing.allocator.free(worlds);
+    worlds[0] = World.start();
+    worlds[0].rate = 0;
+    for (worlds[1..]) |*s| s.* = worlds[0];
+    const ids = [_]usize{ 0, 8, capacity - 1, 2 };
+    for (worlds[0..4], 0..) |*s, i| {
+        s.weather = @fromBackingInt(@intCast(i % 3));
+        for (ids, 0..) |id, j| {
+            const d = &s.drones[id];
+            d.state = .returning;
+            d.pos = .{ .x = if (j == 0) 0 else 24, .z = switch (j) {
+                1 => 4,
+                2 => -6,
+                else => -1,
+            } };
+            d.target = .{ .x = if (j == 0) 100 else -100, .z = d.pos.z };
+            if (j == 3) {
+                d.route.len = 1;
+                d.route.waypoints[0] = d.pos;
+            }
+        }
+    }
+    var reference: Field = undefined;
+    reference.buildFor(&worlds[0].drones, false);
+    try std.testing.expectEqual(@Vector(2, f32){ 24, 5 }, reference.forces[0].nearest);
+    try std.testing.expect(reference.forces[0].predicted < 0);
+    try initMetal(worlds.len, .flight);
+    defer batchDeinit();
+    try hybrid(.sweep, worlds, 8, 2, true, .flight);
+    try std.testing.expectEqual(1, worlds[0].drones[2].route.index);
 }
