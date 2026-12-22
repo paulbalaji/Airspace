@@ -48,6 +48,12 @@ comptime {
     if (probe + sample_ticks > minute) @compileError("Probe would cross a warmup boundary");
 }
 
+// Sampling advances live worlds. Finish before any warmup reset and
+// reserve at least half the run for the chosen backend.
+fn sampleFits(warmup: usize, ticks: usize, end: usize) bool {
+    return (warmup == 0 or end <= warmup) and 2 * end <= warmup + ticks;
+}
+
 pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
     // Spread the tail over all batches. For example, run 66 rows as two groups of 33.
     const batches = (study.rows.len + batch.max_worlds - 1) / batch.max_worlds;
@@ -81,12 +87,11 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             // so quiet neighbours don't delay a busy world.
             const target = 2 * active * @import("repulsion.zig").threshold;
             if (3 * weighted < target) {
-                // Only extend takeoff if the entire probe fits before the
-                // warmup reset and leaves at least half the run to benefit.
                 const extended = probe + 2 * sample_ticks;
-                const fits = study.warmup == 0 or study.warmup >= extended;
-                const long = study.warmup + study.ticks >= 2 * extended;
-                const delay: usize = if (5 * weighted < target and fits and long) 2 * sample_ticks else sample_ticks;
+                const delay: usize = if (5 * weighted < target and sampleFits(study.warmup, study.ticks, extended))
+                    2 * sample_ticks
+                else
+                    sample_ticks;
                 try cpu(io, worlds, delay, cpus);
                 used += delay;
             }
@@ -98,6 +103,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             // aborts this invocation before any rows reach stdout.
             try batch.hybrid(.sweep, worlds, checked_ticks, @max(1, cpus -| 2), true, .flight);
             used += checked_ticks;
+            const retry_end = used + 2 * sample_ticks;
             while (true) {
                 // CPU samples bracket the hybrid sample as traffic grows.
                 const start = batch.now();
@@ -111,9 +117,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
                 const cpu_us = ((mid - start) + (last - end)) / 2;
                 const gpu_us = end - mid;
                 metal = gpu_us < cpu_us * 0.9;
-                // Only the earliest sample can repeat. The second one ends
-                // at tick 226, before even a one-minute warmup resets stats.
-                const retry = !metal and used == probe;
+                const retry = !metal and used < retry_end and sampleFits(study.warmup, study.ticks, retry_end);
                 std.debug.print("{d} worlds, {d} airborne per world at 8 s, probe at {d} s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, {s}\n", .{
                     worlds.len, active / worlds.len, (used - sample_ticks) / ticks_per_second, window, cpu_us, gpu_us, if (retry) "sampling again" else if (metal) "continuing on Metal (flight)" else "continuing on CPU",
                 });
@@ -129,4 +133,20 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
         for (rows, worlds) |*row, *s| row.finish(s);
     }
     return true;
+}
+
+test {
+    _ = batch;
+}
+
+test "Metal sweep switches once more only within the calibration budget" {
+    const early = probe + sample_ticks;
+    const delayed = early + 2 * sample_ticks;
+    try std.testing.expect(sampleFits(0, 2 * minute, early));
+    try std.testing.expect(!sampleFits(0, 2 * minute, delayed));
+    try std.testing.expect(!sampleFits(minute, 4 * minute, delayed));
+    try std.testing.expect(sampleFits(2 * minute, 3 * minute, delayed));
+    try std.testing.expect(sampleFits(delayed, delayed, delayed));
+    try std.testing.expect(!sampleFits(delayed - 1, delayed + 1, delayed));
+    try std.testing.expect(!sampleFits(0, 2 * delayed - 1, delayed));
 }
