@@ -26,7 +26,7 @@ zig build bench -Doptimize=fast
 zig build sharing -Doptimize=fast > sharing.csv
 ```
 
-On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=fast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
+On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=fast --summary all` renders the viewer without opening a window. It checks depot hover, both sidebar positions, zoom, charts, clocks and replay heatmaps at 1050 × 730 and 1920 × 1080. Inspect the twelve PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
 
 ## Throughput on Apple Silicon
 
@@ -248,7 +248,7 @@ zig build audit -Doptimize=fast -- auto lisbon
 
 ![Two university hubs dispatch drones around five restricted areas in central London. Live network totals run along the bottom.](docs/preview.png)
 
-**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. The larger fleets run for 15 minutes in simulated mode.
+In Small London the two original controllers keep their **C2** and **C3** identifiers. **Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. The larger fleets run for 15 minutes in simulated mode.
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
@@ -262,6 +262,7 @@ zig build audit -Doptimize=fast -- auto lisbon
 | 7 | Frame HMS Belfast, Tower Bridge and the river traffic in London |
 | Left drag, scroll | Pan, zoom toward the pointer |
 | Right drag or Shift + left drag | Rotate horizontally and tilt vertically from 6° to overhead |
+| Hover over a depot or its sidebar row | Show its ID and name in gold on the map and highlight the matching row |
 | Hover over an aircraft | Inspect its route, payload, charge and altitude |
 | T | Switch between real time and simulated time |
 | Left / right arrow | Move ten seconds in simulated mode |
@@ -350,17 +351,17 @@ All four scenarios use [artificial potential fields](docs/model.md#reactive-avoi
 
 ## Metro London
 
-Select **6,000** for 20 depots and 1,024 mapped destinations. Hover over numbered pins for names or use **Next 5 hubs** to page through the fleet. The live charts cover the whole network and individual depots.
+Select **6,000** for 20 depots and 1,024 mapped destinations. Mint warehouse icons mark depots. Hover over one to preview its group of five in the sidebar. Move away to return to the group you chose with **Next 5 hubs**. The live charts cover the whole network and individual depots.
 
 Nine fixed restriction polygons use published boundaries and simplified approximations. Two fictional exercises close the amber zones from 02:00 to 05:00 and 09:00 to 12:00. Scrub across an amber interval to see them appear and expire. Dispatchers anticipate closures on outbound and return legs. [Sources, assumptions and routing details](docs/restrictions.md).
 
-![Metro London with temporary closures in amber and permanent simulation restrictions in rose](docs/metro.png)
+![Depot 10, Bermondsey, highlighted on the London map and in the sidebar during a temporary closure](docs/metro.png)
 
 ## Metro Lisbon
 
 Select **Lisbon** to fly 6,000 drones between 20 depots and 1,024 delivery stops. Use **Next 5 hubs** to compare activity across the city. The bars show the share of each depot’s own fleet in flight.
 
-![Lisbon delivery flights around the Tagus estuary with network charts and depot activity](docs/lisbon.png)
+![Hovering over Campo de Ourique in the sidebar highlights depot 09 on the Lisbon map](docs/lisbon.png)
 
 The [importer](scripts/depots.py) chooses 20 of 202 mapped industrial and logistics sites. It minimises the sum of squared distances to the nearest depot by adding sites one at a time, then trying replacements. Each address has the same chance of an order. A longer trip occupies an aircraft and its charger for longer, so each depot’s share of the 6,000 drones and 1,000 pads follows the total distance to its assigned stops.
 

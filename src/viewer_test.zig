@@ -41,34 +41,41 @@ pub fn run(viewer: anytype) !void {
     @import("charts.zig").init();
 
     var effects = true;
+    inline for (.{ sim.Thesis, sim.Lisbon, sim.Fleet(3000), sim.Metro }) |Model| {
+        try session(viewer, Model, false, &effects);
+    }
+    try session(viewer, sim.Metro, true, &effects);
+    try session(viewer, sim.Lisbon, true, &effects);
+    try expect(gl.glGetError() == gl.GL_NO_ERROR);
+}
+
+// Keep the large world temporaries in separate stack frames in debug builds.
+fn session(viewer: anytype, comptime Model: type, comptime replaying: bool, effects: *bool) !void {
+    saved = replaying;
+    kind = Model.kind;
+    lisbon = kind == .lisbon;
     var panels = Panels{};
     const io = std.testing.io;
     try std.Io.Dir.cwd().createDirPath(io, "zig-out/viewer");
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    // Switch from London to Lisbon and back without recreating the context.
-    inline for (.{ sim.Thesis, sim.Lisbon, sim.Metro, sim.Lisbon }, 0..) |Model, i| {
-        saved = i >= 2;
-        lisbon = Model.kind == .lisbon;
-        frame = 0;
-        checks = 0;
-        panels = .{};
-        var tmp = std.testing.tmpDir(.{});
-        defer tmp.cleanup();
-        const source: ?replay.Source = if (i >= 2) blk: {
-            const model = try alloc.create(Model);
-            model.* = Model.start();
-            try replay.record(io, alloc, tmp.dir, "test.airspace", 1, model);
-            break :blk try replay.Source.open(io, tmp.dir, "test.airspace");
-        } else null;
-        defer if (source) |file| file.close();
-        const choice = try viewer(Model, source, alloc, &effects, &panels);
-        const expected: ?sim.Kind = if (saved) null else if (Model.thesis) .lisbon else .metro;
-        try std.testing.expectEqual(expected, choice);
-        try expect(frame == frames + @intFromBool(!saved) and checks == frames - 1);
-    }
-    try expect(gl.glGetError() == gl.GL_NO_ERROR);
+    frame = 0;
+    checks = 0;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source: ?replay.Source = if (replaying) blk: {
+        const model = try alloc.create(Model);
+        model.* = Model.start();
+        try replay.record(io, alloc, tmp.dir, "test.airspace", 1, model);
+        break :blk try replay.Source.open(io, tmp.dir, "test.airspace");
+    } else null;
+    defer if (source) |file| file.close();
+    const choice = try viewer(Model, source, alloc, effects, &panels);
+    const expected: ?sim.Kind = if (saved) null else if (lisbon) .metro else .lisbon;
+    try std.testing.expectEqual(expected, choice);
+    try expect(frame == frames + @intFromBool(!saved) and checks == frames - 1);
 }
 
 // Only the smoke test links these replacements for window and input functions.
@@ -77,9 +84,11 @@ const frames: usize = 22;
 var target: r.RenderTexture2D = .{};
 var saved = false;
 var lisbon = false;
+var kind: sim.Kind = .thesis;
 var frame: usize = 0;
 var checks: usize = 0; // The full-screen chart bypasses map drawing for one frame.
 var key: c_int = 0;
+var pressed = false;
 var x: c_int = -1;
 var y: c_int = -1;
 
@@ -99,7 +108,7 @@ export fn GetMousePosition() r.Vector2 {
     return .{ .x = @floatFromInt(x), .y = @floatFromInt(y) };
 }
 export fn IsMouseButtonPressed(button: c_int) bool {
-    return button == 0 and x >= 0;
+    return button == 0 and pressed;
 }
 export fn IsKeyPressed(k: c_int) bool {
     return key == k;
@@ -130,6 +139,7 @@ export fn WindowShouldClose() bool {
     x = -1;
     y = -1;
     key = 0;
+    pressed = false;
 
     // Seek a saved flight before loading its airborne map. The one-minute
     // recording fits in seven 32-tick batches from this position.
@@ -144,6 +154,21 @@ export fn WindowShouldClose() bool {
         3 => if (lisbon) {
             key = r.KEY_FIVE;
         }, // London camera presets must be inactive.
+        4 => if (!saved and kind == .metro) {
+            key = r.KEY_FIVE; // Zoom to Tower Bridge with the depot list still active.
+            move(850, 252);
+        },
+        5 => key = r.KEY_H,
+        8 => if (!saved) {
+            switch (kind) {
+                .thesis => move(508, 144), // City University
+                .metro => move(425, 345), // Preview a different page of the London list.
+                .lisbon, .stress => move(850, 252),
+            }
+        },
+        10 => if (!saved) {
+            move(80, 177);
+        },
         9 => click(1015, 30), // dock on the left
         11 => click(380, GetScreenHeight() - 170), // open the chart strip
         13 => key = r.KEY_G,
@@ -156,7 +181,7 @@ export fn WindowShouldClose() bool {
         },
         19, 20 => key = r.KEY_T, // The real-time clock keeps its own mode.
         21 => if (!saved) {
-            click(if (lisbon) 300 else 60, 134); // Enable lateral repulsion again.
+            click(if (kind == .metro) 350 else if (lisbon) 300 else 60, 134); // Enable lateral repulsion again.
         },
         frames => click(if (lisbon) 1810 else 1870, 94), // London Metro or Lisbon
         else => {},
@@ -165,13 +190,18 @@ export fn WindowShouldClose() bool {
 }
 
 fn click(mx: i32, my: i32) void {
+    move(mx, my);
+    pressed = true;
+}
+
+fn move(mx: i32, my: i32) void {
     x = mx;
     y = my;
 }
 
 var baseline: metrics.Summary = undefined;
 var camera: Orbit = undefined;
-pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, repulsion: bool, graphs: bool, texture: r.Texture, heat: bool) !void {
+pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, repulsion: bool, graphs: bool, depot: ?usize, texture: r.Texture, heat: bool) !void {
     r.rlDrawRenderBatchActive();
     try expect(gl.glGetError() == gl.GL_NO_ERROR);
     checks += 1;
@@ -189,7 +219,7 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
         try expect(t.position() == 0 and t.frontier == 0 and t.state.requested == 0);
         return;
     }
-    const tick: usize = if (saved) 40 else if (lisbon) 600 else 4800;
+    const tick: usize = if (saved) 40 else if (kind == .thesis) 4800 else 600;
     try std.testing.expectEqual(tick, t.position());
     const totals = metrics.summary(&t.state, null);
     if (frame == 0) {
@@ -198,10 +228,21 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
         camera = view;
     }
     try std.testing.expectEqualDeep(baseline, totals);
-    try std.testing.expectEqualDeep(camera, view);
+    if (!saved and kind == .metro and frame == 4) {
+        try expect(view.zoom > camera.zoom and depot == 3);
+    } else try std.testing.expectEqualDeep(camera, view);
     if (saved and frame >= 8) try expect(heat);
     if (frame != 8 and frame != 10) return;
 
+    if (!saved) {
+        const expected: usize = if (frame == 10) (if (lisbon) 5 else 0) else switch (kind) {
+            .thesis => 0,
+            .metro => 9,
+            .lisbon => 8,
+            .stress => 3,
+        };
+        try std.testing.expectEqual(@as(?usize, expected), depot);
+    }
     var img = r.LoadImageFromTexture(target.texture);
     defer r.UnloadImage(img);
     try expect(img.data != null);
@@ -219,8 +260,13 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     try expect(lit > 32);
     // At the Metro zoom, Lisbon's estuary is much wider than the Thames.
     // This also catches a stale map after switching back into a London replay.
-    if (lisbon or saved) try expect((water > 35) == lisbon);
+    if (kind == .metro or lisbon) try expect((water > 35) == lisbon);
     var buf: [80]u8 = undefined;
-    const path = try std.fmt.bufPrintSentinel(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ if (lisbon) "lisbon-" else "", if (saved) "replay" else "live", if (frame == 8) "right" else "left" }, 0);
+    const path = try std.fmt.bufPrintSentinel(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ switch (kind) {
+        .thesis => "",
+        .lisbon => "lisbon-",
+        .metro => if (saved) "" else "metro-",
+        .stress => "stress-",
+    }, if (saved) "replay" else "live", if (frame == 8) "right" else "left" }, 0);
     try expect(r.ExportImage(img, path.ptr));
 }

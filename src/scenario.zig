@@ -20,7 +20,12 @@ pub fn addresses() [128]Point {
 
 // Unity LondonSnapshot_SMALL, reflected north/south and translated to the map.
 pub const campuses = [_]Point{ p(518.135, -1813.64), p(570, 1384) };
-pub const campus_names = [_][:0]const u8{ "C2  City University", "C3  South Bank" };
+pub const campus_codes = [_][:0]const u8{ "C2", "C3" };
+pub const campus_sites = [_][:0]const u8{ "City University", "South Bank" };
+pub const campus_names = [_][:0]const u8{
+    campus_codes[0] ++ "  " ++ campus_sites[0],
+    campus_codes[1] ++ "  " ++ campus_sites[1],
+};
 
 // Simulated depots near clusters of mapped delivery locations. Ordered
 // west to east for the fleet overview, in metres from the map origin.
