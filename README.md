@@ -77,7 +77,7 @@ zig build sweep -Doptimize=fast -- 10 12 600,3000,6000 calm,storm --city lisbon 
 
 Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional worker count after the weather limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
 
-Each row ends with `city` and `scenario_fingerprint`. The fingerprint identifies the map and depot allocation. Both analysis scripts keep these fields and reject mixed scenarios. You can still analyse an older untagged CSV on its own.
+Each row ends with `city` and `scenario_fingerprint`. The fingerprint identifies the map and depot allocation. Both sweep executables use [precomputed IDs](src/data/README.md#sweep-fingerprints) so they can run offline without carrying the 3D meshes. Both analysis scripts keep these fields and reject mixed scenarios. You can still analyse an older untagged CSV on its own.
 
 Policy sweeps keep horizontal repulsion and routing but skip altitude assignments. Altitude affects separation and the avoidance rings, and neither feeds the policy metrics. Use a recording for flight replay or the separation audit to check aircraft spacing.
 
@@ -93,6 +93,8 @@ zig build metal-test -Doptimize=fast --summary all
 ```
 
 At 64 worlds, the adaptive sweep ran **3.00×** as fast as CPU in London and **3.10×** in Lisbon. The [M5 Pro trials](https://github.com/paulbalaji/airspace/issues/119#issuecomment-7957249650) timed the entire command, including device selection and CSV output. Each world ran three simulated minutes at 6,000 orders per minute in calm weather. CPU and adaptive CSVs matched byte for byte.
+
+For repeated runs, keep the gap between commands consistent. In the [16-world trials](https://github.com/paulbalaji/airspace/issues/163#issuecomment-7957929474), a short idle gap increased the median time from 177 to 214 ms per batch, including device setup.
 
 Airspace splits the rows into balanced batches of up to 64 worlds. It stays on CPU for an explicit worker limit, less than two simulated minutes including warmup, small batches or demand up to 1,500 orders/min across all scenarios.
 

@@ -23,6 +23,17 @@ curl -fL https://download.bbbike.org/osm/bbbike/Lisbon/Lisbon.osm.pbf -o .tools/
 .tools/geo-env/bin/python scripts/lisbon.py .tools/lisbon.osm.pbf
 ```
 
+## Sweep fingerprints
+
+After either import, or after editing depots, fleet sizes, chargers, stops or London restrictions, refresh the IDs from the repository root with Zig 0.17.1.
+
+```sh
+zig run src/sweep_ids.zig
+zig build test
+```
+
+Commit `src/data/sweep_ids.zig` with the inputs. The tests recompute both fingerprints and fail on stale values. A direct build of either sweep uses the checked-in IDs, so regenerate them before comparing local edits. Lisbon uses the same fingerprint as its recordings.
+
 ## Geometry and coverage
 
 Coordinates are local metres east and south. London uses 51.51° N, 0.11° W and 69,400 metres per degree longitude. Lisbon uses 38.738° N, 9.165° W and 111,320 × cos(latitude) metres per degree longitude. Both use 111,200 metres per degree latitude. Each 18 km by 11 km extract spans x = −7,000 to 11,000 m and z = −5,500 to 5,500 m. Geometry is simplified at 1.6 m and rounded to whole metres. Terrain is flat.
