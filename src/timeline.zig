@@ -32,7 +32,7 @@ pub fn Timeline(comptime Model: type) type {
         pub const end = seconds * ticks_per_second;
         // Scenario geometry and route assignments stay fixed for a run.
         // New model fields participate in replay by default.
-        const Checkpoint = blk: {
+        pub const Checkpoint = blk: {
             const fields = std.meta.fields(Model);
             const Field = std.meta.FieldEnum(Model);
             var names: [fields.len][:0]const u8 = undefined;

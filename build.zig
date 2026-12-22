@@ -13,6 +13,10 @@ pub fn build(b: *std.Build) void {
     const run = b.addRunArtifact(exe);
     if (b.args) |args| run.addArgs(args);
     b.step("run", "Launch Airspace").dependOn(&run.step);
+    const record = b.addExecutable(.{ .name = "record", .root_module = b.createModule(.{ .root_source_file = b.path("src/record.zig"), .target = target, .optimize = optimize }) });
+    const save = b.addRunArtifact(record);
+    if (b.args) |args| save.addArgs(args);
+    b.step("record", "Save a headless run for the viewer").dependOn(&save.step);
     const compare = b.addExecutable(.{ .name = "compare", .root_module = b.createModule(.{ .root_source_file = b.path("src/compare.zig"), .target = target, .optimize = optimize }) });
     b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
     const sharing = b.addExecutable(.{ .name = "sharing", .root_module = b.createModule(.{ .root_source_file = b.path("src/sharing.zig"), .target = target, .optimize = optimize }) });

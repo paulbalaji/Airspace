@@ -26,6 +26,21 @@ zig build bench -Doptimize=ReleaseFast
 zig build sharing -Doptimize=ReleaseFast > sharing.csv
 ```
 
+## Record a day and replay it later
+
+Run the simulation without opening a window, then load the saved run in the viewer. Only playback needs raylib.
+
+```sh
+zig build record -Doptimize=ReleaseFast -- metro 1440 day.airspace fcfs 6000
+zig build run -Doptimize=ReleaseFast -- --replay day.airspace
+```
+
+Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`) and orders per minute (0 to 7,500). Defaults are FCFS and the scenario's usual demand. The recorder leaves existing files untouched.
+
+The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
+
+The recorder saves a checkpoint every two simulated minutes and samples charts every ten seconds. Seeking restores the preceding checkpoint and simulates the remaining ticks. The example above took 64 seconds and wrote 262 MiB on an M5 Pro. Use the same version of Airspace for recording and playback.
+
 ## Check flight separation on Apple Silicon
 
 With the macOS SDK installed, run `zig build audit -Doptimize=ReleaseFast`. It replays 15 minutes of Metro and checks every airborne pair at every 250 ms tick, independently of the spatial hash. A breach prints the tick and both aircraft IDs and fails the command. This checks simulated positions at tick boundaries. It cannot detect a crossing between ticks.

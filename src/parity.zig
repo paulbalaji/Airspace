@@ -99,6 +99,7 @@ test "both London campuses can route to and from every destination" {
 
 test {
     _ = @import("timeline.zig");
+    _ = @import("replay.zig");
     _ = @import("orbit.zig");
     _ = @import("thames.zig");
     _ = @import("restricted.zig");

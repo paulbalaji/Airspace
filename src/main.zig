@@ -17,6 +17,7 @@ const number = ui.number;
 const rect = ui.rect;
 const inside = ui.inside;
 const button = ui.button;
+const replay = @import("replay.zig");
 const timeline = @import("timeline.zig");
 const charts = @import("charts.zig");
 const traffic = @import("traffic.zig");
@@ -268,7 +269,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
     return .{ .position = vec(view.pivot + b.back * @as(V, @splat(250))), .target = vec(view.pivot), .up = vec(b.up), .fovy = scale * height, .projection = r.CAMERA_ORTHOGRAPHIC };
 }
 
-fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
+fn sidebar(s: anytype, left: i32, height: i32, page: *usize, saved: bool) ?sim.Kind {
     const Model = @TypeOf(s.*);
     const names = Model.names;
     const x = left + 22;
@@ -276,7 +277,9 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
     rect(left, 0, 1, height, 0x304053);
     label(x, 22, 13, mint, "NETWORK   /   LONDON");
     label(x, 44, 25, white, if (Model.thesis) "Small London" else if (Model.metro) "Metro London" else "Fleet stress test");
-    for ([_][:0]const u8{ "Thesis", "3,000", "6,000" }, 0..) |name, i| {
+    if (saved) {
+        label(x, 92, 15, mint, "RECORDED RUN   /   READ ONLY");
+    } else for ([_][:0]const u8{ "Thesis", "3,000", "6,000" }, 0..) |name, i| {
         const kind: sim.Kind = @enumFromInt(i);
         if (button(x + @as(i32, @intCast(i)) * 81, 85, 74, name, Model.kind == kind) and Model.kind != kind) return kind;
     }
@@ -299,12 +302,27 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
         rect(x + 125, y + 5, @divTrunc(counts[i] * 70, @as(i32, s.drones.len / Model.hubs)), 6, mint);
         number(x + 204, y, 15, white, "{d}", .{counts[i]});
     }
-    if (Model.thesis) {
+    if (Model.thesis and !saved) {
         if (button(x, 232, 236, if (s.sharing) "Share overflow   /   On" else "Share overflow   /   Off", s.sharing)) s.sharing = !s.sharing;
         number(x, 277, 15, muted, "{d} transferred   /   {d} delivered", .{ s.transfers, s.transferred_deliveries });
     }
     number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, @import("metrics.zig").metrics(s, null)[7] });
     rect(x, 343, 236, 1, 0x304053);
+    if (saved) {
+        label(x, 368, 13, muted, "NETWORK TOTALS");
+        number(x, 397, 19, white, "{d} delivered", .{s.delivered});
+        number(x, 426, 16, white, "{d} queued   /   {d} orders", .{ s.queued, s.requested });
+        label(x, 479, 13, muted, "RECORDED SETTINGS");
+        number(x, 506, 17, white, "{s}   /   {d:.2} orders per min", .{ sim.labels[@intFromEnum(s.policy)], s.rate });
+        if (Model.thesis) {
+            label(x, 535, 15, white, if (s.sharing) "Share overflow on" else "Share overflow off");
+        } else {
+            number(x, 535, 15, white, "Wind   /   {s}", .{@tagName(s.weather)});
+            number(x, 564, 15, white, "{d} charging    /    {d} waiting", .{ charging, s.waiting() });
+        }
+        label(x, height - 40, 14, muted, "R   Rewind     /     H   Recenter");
+        return null;
+    }
     label(x, 364, 13, muted, "DISPATCH POLICY");
     for (sim.labels, 0..) |name, i| {
         if (button(x + @as(i32, @intCast(i % 3)) * 81, 389 + @as(i32, @intCast(i / 3)) * 39, 74, name, @intFromEnum(s.policy) == i)) s.policy = @enumFromInt(i);
@@ -341,7 +359,16 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize) ?sim.Kind {
     return null;
 }
 
-pub fn main() void {
+pub fn main(init: std.process.Init) !void {
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
+    const source: ?replay.Source = if (args.next()) |flag| blk: {
+        if (!std.mem.eql(u8, flag, "--replay")) return error.UnexpectedArgument;
+        const path = args.next() orelse return error.MissingReplayPath;
+        if (args.next() != null) return error.UnexpectedArgument;
+        break :blk try replay.Source.open(init.io, .cwd(), path);
+    } else null;
+    defer if (source) |file| file.close();
     r.SetConfigFlags(r.FLAG_MSAA_4X_HINT | r.FLAG_WINDOW_RESIZABLE);
     r.InitWindow(1380, 860, "Airspace | London delivery simulator");
     defer r.CloseWindow();
@@ -350,14 +377,16 @@ pub fn main() void {
     r.SetTargetFPS(60);
     ui.init();
     charts.init();
-    var selected: sim.Kind = .thesis;
+    var selected: sim.Kind = if (source) |file| file.kind else .thesis;
     while (true) selected = (switch (selected) {
-        .thesis => viewer(sim.Thesis),
-        .stress => viewer(sim.Fleet(3000)),
-        .metro => viewer(sim.Metro),
+        .thesis => try viewer(sim.Thesis, source, init.arena.allocator()),
+        .stress => try viewer(sim.Fleet(3000), source, init.arena.allocator()),
+        .metro => try viewer(sim.Metro, source, init.arena.allocator()),
     }) orelse break;
 }
-fn viewer(comptime Model: type) ?sim.Kind {
+fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator) !?sim.Kind {
+    const playback = if (source) |file| try replay.Playback(Model).init(file, arena) else null;
+    const saved = playback != null;
     const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
     defer r.UnloadShader(shader);
     var layer: r.RenderTexture2D = std.mem.zeroes(r.RenderTexture2D);
@@ -366,6 +395,8 @@ fn viewer(comptime Model: type) ?sim.Kind {
     var last: ?Key = null;
     var page: usize = 0;
     const T = timeline.Timeline(Model);
+    const end = if (source) |file| file.end else T.end;
+    const seconds = end / timeline.ticks_per_second;
     const Store = struct {
         var simulated: T = undefined;
         var realtime: Model = undefined;
@@ -375,15 +406,21 @@ fn viewer(comptime Model: type) ?sim.Kind {
     var markers = @import("markers.zig").Batch(live.drones.len).init();
     defer markers.deinit();
     live.* = Model.london();
-    t.reset(timeline.Settings.read(live));
-    t.seek(if (Model.thesis) 4800 else 600);
+    if (playback) |run| {
+        t.state = live.*;
+        t.tick = 0;
+        try run.restore(&t.state, 0);
+    } else {
+        t.reset(timeline.Settings.read(live));
+        t.seek(if (Model.thesis) 4800 else 600);
+    }
     charts.beginSession();
     var simulated = true;
     var dragging = false;
     var target = t.tick;
     const home: Orbit = if (Model.metro) .{ .pivot = .{ 20, 0, 0 }, .zoom = 0.35, .yaw = 0.04 } else .{};
     var view = home;
-    var paused = false;
+    var paused = saved;
     var other_paused = false;
     var routes = Model.thesis;
     var speed: usize = 1;
@@ -400,7 +437,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
         const track_y = h - 85;
         const mouse = r.GetMouseX();
         const click = r.IsMouseButtonPressed(0);
-        if (!graphs and (r.IsKeyPressed(r.KEY_T) or (click and inside(208, 16, 211, 34)))) {
+        if (!saved and !graphs and (r.IsKeyPressed(r.KEY_T) or (click and inside(208, 16, 211, 34)))) {
             const selected = if (r.IsKeyPressed(r.KEY_T)) !simulated else mouse >= 310;
             if (selected != simulated) {
                 simulated = selected;
@@ -419,7 +456,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
             const settings = timeline.Settings.read(s);
             if (simulated) {
                 charts.reset();
-                t.reset(settings);
+                if (!saved) t.reset(settings);
                 target = 0;
             } else {
                 live.* = Model.london();
@@ -432,31 +469,36 @@ fn viewer(comptime Model: type) ?sim.Kind {
             if (click and inside(track_start - 8, track_y - 16, track_end - track_start + 16, 32)) dragging = true;
             if (dragging) {
                 const fraction = @as(f32, @floatFromInt(std.math.clamp(mouse, track_start, track_end) - track_start)) / @as(f32, @floatFromInt(track_end - track_start));
-                target = @intFromFloat(@round(fraction * T.end));
+                target = @intFromFloat(@round(fraction * @as(f32, @floatFromInt(end))));
                 paused = true;
                 acc = 0;
                 if (!r.IsMouseButtonDown(0)) dragging = false;
             }
             if (r.IsKeyPressed(r.KEY_LEFT) or r.IsKeyPressed(r.KEY_RIGHT)) {
                 const delta: usize = if (r.IsKeyDown(r.KEY_LEFT_SHIFT)) 1 else 40;
-                target = if (r.IsKeyPressed(r.KEY_LEFT)) target -| delta else @min(T.end, target + delta);
+                target = if (r.IsKeyPressed(r.KEY_LEFT)) target -| delta else @min(end, target + delta);
                 paused = true;
                 acc = 0;
             }
         } else dragging = false;
         if (!paused and (!simulated or target == t.tick)) acc += r.GetFrameTime() * (if (simulated) speeds[speed] else 1);
         if (simulated) {
-            if (!paused and t.tick == T.end and target == T.end) {
+            if (!paused and t.tick == end and target == end) {
                 target = 0;
                 acc = 0;
             }
             const steps: usize = @intFromFloat(acc * 4);
             acc -= @as(f32, @floatFromInt(steps)) * 0.25;
-            target = @min(T.end, target + steps);
+            target = @min(end, target + steps);
             // Bound work per frame for a cold seek through a large fleet.
-            t.seek(@min(target, t.frontier + if (Model.thesis) @as(usize, 4800) else 160));
-            if (t.tick == T.end) paused = true;
-            charts.follow(t);
+            if (playback) |run| {
+                try run.seek(s, &t.tick, target);
+                charts.follow(t.tick, run.samples);
+            } else {
+                t.seek(@min(target, t.frontier + if (Model.thesis) @as(usize, 4800) else 160));
+                charts.follow(t.tick, &t.samples);
+            }
+            if (t.tick == end) paused = true;
         } else {
             charts.record(s);
             while (acc >= 0.25) : (acc -= 0.25) {
@@ -468,7 +510,7 @@ fn viewer(comptime Model: type) ?sim.Kind {
         defer r.EndDrawing();
         r.ClearBackground(c(0x101b2a));
         if (graphs) {
-            graphs = charts.draw(s, w, h);
+            graphs = charts.draw(s, w, h, saved);
             continue;
         }
         if (r.IsKeyPressed(r.KEY_H)) view = home;
@@ -515,8 +557,12 @@ fn viewer(comptime Model: type) ?sim.Kind {
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
         label(66, 20, 24, white, "AIRSPACE");
-        _ = button(208, 16, 99, "Real time", !simulated);
-        _ = button(310, 16, 109, "Simulated", simulated);
+        if (saved) {
+            label(210, 24, 16, mint, "SAVED REPLAY");
+        } else {
+            _ = button(208, 16, 99, "Real time", !simulated);
+            _ = button(310, 16, 109, "Simulated", simulated);
+        }
         if (simulated and paused and left >= 840) number(440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.tick, (t.tick % 4) * 250 });
         const sec: u32 = @intFromFloat(s.elapsed);
         label(left - 223, 25, 15, if (paused) gold else mint, if (simulated and t.tick != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
@@ -525,19 +571,22 @@ fn viewer(comptime Model: type) ?sim.Kind {
         if (charts.strip(left, h - 204)) graphs = true;
         if (simulated) {
             const width = track_end - track_start;
-            const progress = @as(i32, @intCast(t.tick * @as(usize, @intCast(width)) / T.end));
-            const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / T.end));
+            const progress = @as(i32, @intCast(t.tick * @as(usize, @intCast(width)) / end));
+            const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / end));
             rect(track_start, track_y - 2, width, 4, 0x31455b);
             if (Model.metro) for (metro.windows) |window| {
-                const scale = @as(f32, @floatFromInt(width)) / T.seconds;
-                rect(track_start + @as(i32, @intFromFloat(window.start * scale)), track_y - 10, @intFromFloat((window.end - window.start) * scale), 3, temporary);
+                const duration: f32 = @floatFromInt(seconds);
+                if (window.start >= duration) continue;
+                const scale = @as(f32, @floatFromInt(width)) / duration;
+                const window_width: i32 = @intFromFloat((@min(window.end, duration) - window.start) * scale);
+                rect(track_start + @as(i32, @intFromFloat(window.start * scale)), track_y - 10, @max(1, window_width), 3, temporary);
             };
             rect(track_start, track_y - 2, progress, 4, mint);
             for (0..13) |i| rect(track_start + @divTrunc(width * @as(i32, @intCast(i)), 12), track_y - 5, 1, 10, muted);
             r.DrawCircle(knob, track_y, 7, c(if (dragging) gold else mint));
             const seek = target / 4;
             number(16, track_y - 8, 15, if (dragging) gold else mint, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seek / 3600, seek / 60 % 60, seek % 60 });
-            number(left - 83, track_y - 8, 15, muted, "{d:0>2}:{d:0>2}:00", .{ T.seconds / 3600, T.seconds / 60 % 60 });
+            number(left - 83, track_y - 8, 15, muted, "{d:0>2}:{d:0>2}:00", .{ seconds / 3600, seconds / 60 % 60 });
         } else label(18, track_y - 8, 15, muted, "Real time   /   1x   /   Switch to Simulated to scrub through a separate run.");
         if (button(17, h - 50, 78, if (paused) "Play" else "Pause", false)) paused = !paused;
         if (simulated) for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
@@ -560,8 +609,8 @@ fn viewer(comptime Model: type) ?sim.Kind {
             label(325, 92, 15, avoidance, "Avoiding");
             if (s.transfers > 0) label(423, 92, 15, mint, "Shared");
         }
-        if (sidebar(s, left, h, &page)) |choice| return choice;
-        if (simulated) t.edited();
+        if (sidebar(s, left, h, &page, saved)) |choice| return choice;
+        if (simulated and !saved) t.edited();
     }
     return null;
 }
