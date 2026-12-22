@@ -39,13 +39,13 @@ fn run(io: std.Io, worlds: []World, ticks: usize, cpus: usize, metal: bool) !voi
 // even the busiest scenario is unlikely to justify a Metal probe.
 const window = 32;
 const min_active = 200;
-const takeoff = 3 * window;
+const sample_ticks = 3 * window;
 const ticks_per_second = @import("timeline.zig").ticks_per_second;
 const minute = 60 * ticks_per_second;
 const checked_ticks = 2;
-const probe = 4 * window + checked_ticks;
+const probe = window + checked_ticks + sample_ticks;
 comptime {
-    if (probe + takeoff > minute) @compileError("Probe would cross a warmup boundary");
+    if (probe + sample_ticks > minute) @compileError("Probe would cross a warmup boundary");
 }
 
 pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
@@ -83,14 +83,13 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             if (3 * weighted < target) {
                 // Only extend takeoff if the entire probe fits before the
                 // warmup reset and leaves at least half the run to benefit.
-                const extended = probe + 2 * takeoff;
+                const extended = probe + 2 * sample_ticks;
                 const fits = study.warmup == 0 or study.warmup >= extended;
                 const long = study.warmup + study.ticks >= 2 * extended;
-                const delay: usize = if (5 * weighted < target and fits and long) 2 * takeoff else takeoff;
+                const delay: usize = if (5 * weighted < target and fits and long) 2 * sample_ticks else sample_ticks;
                 try cpu(io, worlds, delay, cpus);
                 used += delay;
             }
-            const probe_seconds = used / ticks_per_second;
             if (!ready) {
                 try batch.initMetal(size, .flight);
                 ready = true;
@@ -98,22 +97,28 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             // Check forces and motion before timing. A failed probe or command
             // aborts this invocation before any rows reach stdout.
             try batch.hybrid(.sweep, worlds, checked_ticks, @max(1, cpus -| 2), true, .flight);
-            // CPU samples bracket the hybrid sample as traffic grows.
-            const start = batch.now();
-            try cpu(io, worlds, window, cpus);
-            const mid = batch.now();
-            try run(io, worlds, window, cpus, true);
-            const end = batch.now();
-            try cpu(io, worlds, window, cpus);
-            const last = batch.now();
-            used += 3 * window + checked_ticks;
-            const cpu_us = ((mid - start) + (last - end)) / 2;
-            const gpu_us = end - mid;
-            // Commit once per batch, keeping marginal results on the CPU.
-            metal = gpu_us < cpu_us * 0.9;
-            std.debug.print("{d} worlds, {d} airborne per world at 8 s, probe at {d} s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
-                worlds.len, active / worlds.len, probe_seconds, window, cpu_us, gpu_us, if (metal) "Metal (flight)" else "CPU",
-            });
+            used += checked_ticks;
+            while (true) {
+                // CPU samples bracket the hybrid sample as traffic grows.
+                const start = batch.now();
+                try cpu(io, worlds, window, cpus);
+                const mid = batch.now();
+                try run(io, worlds, window, cpus, true);
+                const end = batch.now();
+                try cpu(io, worlds, window, cpus);
+                const last = batch.now();
+                used += sample_ticks;
+                const cpu_us = ((mid - start) + (last - end)) / 2;
+                const gpu_us = end - mid;
+                metal = gpu_us < cpu_us * 0.9;
+                // Only the earliest sample can repeat. The second one ends
+                // at tick 226, before even a one-minute warmup resets stats.
+                const retry = !metal and used == probe;
+                std.debug.print("{d} worlds, {d} airborne per world at 8 s, probe at {d} s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, {s}\n", .{
+                    worlds.len, active / worlds.len, (used - sample_ticks) / ticks_per_second, window, cpu_us, gpu_us, if (retry) "sampling again" else if (metal) "continuing on Metal (flight)" else "continuing on CPU",
+                });
+                if (!retry) break;
+            }
         }
         if (study.warmup != 0) {
             try run(io, worlds, study.warmup - used, cpus, metal);
