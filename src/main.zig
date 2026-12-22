@@ -575,6 +575,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     var hide_overlays = false;
     var weather_seconds: f64 = 0;
     var history: History = .{};
+    defer history.deinit();
     var heat: History.Layer = .off;
     const speeds = [_]f32{ 1, 5, 20, 60 };
     var previous_frame = r.GetTime();
@@ -721,10 +722,10 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         const map_height = layout.mapHeight();
         const viewport = r.Rectangle{ .x = @floatFromInt(x), .y = 65, .width = @floatFromInt(layout.map_width), .height = @floatFromInt(map_height) };
         const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion, dt);
-        // A saved replay never uses the real-time clock. Advance that spare
-        // model without touching the playhead, chart history or file decoder.
+        // Use the spare real-time model for replay heatmaps. Checkpoint
+        // restores share playback's decoder after the frame's seek completes.
         const ready = heat != .off and !dragging and target == t.position() and
-            try history.update(s, live, target, end);
+            try history.update(s, live, target, playback.?, arena);
         // Cache only the depth-tested scene. Aircraft and UI stay live.
         const factor: i32 = if (w <= 1600 and h <= 1000) 2 else 1;
         if (layer.texture.width != layout.map_width * factor or layer.texture.height != map_height * factor) {

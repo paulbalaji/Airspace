@@ -9,6 +9,7 @@ const timeline = @import("timeline.zig");
 const metrics = @import("metrics.zig");
 const Io = std.Io;
 const flate = std.compress.flate;
+const heat = @import("heat_index.zig");
 const magic = "AIRSPACE";
 // London keeps its v3 wire format. Lisbon's v4 header adds the map and
 // depot fingerprint because checkpoints omit fixed scenario data.
@@ -123,22 +124,53 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     if (s.rate < 0 or s.rate > 7500 or s.until_next < 0) return error.InvalidReplay;
 }
 
-fn block(w: *Io.Writer, data: []const u8, compressed: []const u8) !void {
-    // Equal lengths mark an uncompressed block. Charts are always raw.
-    const payload = if (compressed.len < data.len) compressed else data;
+pub fn compress(data: []const u8, output: *Io.Writer.Allocating, window: []u8) ![]const u8 {
+    output.clearRetainingCapacity();
+    var encoder = try flate.Compress.init(&output.writer, window, .raw, .fastest);
+    try encoder.writer.writeAll(data);
+    try encoder.finish();
+    // Equal lengths mark an uncompressed block.
+    return if (output.written().len < data.len) output.written() else data;
+}
+
+pub fn block(w: *Io.Writer, len: usize, payload: []const u8, hash: u64) !void {
     try w.writeInt(u32, @intCast(payload.len), .little);
-    try w.writeInt(u32, @intCast(data.len), .little);
-    try w.writeInt(u64, Hash.hash(0, data), .little);
+    try w.writeInt(u32, @intCast(len), .little);
+    try w.writeInt(u64, hash, .little);
     try w.writeAll(payload);
 }
 
-pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
-    if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
+fn checkNew(io: Io, dir: Io.Dir, path: []const u8) !void {
     // Fail early on a reused filename. Atomic.link also guards races at publish time.
     if (dir.access(io, path, .{})) |_| return error.PathAlreadyExists else |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
     }
+}
+
+pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
+    return writeRecording(io, alloc, dir, path, minutes, s, null);
+}
+
+pub fn recordIndexed(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
+    if (minutes < 2 or minutes > max_minutes) return error.InvalidDuration;
+    const name = try std.fmt.allocPrint(alloc, "{s}.heatmap", .{path});
+    defer alloc.free(name);
+    try checkNew(io, dir, name);
+    var out = try dir.createFileAtomic(io, name, .{});
+    defer out.deinit(io);
+    var buffer: [65536]u8 = undefined;
+    var file = out.file.writer(io, &buffer);
+    const index = try alloc.create(heat.Builder);
+    defer alloc.destroy(index);
+    index.* = .{ .writer = &file.interface };
+    try writeRecording(io, alloc, dir, path, minutes, s, index);
+    try out.link(io);
+}
+
+fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype, index: ?*heat.Builder) !void {
+    if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
+    try checkNew(io, dir, path);
     const Model = @TypeOf(s.*);
     const end = @as(usize, minutes) * ticks_per_minute;
     const samples = try alloc.alloc(row(Model), end / timeline.sample_ticks + 1);
@@ -159,22 +191,35 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     try w.writeByte(@backingInt(Model.kind));
     try w.writeInt(u16, minutes, .little);
     if (Model.kind == .lisbon) try w.writeInt(u64, lisbon.fingerprint(), .little);
+    const indexed_end = end - end % interval;
+    if (index) |idx| try idx.writer.writeAll(heat.magic);
     var run = s.run();
     for (0..end + 1) |tick| {
-        if (tick != 0) run.step(true);
+        if (tick != 0) {
+            run.step(true);
+            if (index) |idx| {
+                if (tick <= indexed_end) try @import("heatmap.zig").sampleTick(&idx.grid, s, run.limit);
+            }
+        }
         if (tick % interval == 0) {
             buf.clearRetainingCapacity();
             try checkpoint(&buf.writer, s, version);
-            output.clearRetainingCapacity();
-            var encoder = try flate.Compress.init(&output.writer, &window, .raw, .fastest);
-            try encoder.writer.writeAll(buf.written());
-            try encoder.finish();
-            try block(w, buf.written(), output.written());
+            const bytes = buf.written();
+            const payload = try compress(bytes, &output, &window);
+            const hash = Hash.hash(0, bytes);
+            try block(w, bytes.len, payload, hash);
+            if (index) |idx| {
+                // The completed grid belongs to the previous checkpoint.
+                const seed = heat.checksum(Model.kind, tick, bytes.len, hash, payload);
+                if (tick != 0) try idx.flush(&output, &window);
+                idx.seed = seed;
+            }
         }
         if (tick % timeline.sample_ticks == 0) samples[tick / timeline.sample_ticks] = metrics.samples(s);
     }
     const charts = std.mem.sliceAsBytes(samples);
-    try block(w, charts, charts);
+    try block(w, charts.len, charts, Hash.hash(0, charts));
+    if (index) |idx| try idx.writer.flush();
     try w.flush();
     try out.link(io);
 }
@@ -194,13 +239,16 @@ pub fn windowArgs(init: std.process.Init, comptime command: []const u8) !struct 
 }
 
 pub const Source = struct {
+    // Borrowed from the caller for optional sibling files.
+    dir: Io.Dir,
+    path: []const u8,
     file: Io.File,
     io: Io,
     kind: sim.Kind,
     end: usize,
     version: u8,
 
-    fn read(self: Source, offset: u64, bytes: []u8) !void {
+    pub fn read(self: Source, offset: u64, bytes: []u8) !void {
         if (try self.file.readPositionalAll(self.io, bytes, offset) != bytes.len) return error.TruncatedReplay;
     }
 
@@ -215,7 +263,7 @@ pub const Source = struct {
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
         if ((kind == .lisbon) != (version == format_version)) return error.InvalidScenario;
-        const source = Source{ .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+        const source = Source{ .dir = dir, .path = path, .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
         if (kind == .lisbon) {
             var fingerprint: [8]u8 = undefined;
             try source.read(header_len, &fingerprint);
@@ -233,13 +281,13 @@ pub const Source = struct {
     }
 };
 
-const Block = struct {
+pub const Block = struct {
     offset: u64,
     len: u32,
     stored: u32,
     hash: u64,
 
-    fn index(source: Source, offset: *u64) !Block {
+    pub fn index(source: Source, offset: *u64) !Block {
         var header: [16]u8 = undefined;
         // Version 1 omitted the stored size and always wrote raw bytes.
         const bytes = if (source.version == 1) header[4..] else header[0..];
@@ -253,7 +301,7 @@ const Block = struct {
         return result;
     }
 
-    fn load(self: Block, source: Source, bytes: []u8, scratch: []u8) !void {
+    pub fn load(self: Block, source: Source, bytes: []u8, scratch: []u8, seed: u64) !void {
         if (self.len != bytes.len) return error.InvalidReplay;
         if (self.stored == self.len) {
             try source.read(self.offset, bytes);
@@ -268,7 +316,7 @@ const Block = struct {
             const n = decoder.reader.streamRemaining(&out) catch return error.CorruptReplay;
             if (n != bytes.len or input.bufferedLen() != 0) return error.CorruptReplay;
         }
-        if (Hash.hash(0, bytes) != self.hash) return error.CorruptReplay;
+        if (Hash.hash(seed, bytes) != self.hash) return error.CorruptReplay;
     }
 };
 
@@ -294,7 +342,7 @@ pub fn Playback(comptime Model: type) type {
             const chart = try Block.index(source, &offset);
             if (offset != try source.file.length(source.io)) return error.InvalidReplay;
             const samples = try arena.alloc(row(Model), source.end / timeline.sample_ticks + 1);
-            try chart.load(source, std.mem.sliceAsBytes(samples), &.{});
+            try chart.load(source, std.mem.sliceAsBytes(samples), &.{}, 0);
             return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
         }
 
@@ -302,7 +350,7 @@ pub fn Playback(comptime Model: type) type {
             if (index >= self.blocks.len) return error.InvalidTick;
             const b = self.blocks[index];
             const bytes = self.scratch[0..b.len];
-            try b.load(self.source, bytes, self.scratch[b.len..]);
+            try b.load(self.source, bytes, self.scratch[b.len..], 0);
             var reader = Io.Reader.fixed(bytes);
             try checkpoint(&reader, s, self.source.version);
             if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;

@@ -229,7 +229,16 @@ Export five minutes from noon using the same start tick and duration as `branch`
 zig build heatmap -Doptimize=fast -- day.airspace 172800 1200 > cells.csv
 ```
 
-The exporter splits the window at two-minute checkpoints and runs independent intervals on available CPU cores. Each worker keeps its own replay state and cell counts. Longer exports can use more memory. The viewer still builds its five-minute map incrementally.
+For repeated queries, append `--heatmap-index` when recording at least two minutes.
+
+```sh
+zig build record -Doptimize=fast -- metro 1440 indexed.airspace fcfs 6000 calm --heatmap-index
+zig build heatmap -Doptimize=fast -- indexed.airspace 0 345600 > day.csv
+```
+
+The recorder writes a separate `indexed.airspace.heatmap` file. Keep it beside the recording or delete it to reclaim space. The viewer and exporter verify each complete two-minute interval against its starting checkpoint and replay any partial intervals tick by tick. Missing, stale or damaged summaries fall back to ordinary replay. The recording format stays the same.
+
+The exporter splits the window at checkpoints and runs independent intervals on available CPU cores. Each worker keeps its own replay state and cell counts. Longer exports can use more memory. The viewer samples up to 32 uncached ticks per frame. A five-minute map takes 38 updates without the index and 8 or 23 with it, depending on the start tick. [See the replay benchmarks](https://github.com/paulbalaji/airspace/issues/144).
 
 Each row gives the centre of a nonempty 100 m square in [local map coordinates](src/data/README.md). Every 250 ms after the start through the last tick, each airborne drone contributes 0.25 drone-seconds to its cell and each queued order contributes 0.25 order-seconds at its depot. Divide by the window length in seconds for mean occupancy. Avoidance counts each pulse once where it starts. A pulse can signal a turn or altitude change and does not establish a separation breach.
 
