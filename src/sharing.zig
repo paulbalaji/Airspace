@@ -1,6 +1,6 @@
 const std = @import("std");
 const sim = @import("sim.zig");
-const metrics = @import("metrics.zig").metrics;
+const summary = @import("metrics.zig").summary;
 
 fn check(s: *const sim.Thesis) !void {
     var outbound: usize = 0;
@@ -21,8 +21,8 @@ pub fn main(init: std.process.Init) !void {
         try check(local);
         try check(shared);
         if (local.requested != shared.requested or !std.meta.eql(local.random, shared.random)) return error.DemandMismatch;
-        const a = metrics(local, null);
-        const b = metrics(shared, null);
+        const a = summary(local, null);
+        const b = summary(shared, null);
         try out.print("{d},{d},{s},{d},{d},{d},{d},{d},{d},{d},{d:.4},{d:.4},{d:.2},{d:.2}\n", .{ row.seed, row.load, @tagName(local.policy), local.requested, shared.transfers, shared.transferred_deliveries, local.delivered, shared.delivered, local.dropped, shared.dropped, a[2], b[2], a[8], b[8] });
     }
     try out.flush();

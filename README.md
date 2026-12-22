@@ -90,7 +90,7 @@ Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes 
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
-The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 53 seconds and wrote 136 MiB on a 15-core M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
+The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 53 seconds and wrote 136 MiB on a 15-core M5 Pro. Version 3 stores cumulative depot statistics in double precision. Chart samples remain single precision. The viewer also reads versions 1 and 2, which retain their original rounding. Older viewers cannot open new files.
 
 ## Compare alternate futures
 
@@ -179,12 +179,12 @@ In the [sample Zig run](docs/comparison.csv), SJF completed the most orders. Rat
 
 | Policy | Delivered | Dropped | Mean delivery (s) | Profit (GBP) |
 | --- | ---: | ---: | ---: | ---: |
-| FCFS | 1,694 | 212 | 596.95 | 4,176.91 |
-| SJF | 1,781 | 128 | 265.01 | 4,602.06 |
-| LLV | 1,759 | 149 | 484.45 | 4,608.05 |
-| Split | 1,772 | 138 | 345.51 | 4,654.56 |
-| Rate | 1,739 | 169 | 209.78 | 4,891.09 |
-| HRRN | 1,695 | 213 | 590.18 | 4,182.95 |
+| FCFS | 1,694 | 212 | 596.95 | 4,176.23 |
+| SJF | 1,781 | 128 | 265.01 | 4,601.39 |
+| LLV | 1,759 | 149 | 484.45 | 4,607.38 |
+| Split | 1,772 | 138 | 345.51 | 4,653.89 |
+| Rate | 1,739 | 169 | 209.78 | 4,890.42 |
+| HRRN | 1,695 | 213 | 590.18 | 4,182.27 |
 
 Each row uses 1,959 requests, seed 42 and the same 30 aircraft. The CSV also includes triple demand and per-controller results. See [model assumptions and scheduler research](docs/model.md) for the differences from the dissertation.
 
@@ -198,14 +198,14 @@ The [paired experiment](docs/sharing.csv) uses seeds 42 through 46, 359 minutes 
 
 | Policy | Local deliveries | Shared deliveries | Local profit (GBP) | Shared profit (GBP) | Local mean time (s) | Shared mean time (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FCFS | 1,696.6 | 1,785.8 | 4,205.38 | 4,427.64 | 597.03 | 598.11 |
-| SJF | 1,791.0 | 1,838.2 | 4,611.71 | 4,704.31 | 266.65 | 292.02 |
-| LLV | 1,773.2 | 1,840.6 | 4,641.12 | 4,789.18 | 491.32 | 507.22 |
-| Split | 1,781.2 | 1,845.2 | 4,673.00 | 4,817.19 | 350.97 | 369.70 |
-| Rate | 1,751.2 | 1,779.6 | 4,885.22 | 4,887.91 | 213.18 | 259.62 |
-| HRRN | 1,704.0 | 1,793.4 | 4,208.04 | 4,420.74 | 585.95 | 584.17 |
+| FCFS | 1,696.6 | 1,785.8 | 4,204.68 | 4,426.78 | 597.03 | 598.11 |
+| SJF | 1,791.0 | 1,838.2 | 4,611.01 | 4,703.52 | 266.65 | 292.02 |
+| LLV | 1,773.2 | 1,840.6 | 4,640.43 | 4,788.36 | 491.32 | 507.22 |
+| Split | 1,781.2 | 1,845.2 | 4,672.31 | 4,816.38 | 350.97 | 369.70 |
+| Rate | 1,751.2 | 1,779.6 | 4,884.52 | 4,887.17 | 213.18 | 259.62 |
+| HRRN | 1,704.0 | 1,793.4 | 4,207.35 | 4,419.87 | 585.95 | 584.17 |
 
-Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 2.70 per run while mean delivery time rose by 46 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
+Split delivered the most orders with sharing. Rate earned the most profit, but sharing added only GBP 2.64 per run while mean delivery time rose by 46 seconds. At triple demand neither hub had spare capacity at overflow, so all 30 pairs produced identical outcomes.
 
 ## Collision avoidance
 

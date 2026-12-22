@@ -51,14 +51,15 @@ pub const Weather = enum {
     }
 };
 
+// At day scale a single tick of energy can be smaller than one f32 ULP.
 pub const Stats = struct {
     delivered: u32 = 0,
     dropped: u32 = 0,
-    wait_seconds: f32 = 0,
-    delivery_seconds: f32 = 0,
-    revenue: f32 = 0,
-    evicted_value: f32 = 0,
-    energy: f32 = 0,
+    wait_seconds: f64 = 0,
+    delivery_seconds: f64 = 0,
+    revenue: f64 = 0,
+    evicted_value: f64 = 0,
+    energy: f64 = 0,
 };
 
 pub const Drone = struct {
@@ -805,4 +806,19 @@ test "flight partitions cover uneven ranges, including aircraft already at a way
     for ([_]usize{ 1, 3, 4, 5 }) |i| try std.testing.expect(s.drones[i].battery < 1);
     try std.testing.expect(flights.results[6].arrived);
     try std.testing.expectEqual(0, flights.results[6].used);
+}
+
+test "small flight energy debits survive a long run" {
+    var sim = Sim.init(@splat(base), @splat(address));
+    sim.rate = 0;
+    sim.request(address, .{ .fee = 10, .payload = 0 });
+    sim.step(0.25);
+    var fresh = sim;
+    sim.stats[0].energy = 16384;
+    for (0..8) |_| {
+        fresh.step(0.25);
+        sim.step(0.25);
+    }
+    try std.testing.expect(fresh.stats[0].energy > 0);
+    try std.testing.expectApproxEqAbs(fresh.stats[0].energy, sim.stats[0].energy - 16384, 1e-9);
 }
