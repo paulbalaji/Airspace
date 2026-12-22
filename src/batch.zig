@@ -277,7 +277,7 @@ const Slot = struct {
         var reference: Field = undefined;
         for (self.output, 0..) |*row, i| {
             const s = &self.worlds[i * slots];
-            reference.buildFor(&s.drones, false);
+            reference.buildFor(&s.drones, null);
             for (&s.drones, 0..) |*d, id| {
                 if (self.work == .flight) {
                     const sample = if (second) &self.work.flight.following[i][id] else &self.work.flight.samples[i][id];
@@ -656,7 +656,7 @@ test "Metal sweep switches retain equal-distance turns at the wrapped bucket and
         }
     }
     var reference: Field = undefined;
-    reference.buildFor(&worlds[0].drones, false);
+    reference.buildFor(&worlds[0].drones, null);
     try std.testing.expectEqual(@Vector(2, f32){ 24, 5 }, reference.forces[0].nearest);
     try std.testing.expect(reference.forces[0].predicted < 0);
     try initMetal(worlds.len, .flight);
