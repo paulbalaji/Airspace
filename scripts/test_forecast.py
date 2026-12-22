@@ -3,7 +3,7 @@ import io
 from itertools import product
 import unittest
 
-from forecast import DEPOTS, POLICIES, SCENARIOS, WINDOWS, evaluate, persistence
+from forecast import DEPOTS, POLICIES, SCENARIOS, WINDOWS, evaluate, neighbours
 
 
 def windows():
@@ -21,14 +21,13 @@ class ForecastTest(unittest.TestCase):
         for r in rows:
             self.assertEqual(int(r["forecasts"]), 920)
             self.assertEqual(float(r["last_mae"]), 1)
-            self.assertEqual(float(r["clock_mae"]), 3 if r["seed"] == "20" else 7)
-            self.assertEqual(float(r["adjusted_mae"]), 0)
+            self.assertEqual(float(r["mean_mae"]), float(r["median_mae"]))
+            self.assertEqual(float(r["clock_median_mae"]), 3 if r["seed"] == "20" else 7)
 
-    def test_absolute_error_fit_weights_large_deviations_and_bounds_extrapolation(self):
-        self.assertEqual(persistence([(1, 0), (-10, -4), (1, 1)]), 0.4)
-        self.assertEqual(persistence([(0, 3)]), 0)
-        self.assertEqual(persistence([(1, -3)]), 0)
-        self.assertEqual(persistence([(1, 3)]), 1)
+    def test_matches_past_arrivals_even_when_the_peak_moves(self):
+        training = {seed: [3, 5, 10, 8, seed] for seed in range(5)}
+        self.assertEqual(neighbours(training, [99, 3, 5, 10, 8]), [(s, 4) for s in range(5)])
+        self.assertEqual(neighbours(training, [3]), [(s, 1) for s in range(5)])
 
     def test_rejects_incomplete_and_unpaired_exports_before_writing(self):
         rows = list(windows())
