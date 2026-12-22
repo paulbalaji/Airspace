@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="530" viewBox="0 0 1120 530" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="566" viewBox="0 0 1120 566" role="img" aria-labelledby="title desc">
   <title id="title">London throughput relative to the first commit</title>
   <desc id="desc">Both workloads start at 1×. At commit 72 the thesis report runs at 2.07× and the 6,000-drone simulation at 0.44× the original throughput. Steering was added at commit 31.</desc>
-  <rect width="1120" height="530" rx="16" fill="#0b1726"/>
+  <rect width="1120" height="566" rx="16" fill="#0b1726"/>
   <g font-family="Arial, Helvetica, sans-serif" fill="#ecf4ff">
     <text x="36" y="48.0" text-anchor="start" font-size="30" font-weight="700" fill="#f1f6fc">London throughput</text>
     <text x="1082" y="46.0" text-anchor="end" font-size="19" font-weight="400" fill="#bfd1e4">1× = first commit</text>
@@ -9,6 +9,12 @@
     <text x="64" y="91.0" text-anchor="start" font-size="19" font-weight="600" fill="#66edcd">Thesis report · 12 simulations</text>
     <rect x="385" y="77" width="16" height="16" rx="3" fill="#ffbe70"/>
     <text x="411" y="91.0" text-anchor="start" font-size="19" font-weight="600" fill="#ffbe70">Single simulation · 6,000 drones</text>
+    <rect x="80" y="113" width="496" height="34" rx="5" fill="#213044"/>
+    <rect x="584" y="113" width="496" height="34" rx="5" fill="#213044"/>
+    <text x="328" y="136" text-anchor="middle" font-size="18" font-weight="600">Before repulsion</text>
+    <text x="832" y="136" text-anchor="middle" font-size="18" font-weight="600">With repulsion</text>
+    <path d="M580 154V516" stroke="#60758a" stroke-dasharray="4 5"/>
+    <g transform="translate(0 36)">
     <path d="M80 442.00H1080" stroke="#2a4056"/>
     <text x="66" y="448.0" text-anchor="end" font-size="17" font-weight="400" fill="#a8bfd3">0×</text>
     <path d="M80 365.00H1080" stroke="#849db4" stroke-dasharray="6 6"/>
@@ -60,5 +66,6 @@
     <text x="1042" y="399.1" text-anchor="middle" font-size="17" font-weight="600" fill="#ffbe70">0.44</text>
     <text x="1017" y="471.0" text-anchor="middle" font-size="19" font-weight="600" fill="#eef6ff">72</text>
     <text x="580" y="508.0" text-anchor="middle" font-size="18" font-weight="400" fill="#aabfd3">Commit number on main · selected revisions</text>
+    </g>
   </g>
 </svg>
