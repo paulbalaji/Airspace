@@ -27,7 +27,7 @@ pub fn draw(view: Orbit, area: r.Rectangle, weather: Weather, seconds: f64) void
     // Rotating the camera only turns its local path, even hours into a replay.
     const count: u32 = @intFromFloat(@min(1600, area.width * area.height / @as(f32, if (rain) 1450 else 16000)));
     const cycles = seconds / @as(f64, if (rain) 0.48 else 1.8);
-    const ink = color(0xc1e4ff);
+    const ink = color(0xd0edff);
     for (0..count) |index| {
         const id: u32 = @intCast(index);
         const age = cycles + @as(f64, @floatFromInt(std.hash.int(id))) / 4294967296;
@@ -44,7 +44,7 @@ pub fn draw(view: Orbit, area: r.Rectangle, weather: Weather, seconds: f64) void
         };
         const length: f32 = if (rain) 1.2 else 15;
         const fade = 4 * phase * (1 - phase);
-        const alpha = fade * (0.14 + depth * 0.25) * @as(f32, if (rain) 1 else 0.55);
+        const alpha = fade * (0.17 + depth * 0.28) * @as(f32, if (rain) 1 else 0.55);
         r.DrawLineEx(.{ .x = head.x - dx * length, .y = head.y - dy * length }, head, 0.65 + depth * 0.7, r.Fade(ink, alpha));
     }
 }

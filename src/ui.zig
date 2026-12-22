@@ -2,22 +2,37 @@ const std = @import("std");
 const r = @import("ray.zig").r;
 const city = @import("city.zig");
 const c = city.color;
-const mint = 0x5ef2cf;
-const gold = 0xffba59;
-const white = 0xeef4fa;
-const muted = 0x96adc1;
-const panel = 0x101b29;
+pub const base = 0x101020;
+pub const panel = 0x19192f;
+pub const raised = 0x272742;
+pub const line = 0x393956;
+pub const white = 0xfff9ef;
+pub const muted = 0xb9b7d2;
+pub const mint = 0x54eed3;
+pub const gold = 0xffbb64;
+pub const pink = 0xff73ad;
+pub const blue = 0x88bfff;
+var title: r.Font = undefined;
 var bold: r.Font = undefined;
 var regular: r.Font = undefined;
 
-pub fn font(path: [:0]const u8) r.Font {
+fn font(path: [:0]const u8, size: i32) r.Font {
     if (!r.FileExists(path.ptr)) return r.GetFontDefault();
-    const f = r.LoadFontEx(path.ptr, 48, null, 0);
+    const f = r.LoadFontEx(path.ptr, size, null, 0);
     r.SetTextureFilter(f.texture, r.TEXTURE_FILTER_BILINEAR);
     return f;
 }
+fn face(size: i32) r.Font {
+    return if (size >= 24) title else if (size >= 17 or size <= 13) bold else regular;
+}
+pub fn textWidth(size: i32, s: [:0]const u8) i32 {
+    return @intFromFloat(@ceil(r.MeasureTextEx(face(size), s.ptr, @floatFromInt(size), 0.5).x));
+}
 pub fn label(x: i32, y: i32, size: i32, tint: u32, s: [:0]const u8) void {
-    r.DrawTextEx(if (size >= 17 or size <= 13) bold else regular, s.ptr, .{ .x = @floatFromInt(x), .y = @floatFromInt(y) }, @floatFromInt(size), 0.5, c(tint));
+    caption(x, y, size, c(tint), s);
+}
+pub fn caption(x: i32, y: i32, size: i32, tint: r.Color, s: [:0]const u8) void {
+    r.DrawTextEx(face(size), s.ptr, .{ .x = @floatFromInt(x), .y = @floatFromInt(y) }, @floatFromInt(size), 0.5, tint);
 }
 pub fn number(x: i32, y: i32, size: i32, tint: u32, comptime fmt: []const u8, args: anytype) void {
     var buf: [100]u8 = undefined;
@@ -26,17 +41,21 @@ pub fn number(x: i32, y: i32, size: i32, tint: u32, comptime fmt: []const u8, ar
 pub fn rect(x: i32, y: i32, w: i32, h: i32, tint: u32) void {
     r.DrawRectangle(x, y, w, h, c(tint));
 }
+pub fn tile(x: i32, y: i32, w: i32, h: i32, tint: u32) void {
+    r.DrawRectangleRounded(.{ .x = @floatFromInt(x), .y = @floatFromInt(y), .width = @floatFromInt(w), .height = @floatFromInt(h) }, 0.34, 4, c(tint));
+}
 pub fn inside(x: i32, y: i32, w: i32, h: i32) bool {
     return r.GetMouseX() >= x and r.GetMouseX() < x + w and r.GetMouseY() >= y and r.GetMouseY() < y + h;
 }
 pub fn button(x: i32, y: i32, w: i32, s: [:0]const u8, on: bool) bool {
     const hover = inside(x, y, w, 34);
-    rect(x, y, w, 34, if (on) mint else if (hover) 0x365065 else 0x203246);
-    label(x + 12, y + 9, 15, if (on) panel else white, s);
+    tile(x, y, w, 34, if (on) mint else if (hover) 0x454365 else raised);
+    label(x + @divTrunc(w - textWidth(15, s), 2), y + 9, 15, if (on) base else white, s);
     return hover and r.IsMouseButtonPressed(0);
 }
 
 pub fn init() void {
-    bold = font("/System/Library/Fonts/Supplemental/Arial Bold.ttf");
-    regular = font("/System/Library/Fonts/Supplemental/Arial.ttf");
+    title = font("/System/Library/Fonts/Supplemental/Arial Black.ttf", 26);
+    bold = font("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 22);
+    regular = font("/System/Library/Fonts/Supplemental/Arial.ttf", 22);
 }
