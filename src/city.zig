@@ -30,9 +30,8 @@ pub const View = struct {
 // Tile bounds describe actual geometry, including streets and waterways
 // that extend beyond the cell containing their centre.
 const Tile = struct {
-    vao: u32 = 0,
-    vertices: u32 = 0,
-    indices: u32 = 0,
+    base_vertex: i32 = 0,
+    index_offset: usize = 0,
     index_count: i32 = 0,
     center: Vec = @splat(0),
     extent: Vec = @splat(0),
@@ -58,6 +57,11 @@ fn readBatch(stream: *zlib.z_stream, bytes: []u8) void {
     if ((rc != zlib.Z_OK and rc != zlib.Z_STREAM_END) or stream.avail_out != 0) @panic("Invalid London data");
 }
 
+const gl = @cImport(@cInclude("OpenGL/gl3.h"));
+var vao: u32 = 0;
+var vbo: u32 = 0;
+var ibo: u32 = 0;
+
 fn load() void {
     const data = @embedFile("data/london.bin");
     var stream = std.mem.zeroes(zlib.z_stream);
@@ -71,6 +75,29 @@ fn load() void {
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
     if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid London shader");
     scale_location = r.rlGetLocationUniform(shader.?.id, "metresPerPixel");
+    // Decode directly into a single mapped pair. Each tile retains its own
+    // 16-bit index space, based at its first vertex in the shared buffer.
+    var vertex_count: usize = 0;
+    var element_count: usize = 0;
+    for (0..tiles.len) |i| {
+        const row = directory[i * stride ..];
+        vertex_count += std.mem.readInt(u32, row[0..4], .little);
+        element_count += std.mem.readInt(u32, row[4..8], .little);
+    }
+    vao = r.rlLoadVertexArray();
+    if (vao == 0 or !r.rlEnableVertexArray(vao)) @panic("London requires vertex arrays");
+    vbo = r.rlLoadVertexBuffer(null, @intCast(vertex_count * 8), false);
+    r.rlSetVertexAttribute(0, 4, gl.GL_SHORT, false, 8, 0);
+    r.rlEnableVertexAttribute(0);
+    ibo = r.rlLoadVertexBufferElement(null, @intCast(element_count * 2), false);
+    if (vbo == 0 or ibo == 0) @panic("London buffer allocation failed");
+    const vertex_data = gl.glMapBuffer(gl.GL_ARRAY_BUFFER, gl.GL_WRITE_ONLY) orelse @panic("London vertex mapping");
+    // Index deltas are read back for the in-place prefix sum.
+    const index_data = gl.glMapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, gl.GL_READ_WRITE) orelse @panic("London index mapping");
+    const vertex_buffer: [*][4]i16 = @ptrCast(@alignCast(vertex_data));
+    const index_buffer: [*]u16 = @ptrCast(@alignCast(index_data));
+    var first_vertex: usize = 0;
+    var first_index: usize = 0;
     for (&tiles, 0..) |*tile, i| {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
@@ -85,8 +112,7 @@ fn load() void {
         tile.extent = hi - tile.center;
         // Keep the source coordinates in metres. The fourth short selects the
         // palette in london.frag, avoiding a per-vertex CPU colour expansion.
-        const vertices = std.heap.page_allocator.alloc([4]i16, count) catch @panic("London vertices");
-        defer std.heap.page_allocator.free(vertices);
+        const vertices = vertex_buffer[first_vertex..][0..count];
         readBatch(&stream, std.mem.sliceAsBytes(deltas[0..count]));
         var previous: @Vector(7, u8) = @splat(0);
         for (vertices, deltas[0..count]) |*vertex, delta| {
@@ -94,8 +120,7 @@ fn load() void {
             const bytes: [7]u8 = previous;
             vertex.* = .{ std.mem.readInt(i16, bytes[0..2], .little), std.mem.readInt(i16, bytes[4..6], .little), std.mem.readInt(i16, bytes[2..4], .little), bytes[6] };
         }
-        const indices = std.heap.page_allocator.alloc(u16, index_count) catch @panic("London indices");
-        defer std.heap.page_allocator.free(indices);
+        const indices = index_buffer[first_index..][0..index_count];
         readBatch(&stream, std.mem.sliceAsBytes(indices));
         var index: u16 = 0;
         for (indices) |*slot| {
@@ -104,28 +129,24 @@ fn load() void {
             slot.* = index;
         }
         tile.index_count = @intCast(index_count);
-        tile.vao = r.rlLoadVertexArray();
-        if (tile.vao == 0 or !r.rlEnableVertexArray(tile.vao)) @panic("London requires vertex arrays");
-        tile.vertices = r.rlLoadVertexBuffer(vertices.ptr, @intCast(count * 8), false);
-        const gl_short = 0x1402;
-        r.rlSetVertexAttribute(0, 4, gl_short, false, 8, 0);
-        r.rlEnableVertexAttribute(0);
-        tile.indices = r.rlLoadVertexBufferElement(indices.ptr, @intCast(index_count * 2), false);
-        if (tile.vertices == 0 or tile.indices == 0) @panic("London buffer allocation failed");
-        r.rlDisableVertexArray();
-        r.rlDisableVertexBuffer();
+        tile.base_vertex = @intCast(first_vertex);
+        tile.index_offset = first_index * @sizeOf(u16);
+        first_vertex += count;
+        first_index += index_count;
     }
+    if (gl.glUnmapBuffer(gl.GL_ARRAY_BUFFER) == 0 or gl.glUnmapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER) == 0) @panic("Invalid London buffers");
+    r.rlDisableVertexArray();
+    r.rlDisableVertexBuffer();
     stream.next_out = &deltas[0][0];
     stream.avail_out = 1;
     if (zlib.inflate(&stream, zlib.Z_FINISH) != zlib.Z_STREAM_END or stream.avail_out == 0 or stream.avail_in != 0) @panic("Invalid London data length");
 }
 pub fn deinit() void {
-    for (&tiles) |*tile| {
-        if (tile.vao == 0) continue;
-        r.rlUnloadVertexArray(tile.vao);
-        r.rlUnloadVertexBuffer(tile.vertices);
-        r.rlUnloadVertexBuffer(tile.indices);
-        tile.* = .{};
+    if (vao != 0) {
+        r.rlUnloadVertexArray(vao);
+        r.rlUnloadVertexBuffer(vbo);
+        r.rlUnloadVertexBuffer(ibo);
+        vao = 0;
     }
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
@@ -137,11 +158,20 @@ pub fn draw(depots: []const @import("sim.zig").Point, view: View, metres_per_pix
     r.rlSetUniform(scale_location, &metres_per_pixel, r.RL_SHADER_UNIFORM_FLOAT, 1);
     const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
     r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
+    // Preserve the original tile order for depth ties.
+    var counts: [tiles.len]i32 = undefined;
+    var offsets: [tiles.len]?*const anyopaque = undefined;
+    var bases: [tiles.len]i32 = undefined;
+    var n: usize = 0;
     for (&tiles) |*tile| {
-        if (tile.vao == 0 or !tile.visible(view)) continue;
-        _ = r.rlEnableVertexArray(tile.vao);
-        r.rlDrawVertexArrayElements(0, tile.index_count, null);
+        if (tile.index_count == 0 or !tile.visible(view)) continue;
+        counts[n] = tile.index_count;
+        offsets[n] = @ptrFromInt(tile.index_offset);
+        bases[n] = tile.base_vertex;
+        n += 1;
     }
+    _ = r.rlEnableVertexArray(vao);
+    if (n != 0) gl.glMultiDrawElementsBaseVertex(gl.GL_TRIANGLES, &counts, gl.GL_UNSIGNED_SHORT, &offsets, @intCast(n), &bases);
     r.rlDisableVertexArray();
     r.rlDisableShader();
     // 20 m rooftop landing pads. The HUD pin remains visible at city scale.
