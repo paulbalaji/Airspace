@@ -286,27 +286,25 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize, saved: bool) ?sim.K
     if (Model.metro) {
         if (button(x, 132, 125, "Next 5 hubs >", false)) page.* = (page.* + 1) % 4;
     } else label(x, 144, 13, muted, "AIRBORNE BY HUB");
-    number(x + 148, 140, 17, mint, "{d}/{d}", .{ s.active(), s.drones.len });
-    var counts = [_]i32{0} ** Model.hubs;
+    const rows = @import("metrics.zig").samples(s);
+    const network = rows[0];
+    number(x + 148, 140, 17, mint, "{d:.0}/{d}", .{ network[1], s.drones.len });
     var charging: usize = 0;
-    for (&s.drones) |*d| switch (d.state) {
-        .outbound, .returning => counts[d.depot] += 1,
-        .charging => charging += 1,
-        else => {},
-    };
+    for (&s.docks) |*dock| charging += dock.busy;
     const start = page.* * 5;
     for (names[start..][0..@min(5, Model.hubs)], start..) |name, i| {
         const y = 174 + @as(i32, @intCast(i - start)) * 26;
         if (Model.metro) number(x, y, 13, white, "{d:0>2}  {s}", .{ i + 1, name }) else label(x, y, 15, white, name);
+        const airborne: i32 = @intFromFloat(rows[i + 1][1]);
         rect(x + 125, y + 5, 70, 6, 0x2c3e51);
-        rect(x + 125, y + 5, @divTrunc(counts[i] * 70, @as(i32, s.drones.len / Model.hubs)), 6, mint);
-        number(x + 204, y, 15, white, "{d}", .{counts[i]});
+        rect(x + 125, y + 5, @divTrunc(airborne * 70, @as(i32, s.drones.len / Model.hubs)), 6, mint);
+        number(x + 204, y, 15, white, "{d}", .{airborne});
     }
     if (Model.thesis and !saved) {
         if (button(x, 232, 236, if (s.sharing) "Share overflow   /   On" else "Share overflow   /   Off", s.sharing)) s.sharing = !s.sharing;
         number(x, 277, 15, muted, "{d} transferred   /   {d} delivered", .{ s.transfers, s.transferred_deliveries });
     }
-    number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, @import("metrics.zig").metrics(s, null)[7] });
+    number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, network[7] });
     rect(x, 343, 236, 1, 0x304053);
     if (saved) {
         label(x, 368, 13, muted, "NETWORK TOTALS");
