@@ -6,6 +6,30 @@ const metrics = @import("metrics.zig");
 const replay = @import("replay.zig");
 const ticks_per_second = @import("timeline.zig").ticks_per_second;
 
+const City = enum { london, lisbon };
+
+fn fingerprint(initial: anytype) u64 {
+    const Model = @TypeOf(initial.*);
+    if (Model == sim.Lisbon) return @import("lisbon.zig").fingerprint();
+
+    var hash = std.hash.Wyhash.init(0);
+    hash.update(@embedFile("data/metro.bin"));
+    hash.update(@embedFile("data/london.bin"));
+    hash.update(@embedFile("data/tiles.bin"));
+    const metro = @import("metro.zig");
+    for (@import("restricted.zig").zones ++ metro.events) |zone| {
+        std.hash.autoHash(&hash, zone.len);
+        for (zone) |point| hash.update(std.mem.asBytes(&point));
+    }
+    hash.update(std.mem.asBytes(&metro.windows));
+    for (initial.depots[0..Model.hubs], 0..) |point, i| {
+        hash.update(std.mem.asBytes(&point));
+        std.hash.autoHash(&hash, Model.fleetAt(i));
+        std.hash.autoHash(&hash, initial.padsAt(i));
+    }
+    return hash.final();
+}
+
 const Row = struct {
     seed: u64,
     rate: u16,
@@ -18,7 +42,7 @@ const Row = struct {
     pending_start: usize = 0,
     pending_end: usize = 0,
 
-    pub fn start(row: *const Row, s: *sim.Metro, initial: *const sim.Metro) void {
+    pub fn start(row: *const Row, s: anytype, initial: *const @TypeOf(s.*)) void {
         s.* = initial.*;
         s.random = std.Random.DefaultPrng.init(row.seed);
         s.policy = row.policy;
@@ -26,7 +50,7 @@ const Row = struct {
         s.weather = row.weather;
     }
 
-    pub fn observe(row: *Row, s: *sim.Metro) void {
+    pub fn observe(row: *Row, s: anytype) void {
         row.pending_start = pending(s);
         // Reset observation counters only. Orders keep their original
         // timestamps and all aircraft, charges and queues stay live.
@@ -36,7 +60,7 @@ const Row = struct {
         s.dropped = 0;
     }
 
-    pub fn finish(row: *Row, s: *const sim.Metro) void {
+    pub fn finish(row: *Row, s: anytype) void {
         row.pending_end = pending(s);
         row.balanced = row.pending_start + s.requested == row.pending_end + s.delivered + s.dropped;
         row.requested = s.requested;
@@ -45,13 +69,13 @@ const Row = struct {
     }
 };
 
-fn pending(s: *const sim.Metro) usize {
+fn pending(s: anytype) usize {
     var orders = s.queued;
     for (&s.drones) |*d| orders += @intFromBool(d.state == .outbound);
     return orders;
 }
 
-fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
+fn advance(s: anytype, ticks: usize, single: bool) void {
     if (single) s.advanceSweep(ticks, true) else s.advanceSweep(ticks, false);
 }
 
@@ -59,7 +83,6 @@ pub const Sweep = struct {
     warmup: usize = 0,
     rows: []Row,
     ticks: usize,
-    initial: *const sim.Metro,
     next: std.atomic.Value(usize) = .init(0),
     offsets: []const usize = &.{},
 
@@ -79,27 +102,32 @@ pub const Sweep = struct {
         self.offsets = offsets;
     }
 
-    fn worker(self: *Sweep, s: *sim.Metro, single: bool) void {
-        const width = if (self.offsets.len == 0) 0 else @divExact(self.rows.len, self.offsets.len);
-        while (true) {
-            const ticket = self.next.fetchAdd(1, .monotonic);
-            if (ticket >= self.rows.len) return;
-            const index = if (width == 0) ticket else self.offsets[ticket / width] + ticket % width;
-            const row = &self.rows[index];
-            row.start(s, self.initial);
-            if (self.warmup > 0) {
-                advance(s, self.warmup, single);
-                row.observe(s);
+    fn Worker(comptime Model: type) type {
+        return struct {
+            fn work(self: *Sweep, initial: *const Model, s: *Model, single: bool) void {
+                const width = if (self.offsets.len == 0) 0 else @divExact(self.rows.len, self.offsets.len);
+                while (true) {
+                    const ticket = self.next.fetchAdd(1, .monotonic);
+                    if (ticket >= self.rows.len) return;
+                    const index = if (width == 0) ticket else self.offsets[ticket / width] + ticket % width;
+                    const row = &self.rows[index];
+                    row.start(s, initial);
+                    if (self.warmup > 0) {
+                        advance(s, self.warmup, single);
+                        row.observe(s);
+                    }
+                    advance(s, self.ticks, single);
+                    row.finish(s);
+                }
             }
-            advance(s, self.ticks, single);
-            row.finish(s);
-        }
+        };
     }
 
-    fn run(self: *Sweep, io: std.Io, models: []sim.Metro) !void {
+    fn run(self: *Sweep, io: std.Io, initial: anytype, models: anytype) !void {
+        const worker = Worker(@TypeOf(initial.*)).work;
         var group: std.Io.Group = .init;
-        for (models[1..]) |*s| group.async(io, worker, .{ self, s, false });
-        self.worker(&models[0], models.len == 1);
+        for (models[1..]) |*s| group.async(io, worker, .{ self, initial, s, false });
+        worker(self, initial, &models[0], models.len == 1);
         try group.await(io);
     }
 };
@@ -155,7 +183,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const minutes = try std.fmt.parseInt(u16, args.next() orelse {
-        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
+        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--city london|lisbon] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
         return error.MissingDuration;
     }, 10);
     if (minutes == 0 or minutes > replay.max_minutes) return error.InvalidDuration;
@@ -165,6 +193,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     const cpus = std.Thread.getCpuCount() catch 1;
     var limit = cpus;
     var options: Options = .{};
+    var chosen: ?City = null;
     var selected: [sim.policies.len]sim.Policy = undefined;
     var arg = args.next();
     const limited = arg != null and !std.mem.startsWith(u8, arg.?, "--");
@@ -175,7 +204,10 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     }
     while (arg) |flag| : (arg = args.next()) {
         const value = args.next() orelse return error.MissingOptionValue;
-        if (std.mem.eql(u8, flag, "--seed-start")) {
+        if (std.mem.eql(u8, flag, "--city")) {
+            if (chosen != null) return error.DuplicateCity;
+            chosen = std.meta.stringToEnum(City, value) orelse return error.InvalidCity;
+        } else if (std.mem.eql(u8, flag, "--seed-start")) {
             options.seed_start = try std.fmt.parseInt(u64, value, 10);
         } else if (std.mem.eql(u8, flag, "--warmup")) {
             options.warmup = try std.fmt.parseInt(u16, value, 10);
@@ -186,14 +218,21 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     }
     const alloc = init.arena.allocator();
     const rows = try jobs(alloc, seeds, rates, weather, options);
-    const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.start();
-    var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
-    if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, init.io, alloc, cpus)) {
-        const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
-        if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
-        try sweep.run(init.io, models);
-    }
+    var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
+    const city = chosen orelse .london;
+    const identity = switch (city) {
+        inline else => |c| blk: {
+            const Model = if (c == .london) sim.Metro else sim.Lisbon;
+            const initial = try alloc.create(Model);
+            initial.* = Model.start();
+            if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, initial, init.io, alloc, cpus)) {
+                const models = try alloc.alloc(Model, @min(rows.len, cpus, limit));
+                if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
+                try sweep.run(init.io, initial, models);
+            }
+            break :blk fingerprint(initial);
+        },
+    };
 
     for (rows) |r| if (!r.balanced) return error.UnaccountedRequest;
     var buffer: [8192]u8 = undefined;
@@ -201,12 +240,12 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     const out = &stdout.interface;
     try out.writeAll("minutes,seed,orders_per_min,weather,policy,requested,dropped,queued,airborne,delivered,profit_gbp,mean_wait_s,mean_delivery_s");
     if (options.warmup > 0) try out.writeAll(",warmup_minutes,pending_start,pending_end");
-    try out.writeByte('\n');
+    try out.writeAll(",city,scenario_fingerprint\n");
     for (rows) |r| {
         const v = r.values;
         try out.print("{d},{d},{d},{s},{s},{d},{d},{d},{d},{d},{d},{d},{d}", .{ minutes, r.seed, r.rate, @tagName(r.weather), @tagName(r.policy), r.requested, r.dropped, v[0], v[1], v[4], v[2], v[7], v[8] });
         if (options.warmup > 0) try out.print(",{d},{d},{d}", .{ options.warmup, r.pending_start, r.pending_end });
-        try out.writeByte('\n');
+        try out.print(",{s},{x:0>16}\n", .{ @tagName(city), identity });
     }
     try out.flush();
 }
@@ -221,18 +260,23 @@ test "reject empty or repeated experiments" {
 }
 
 test "paired workers match individual runs and account for every request" {
+    try checkWorkers(sim.Metro);
+    try checkWorkers(sim.Lisbon);
+}
+
+fn checkWorkers(comptime Model: type) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.start();
-    const models = try alloc.alloc(sim.Metro, 2);
+    const initial = try alloc.create(Model);
+    initial.* = Model.start();
+    const models = try alloc.alloc(Model, 2);
     const rows = try jobs(alloc, 2, "6000", "breeze", .{});
-    var one = Sweep{ .rows = rows, .initial = initial, .ticks = 60 };
+    var one = Sweep{ .rows = rows, .ticks = 60 };
     var two = one;
     two.rows = try alloc.dupe(Row, rows);
-    try one.run(std.testing.io, models[0..1]);
-    try two.run(std.testing.io, models);
+    try one.run(std.testing.io, initial, models[0..1]);
+    try two.run(std.testing.io, initial, models);
     try std.testing.expectEqualDeep(one.rows, two.rows);
     try std.testing.expectEqual(12, rows.len);
     for (rows, 0..) |row, i| {
@@ -280,8 +324,8 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     try std.testing.expect(start > 0 and deliveries > 0);
     reference.stats = @splat(.{});
     for (0..120) |_| reference.step(0.25);
-    var sweep = Sweep{ .initial = initial, .rows = rows[0..1], .warmup = 240, .ticks = 120 };
-    sweep.worker(s, false);
+    var sweep = Sweep{ .rows = rows[0..1], .warmup = 240, .ticks = 120 };
+    Sweep.Worker(sim.Metro).work(&sweep, initial, s, false);
     try std.testing.expect(rows[0].balanced);
     try std.testing.expectEqual(start, rows[0].pending_start);
     try std.testing.expectEqual(pending(reference), rows[0].pending_end);
@@ -313,13 +357,13 @@ test "busy CPU runs start first without moving paired rows or warmup results" {
     initial.* = sim.Metro.start();
     const rates = "100,6000,450";
     const rows = try jobs(alloc, 2, rates, "storm,calm", .{ .policies = &.{ .llv, .fcfs } });
-    var serial = Sweep{ .rows = rows, .initial = initial, .warmup = 24, .ticks = 40 };
+    var serial = Sweep{ .rows = rows, .warmup = 24, .ticks = 40 };
     var parallel = serial;
     parallel.rows = try alloc.dupe(Row, rows);
     try parallel.orderRates(alloc, rates);
     try std.testing.expectEqualSlices(usize, &.{ 8, 16, 0 }, parallel.offsets);
     const models = try alloc.alloc(sim.Metro, 3);
-    try serial.run(std.testing.io, models[0..1]);
-    try parallel.run(std.testing.io, models);
+    try serial.run(std.testing.io, initial, models[0..1]);
+    try parallel.run(std.testing.io, initial, models);
     try std.testing.expectEqualDeep(serial.rows, parallel.rows);
 }

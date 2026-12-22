@@ -1,8 +1,6 @@
 const std = @import("std");
-const sim = @import("sim.zig");
 const sweep = @import("sweep.zig");
 const batch = @import("batch.zig");
-const World = sim.Metro;
 
 pub fn main(init: std.process.Init) !void {
     try sweep.cli(init, @This());
@@ -11,24 +9,29 @@ pub fn main(init: std.process.Init) !void {
 // Keep the same bounded CPU work queue as a normal sweep.
 // Enqueueing one task per world can force the submitter to run a dense
 // world inline before it has offered the remaining work.
-fn worker(worlds: []World, ticks: usize, next: *std.atomic.Value(usize)) void {
-    while (true) {
-        const i = next.fetchAdd(1, .monotonic);
-        if (i >= worlds.len) return;
-        // Keep the calibration sample comparable to a full tick after takeoff.
-        for (0..ticks) |_| worlds[i].stepSweep(0.25, false);
-    }
+fn Worker(comptime Model: type) type {
+    return struct {
+        fn work(worlds: []Model, ticks: usize, next: *std.atomic.Value(usize)) void {
+            while (true) {
+                const i = next.fetchAdd(1, .monotonic);
+                if (i >= worlds.len) return;
+                // Keep the calibration sample comparable to a full tick after takeoff.
+                for (0..ticks) |_| worlds[i].stepSweep(0.25, false);
+            }
+        }
+    };
 }
 
-fn cpu(io: std.Io, worlds: []World, ticks: usize, cpus: usize) !void {
+fn cpu(io: std.Io, worlds: anytype, ticks: usize, cpus: usize) !void {
     var next = std.atomic.Value(usize).init(0);
+    const worker = Worker(@TypeOf(worlds[0])).work;
     var group: std.Io.Group = .init;
     for (1..@min(cpus, worlds.len)) |_| group.async(io, worker, .{ worlds, ticks, &next });
     worker(worlds, ticks, &next);
     try group.await(io);
 }
 
-fn run(io: std.Io, worlds: []World, ticks: usize, cpus: usize, metal: bool) !void {
+fn run(io: std.Io, worlds: anytype, ticks: usize, cpus: usize, metal: bool) !void {
     if (metal) {
         try batch.hybrid(.sweep, worlds, ticks, @max(1, cpus -| 2), false, .flight);
     } else try cpu(io, worlds, ticks, cpus);
@@ -54,7 +57,7 @@ fn sampleFits(warmup: usize, ticks: usize, end: usize) bool {
     return (warmup == 0 or end <= warmup) and 2 * end <= warmup + ticks;
 }
 
-pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
+pub fn accelerate(study: *const sweep.Sweep, initial: anytype, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
     // Spread the tail over all batches. For example, run 66 rows as two groups of 33.
     const batches = (study.rows.len + batch.max_worlds - 1) / batch.max_worlds;
     const size = (study.rows.len + batches - 1) / batches;
@@ -63,13 +66,14 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
         if (row.rate > min_active * minute / window) break;
     } else return false;
 
+    const World = @TypeOf(initial.*);
     const pool = try alloc.alloc(World, size);
     var ready = false;
     defer if (ready) batch.batchDeinit();
     for (0..batches) |b| {
         const rows = study.rows[b * study.rows.len / batches .. (b + 1) * study.rows.len / batches];
         const worlds = pool[0..rows.len];
-        for (rows, worlds) |*row, *s| row.start(s, study.initial);
+        for (rows, worlds) |*row, *s| row.start(s, initial);
 
         try cpu(io, worlds, window, cpus);
         var used: usize = window;
@@ -96,7 +100,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
                 used += delay;
             }
             if (!ready) {
-                try batch.initMetal(size, .flight);
+                try batch.initMetal(World, size, .flight);
                 ready = true;
             }
             // Check forces and motion before timing. A failed probe or command

@@ -346,7 +346,7 @@ bool steer(constant Geometry &map, Agent a, float4 force, float wind,
            float remaining, float travel, thread float2 &to) {
     const uint4 mask = (a.stage & 2) ? uint4(0xffffffffu) : map.permanent;
     float2 wall;
-    const bool obstacle = nearestWall(map, mask, a.pos, wall);
+    const bool obstacle = RESTRICTED && nearestWall(map, mask, a.pos, wall);
     if (force.z == 1024.f && force.w == 0 && !obstacle) return false;
     const float2 forward = (a.dest - a.pos) * (1.f / remaining);
     const float2 axis = float2(-forward.y, forward.x);
@@ -363,6 +363,7 @@ bool steer(constant Geometry &map, Agent a, float4 force, float wind,
     }
     // Preserve the progress bound used to predict temporary closures.
     if (magnitude(a.dest - to) > remaining - 6.f * dt) return false;
+    if (!RESTRICTED) return true;
     if ((obstacle || magnitude(to - a.pos) >= 32.f) && !visible(map, mask, a.pos, to)) return false;
     return visible(map, mask, to, a.dest);
 }

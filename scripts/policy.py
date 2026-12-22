@@ -1,10 +1,25 @@
 """Compare a demand and weather lookup table with the best fixed dispatch policy."""
 import csv
 from decimal import Decimal, InvalidOperation
+import re
 import sys
 
 POLICIES = ("fcfs", "sjf", "llv", "split", "rate", "hrrn")
 METRICS = ("profit_gbp", "delivered", "dropped", "mean_wait_s")
+CITIES = ("london", "lisbon")
+SCENARIO = ("city", "scenario_fingerprint")
+
+
+def scenario(row):
+    if None in row:
+        raise ValueError("unexpected extra sweep fields")
+    # Older London exports have neither column. Keep those studies separate.
+    if "city" not in row and "scenario_fingerprint" not in row:
+        return ()
+    city, fingerprint = row.get("city"), row.get("scenario_fingerprint")
+    if city not in CITIES or not re.fullmatch("[0-9a-f]{16}", fingerprint or ""):
+        raise ValueError("invalid city or scenario fingerprint")
+    return city, fingerprint
 
 
 def evaluate(rows, output):
@@ -13,7 +28,7 @@ def evaluate(rows, output):
     for row in rows:
         seed = int(row["seed"])
         condition = int(row["orders_per_min"]), row["weather"]
-        durations.add((int(row["minutes"]), int(row.get("warmup_minutes", 0))))
+        durations.add((int(row["minutes"]), int(row.get("warmup_minutes", 0)), scenario(row)))
         seeds.add(seed)
         conditions.add(condition)
         policies = trials.setdefault((seed, condition), {})
@@ -27,7 +42,7 @@ def evaluate(rows, output):
         policies[policy] = metrics
 
     if len(seeds) < 2 or len(durations) != 1:
-        raise ValueError("need at least two seeds with matching measurement and warmup durations")
+        raise ValueError("need at least two seeds with matching scenarios and durations")
     if len(trials) != len(seeds) * len(conditions):
         raise ValueError("each seed must cover the same demand and weather conditions")
     for key, policies in trials.items():
@@ -47,15 +62,16 @@ def evaluate(rows, output):
     fixed = winner(conditions)
     table = {case: winner([case]) for case in sorted(conditions)}
     writer = csv.writer(output, lineterminator="\n")
-    minutes, warmup = durations.pop()
+    minutes, warmup, location = durations.pop()
     extra = [warmup] if warmup else []
     writer.writerow(["minutes", "seed", "orders_per_min", "weather", "fixed", "selected"] +
-                    [f"{choice}_{key}" for key in METRICS for choice in ("fixed", "selected")] + (["warmup_minutes"] if warmup else []))
+                    [f"{choice}_{key}" for key in METRICS for choice in ("fixed", "selected")] +
+                    (["warmup_minutes"] if warmup else []) + (list(SCENARIO) if location else []))
     for seed in test:
         for case, selected in table.items():
             scores = trials[seed, case]
             writer.writerow([minutes, seed, *case, fixed, selected] +
-                            [scores[p][key] for key in METRICS for p in (fixed, selected)] + extra)
+                            [scores[p][key] for key in METRICS for p in (fixed, selected)] + extra + list(location))
 
 
 if __name__ == "__main__":
