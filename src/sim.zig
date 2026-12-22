@@ -393,27 +393,33 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
-            self.stepInner(dt, true, .full, null);
+            self.stepInner(dt, true, .full, null, null);
         }
 
         // Across independent worlds the caller already occupies the worker pool.
         pub fn stepSerial(self: *Self, dt: f32) void {
-            self.stepInner(dt, false, .full, null);
+            self.stepInner(dt, false, .full, null, null);
         }
 
         /// Policy sweeps discard altitude and pulse history. Never resume
         /// one of these worlds as a replay or use it to audit separation.
         pub fn stepSweep(self: *Self, dt: f32, comptime parallel: bool) void {
-            self.stepInner(dt, parallel, .sweep, null);
+            self.stepInner(dt, parallel, .sweep, null, null);
         }
 
         // Redirect only new demand. Existing orders keep their original stop
         // and return route when a neighbourhood burst starts or ends.
         pub fn stepMapped(self: *Self, dt: f32, destinations: *const [stops]usize) void {
-            self.stepInner(dt, false, .full, destinations);
+            self.stepInner(dt, false, .full, destinations, null);
         }
 
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: enum { full, sweep }, destinations: ?*const [stops]usize) void {
+        /// Consume forces for the current tick and collect the next snapshot
+        /// during the same ID-ordered pass over the fleet.
+        pub fn stepWithForces(self: *Self, dt: f32, field: *const Field, next: anytype) void {
+            self.stepInner(dt, false, .full, null, .{ .field = field, .next = next });
+        }
+
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: enum { full, sweep }, destinations: ?*const [stops]usize, batch: anytype) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -444,9 +450,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 self.next_launch += 10;
             }
             // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
-            var field: Field = undefined;
-            field.buildFor(&self.drones, parallel);
-            var flights = Flights{ .model = self, .field = &field, .dt = dt };
+            const external = @TypeOf(batch) != @TypeOf(null);
+            var local: Field = undefined;
+            if (!external) local.buildFor(&self.drones, parallel);
+            const field = if (external) batch.field else &local;
+            var flights = Flights{ .model = self, .field = field, .dt = dt };
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
             if (distribute) repulsion.dispatch(&flights, Flights.run);
             var grid: traffic.Grid(n) = undefined;
@@ -483,7 +491,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     },
                     .waiting => {},
                     .outbound, .returning => {
-                        const motion = if (distribute) flights.results[i] else move(&field, i, drone, self.weather, self.elapsed, dt);
+                        const motion = if (distribute) flights.results[i] else move(field, i, drone, self.weather, self.elapsed, dt);
                         stats.energy += motion.used;
                         if (motion.arrived) {
                             if (drone.state == .outbound) {
@@ -517,6 +525,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     const altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
                     if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
                     drone.altitude = altitude;
+                    if (external) batch.next.add(i, drone);
                 }
             }
             // Admit only after all arrivals and completions, preserving FIFO order.
@@ -554,6 +563,39 @@ test "delivery recorded once, then return and recharge" {
     try std.testing.expectEqual(State.idle, sim.drones[0].state);
     try std.testing.expectEqual(1, sim.drones[0].battery);
     try std.testing.expectEqual(1, sim.delivered);
+}
+
+test "external forces collect next-tick flights from launch through landing in ID order" {
+    const Snapshot = struct {
+        count: usize = 0,
+        ids: [2]usize = undefined,
+        targets: [2]Point = undefined,
+
+        pub fn add(self: *@This(), id: usize, drone: *const Drone) void {
+            self.ids[self.count] = id;
+            self.targets[self.count] = drone.target;
+            self.count += 1;
+        }
+    };
+    var s = Sim.init(@splat(base), @splat(address));
+    s.rate = 0;
+    for (0..2) |_| s.request(address, .{ .fee = 10, .payload = 0 });
+    var control = s;
+    for (0..21) |tick| {
+        var field: Sim.Field = undefined;
+        field.buildFor(&s.drones, false);
+        var next = Snapshot{};
+        s.stepWithForces(1, &field, &next);
+        control.stepSerial(1);
+        try std.testing.expectEqualDeep(control.stats, s.stats);
+        try std.testing.expectEqual(control.active(), next.count);
+        if (tick == 20) {
+            try std.testing.expectEqual(0, next.count);
+        } else {
+            try std.testing.expectEqualSlices(usize, &.{ 0, Sim.hubs }, next.ids[0..next.count]);
+            for (next.targets) |target| try std.testing.expectEqual(if (tick < 10) address else base, target);
+        }
+    }
 }
 
 test "FCFS picks oldest, SJF shortest, LLV highest avoided loss" {
