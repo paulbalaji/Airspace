@@ -187,7 +187,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     const alloc = init.arena.allocator();
     const rows = try jobs(alloc, seeds, rates, weather, options);
     const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.london();
+    initial.* = sim.Metro.start();
     var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
     if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, init.io, alloc, cpus)) {
         const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
@@ -225,7 +225,7 @@ test "paired workers match individual runs and account for every request" {
     defer arena.deinit();
     const alloc = arena.allocator();
     const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.london();
+    initial.* = sim.Metro.start();
     const models = try alloc.alloc(sim.Metro, 2);
     const rows = try jobs(alloc, 2, "6000", "breeze", .{});
     var one = Sweep{ .rows = rows, .initial = initial, .ticks = 60 };
@@ -264,7 +264,7 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     try std.testing.expectEqual(sim.Policy.fcfs, rows[1].policy);
     try std.testing.expectEqual(2, rows.len);
     const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.london();
+    initial.* = sim.Metro.start();
     const s = try alloc.create(sim.Metro);
     const reference = try alloc.create(sim.Metro);
     reference.* = initial.*;
@@ -310,7 +310,7 @@ test "busy CPU runs start first without moving paired rows or warmup results" {
     defer arena.deinit();
     const alloc = arena.allocator();
     const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.london();
+    initial.* = sim.Metro.start();
     const rates = "100,6000,450";
     const rows = try jobs(alloc, 2, rates, "storm,calm", .{ .policies = &.{ .llv, .fcfs } });
     var serial = Sweep{ .rows = rows, .initial = initial, .warmup = 24, .ticks = 40 };

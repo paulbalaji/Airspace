@@ -5,7 +5,7 @@ const replay = @import("replay.zig");
 pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
-    const usage = "usage: zig build record -- <thesis|stress|metro> <minutes> <file.airspace> [policy] [orders/min] [calm|breeze|storm]\n";
+    const usage = "usage: zig build record -- <thesis|stress|metro|lisbon> <minutes> <file.airspace> [policy] [orders/min] [calm|breeze|storm]\n";
     const kind = std.meta.stringToEnum(sim.Kind, args.next() orelse "") orelse {
         std.debug.print("{s}", .{usage});
         return error.InvalidScenario;
@@ -20,14 +20,10 @@ pub fn main(init: std.process.Init) !void {
     if (args.next() != null) return error.UnexpectedArgument;
     switch (kind) {
         inline else => |k| {
-            const Model = switch (k) {
-                .thesis => sim.Thesis,
-                .stress => sim.Fleet(3000),
-                .metro => sim.Metro,
-            };
+            const Model = k.model();
             const s = try init.gpa.create(Model);
             defer init.gpa.destroy(s);
-            s.* = Model.london();
+            s.* = Model.start();
             s.policy = policy;
             s.weather = weather;
             if (rate) |v| s.rate = v;

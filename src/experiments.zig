@@ -3,7 +3,7 @@ const sim = @import("sim.zig");
 const minutes = @import("history.zig").minutes - 1;
 
 fn run(s: *sim.Thesis, policy: sim.Policy, seed: u64, load: usize, sharing: bool) void {
-    s.* = sim.Thesis.london();
+    s.* = sim.Thesis.start();
     s.random = std.Random.DefaultPrng.init(seed);
     s.policy = policy;
     s.rate *= @floatFromInt(load);

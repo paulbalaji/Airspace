@@ -3,7 +3,7 @@ const replay = @import("replay.zig");
 const sim = @import("sim.zig");
 const Io = std.Io;
 
-// 100 m cells over the London extract (src/data/README.md). Even if all
+// 100 m cells over each city extract (src/data/README.md). Even if all
 // 6,000 drones occupy one cell for a day, its 2,073,600,000 ticks fit u32.
 pub const Cell = struct {
     airborne: u32 = 0,
@@ -17,7 +17,7 @@ pub const Grid = [110][180]Cell;
 pub fn cell(grid: *Grid, p: sim.Point) !*Cell {
     const x = @floor(p.x / 100) - west;
     const z = @floor(p.z / 100) - north;
-    if (!(x >= 0 and x < grid[0].len and z >= 0 and z < grid.len)) return error.OutsideLondon;
+    if (!(x >= 0 and x < grid[0].len and z >= 0 and z < grid.len)) return error.OutsideMap;
     return &grid[@intFromFloat(z)][@intFromFloat(x)];
 }
 
@@ -70,9 +70,7 @@ pub fn main(init: std.process.Init) !void {
     const source, const start, const horizon = try replay.windowArgs(init, "heatmap");
     defer source.close();
     const grid = switch (source.kind) {
-        .thesis => try collect(sim.Thesis, source, init.arena.allocator(), start, horizon),
-        .stress => try collect(sim.Fleet(3000), source, init.arena.allocator(), start, horizon),
-        .metro => try collect(sim.Metro, source, init.arena.allocator(), start, horizon),
+        inline else => |kind| try collect(kind.model(), source, init.arena.allocator(), start, horizon),
     };
     var buf: [8192]u8 = undefined;
     var stdout = Io.File.stdout().writer(init.io, &buf);
@@ -85,7 +83,7 @@ test "heatmap uses cell centres, signed coordinates and exact quarter seconds" {
     defer std.testing.allocator.destroy(grid);
     grid.* = @splat(@splat(.{}));
     const p = @import("scenario.zig").p;
-    try std.testing.expectError(error.OutsideLondon, cell(grid, p(11000, 0)));
+    try std.testing.expectError(error.OutsideMap, cell(grid, p(11000, 0)));
     (try cell(grid, p(-0.01, -100))).* = .{ .airborne = 7, .pulses = 1 };
     (try cell(grid, p(0, 0))).queued = 9;
     var bytes: [256]u8 = undefined;
@@ -101,7 +99,7 @@ test "replayed cell totals match a direct flight trace across a checkpoint" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var trace = sim.Thesis.london();
+    var trace = sim.Thesis.start();
     trace.rate = 60;
     var recorded = trace;
     try replay.record(io, alloc, tmp.dir, "run", 5, &recorded);

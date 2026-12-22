@@ -393,7 +393,7 @@ pub fn main(init: std.process.Init) !void {
     const candidate = try alloc.alloc(World, n);
     defer batchDeinit();
     try initMetal(n, .forces);
-    start[0] = World.london();
+    start[0] = World.start();
     start[0].rate = @floatFromInt(rate);
     for (start, 0..) |*s, i| {
         if (i != 0) s.* = start[0];
@@ -432,7 +432,7 @@ test "Metal sweep switches preserve uneven worlds across both CPU boundaries" {
     defer alloc.free(actual);
     const expected = try alloc.alloc(World, actual.len);
     defer alloc.free(expected);
-    actual[0] = World.london();
+    actual[0] = World.start();
     for (actual, 0..) |*s, i| {
         if (i != 0) s.* = actual[0];
         s.random = std.Random.DefaultPrng.init(42 + i);
@@ -459,7 +459,7 @@ test "Metal sweep switches preserve uneven worlds across both CPU boundaries" {
 test "Metal sweep switches the last active ID from a zero-length waypoint to an empty flight list" {
     const worlds = try std.testing.allocator.alloc(World, slots);
     defer std.testing.allocator.free(worlds);
-    worlds[0] = World.london();
+    worlds[0] = World.start();
     worlds[0].rate = 0;
     for (worlds[1..]) |*s| s.* = worlds[0];
     const drone = &worlds[0].drones[capacity - 1];

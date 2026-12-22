@@ -43,9 +43,23 @@ const Tile = struct {
         });
     }
 };
-const directory = @embedFile("data/tiles.bin");
+pub const Map = enum { london, lisbon };
+const Mesh = struct { directory: []const u8, data: []const u8 };
+const meshes = std.EnumArray(Map, Mesh).init(.{
+    .london = .{ .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") },
+    .lisbon = .{ .directory = @embedFile("data/lisbon/tiles.bin"), .data = @embedFile("data/lisbon/map.bin") },
+});
 const stride = 18;
-var tiles: [directory.len / stride]Tile = @splat(.{});
+const max_tiles = blk: {
+    var count: usize = 0;
+    for (meshes.values) |mesh| {
+        if (mesh.directory.len % stride != 0) @compileError("Incomplete tile directory");
+        count = @max(count, mesh.directory.len / stride);
+    }
+    break :blk count;
+};
+var current: ?Map = null;
+var tile_buffer: [max_tiles]Tile = undefined;
 var shader: ?r.Shader = null;
 var scale_location: i32 = undefined;
 
@@ -54,7 +68,7 @@ fn readBatch(stream: *zlib.z_stream, bytes: []u8) void {
     stream.next_out = bytes.ptr;
     stream.avail_out = @intCast(bytes.len);
     const rc = zlib.inflate(stream, zlib.Z_NO_FLUSH);
-    if ((rc != zlib.Z_OK and rc != zlib.Z_STREAM_END) or stream.avail_out != 0) @panic("Invalid London data");
+    if ((rc != zlib.Z_OK and rc != zlib.Z_STREAM_END) or stream.avail_out != 0) @panic("Invalid city data");
 }
 
 const gl = @cImport(@cInclude("OpenGL/gl3.h"));
@@ -62,18 +76,19 @@ var vao: u32 = 0;
 var vbo: u32 = 0;
 var ibo: u32 = 0;
 
-fn load() void {
-    const data = @embedFile("data/london.bin");
+fn load(mesh: Mesh, tiles: []Tile) void {
+    const directory = mesh.directory;
+    const data = mesh.data;
     var stream = std.mem.zeroes(zlib.z_stream);
     stream.next_in = @constCast(data.ptr);
-    stream.avail_in = data.len;
-    if (zlib.inflateInit_(&stream, zlib.ZLIB_VERSION, @sizeOf(zlib.z_stream)) != zlib.Z_OK) @panic("London decompression failed");
+    stream.avail_in = @intCast(data.len);
+    if (zlib.inflateInit_(&stream, zlib.ZLIB_VERSION, @sizeOf(zlib.z_stream)) != zlib.Z_OK) @panic("City decompression failed");
     defer _ = zlib.inflateEnd(&stream);
     // Each batch has at most 65,536 vertices addressed by u16 indices.
-    const deltas = std.heap.page_allocator.alloc([7]u8, 65536) catch @panic("London deltas");
+    const deltas = std.heap.page_allocator.alloc([7]u8, 65536) catch @panic("City deltas");
     defer std.heap.page_allocator.free(deltas);
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
-    if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid London shader");
+    if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid city shader");
     scale_location = r.rlGetLocationUniform(shader.?.id, "metresPerPixel");
     // Decode directly into a single mapped pair. Each tile retains its own
     // 16-bit index space, based at its first vertex in the shared buffer.
@@ -85,24 +100,25 @@ fn load() void {
         element_count += std.mem.readInt(u32, row[4..8], .little);
     }
     vao = r.rlLoadVertexArray();
-    if (vao == 0 or !r.rlEnableVertexArray(vao)) @panic("London requires vertex arrays");
+    if (vao == 0 or !r.rlEnableVertexArray(vao)) @panic("City requires vertex arrays");
     vbo = r.rlLoadVertexBuffer(null, @intCast(vertex_count * 8), false);
     r.rlSetVertexAttribute(0, 4, gl.GL_SHORT, false, 8, 0);
     r.rlEnableVertexAttribute(0);
     ibo = r.rlLoadVertexBufferElement(null, @intCast(element_count * 2), false);
-    if (vbo == 0 or ibo == 0) @panic("London buffer allocation failed");
-    const vertex_data = gl.glMapBuffer(gl.GL_ARRAY_BUFFER, gl.GL_WRITE_ONLY) orelse @panic("London vertex mapping");
+    if (vbo == 0 or ibo == 0) @panic("City buffer allocation failed");
+    const vertex_data = gl.glMapBuffer(gl.GL_ARRAY_BUFFER, gl.GL_WRITE_ONLY) orelse @panic("City vertex mapping");
     // Index deltas are read back for the in-place prefix sum.
-    const index_data = gl.glMapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, gl.GL_READ_WRITE) orelse @panic("London index mapping");
+    const index_data = gl.glMapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, gl.GL_READ_WRITE) orelse @panic("City index mapping");
     const vertex_buffer: [*][4]i16 = @ptrCast(@alignCast(vertex_data));
     const index_buffer: [*]u16 = @ptrCast(@alignCast(index_data));
     var first_vertex: usize = 0;
     var first_index: usize = 0;
-    for (&tiles, 0..) |*tile, i| {
+    for (tiles, 0..) |*tile, i| {
+        tile.* = .{};
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
         if (count == 0) continue;
-        if (count > deltas.len) @panic("London vertex limit exceeded");
+        if (count > deltas.len) @panic("City vertex limit exceeded");
         const index_count = std.mem.readInt(u32, row[4..8], .little);
         var bounds: [5]f32 = undefined;
         for (&bounds, 0..) |*f, j| f.* = @as(f32, @floatFromInt(std.mem.readInt(i16, row[8 + j * 2 ..][0..2], .little))) / 100;
@@ -134,12 +150,12 @@ fn load() void {
         first_vertex += count;
         first_index += index_count;
     }
-    if (gl.glUnmapBuffer(gl.GL_ARRAY_BUFFER) == 0 or gl.glUnmapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER) == 0) @panic("Invalid London buffers");
+    if (gl.glUnmapBuffer(gl.GL_ARRAY_BUFFER) == 0 or gl.glUnmapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER) == 0) @panic("Invalid city buffers");
     r.rlDisableVertexArray();
     r.rlDisableVertexBuffer();
     stream.next_out = &deltas[0][0];
     stream.avail_out = 1;
-    if (zlib.inflate(&stream, zlib.Z_FINISH) != zlib.Z_STREAM_END or stream.avail_out == 0 or stream.avail_in != 0) @panic("Invalid London data length");
+    if (zlib.inflate(&stream, zlib.Z_FINISH) != zlib.Z_STREAM_END or stream.avail_out == 0 or stream.avail_in != 0) @panic("Invalid city data length");
 }
 pub fn deinit() void {
     if (vao != 0) {
@@ -150,20 +166,28 @@ pub fn deinit() void {
     }
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
+    current = null;
 }
-pub fn draw(depots: []const @import("sim.zig").Point, view: View, metres_per_pixel: f32) void {
-    if (shader == null) load();
+pub fn draw(map: Map, depots: []const @import("sim.zig").Point, view: View, metres_per_pixel: f32) void {
+    const mesh = meshes.get(map);
+    const tiles = tile_buffer[0 .. mesh.directory.len / stride];
+    // Keep one map resident. London scenarios share the same GPU buffers.
+    if (map != current) {
+        deinit();
+        load(mesh, tiles);
+        current = map;
+    }
     const program = shader.?;
     r.rlEnableShader(program.id);
     r.rlSetUniform(scale_location, &metres_per_pixel, r.RL_SHADER_UNIFORM_FLOAT, 1);
     const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
     r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
     // Preserve the original tile order for depth ties.
-    var counts: [tiles.len]i32 = undefined;
-    var offsets: [tiles.len]?*const anyopaque = undefined;
-    var bases: [tiles.len]i32 = undefined;
+    var counts: [max_tiles]i32 = undefined;
+    var offsets: [max_tiles]?*const anyopaque = undefined;
+    var bases: [max_tiles]i32 = undefined;
     var n: usize = 0;
-    for (&tiles) |*tile| {
+    for (tiles) |*tile| {
         if (tile.index_count == 0 or !tile.visible(view)) continue;
         counts[n] = tile.index_count;
         offsets[n] = @ptrFromInt(tile.index_offset);

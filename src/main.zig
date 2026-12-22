@@ -99,6 +99,7 @@ fn drawZone(points: []const sim.Point, exercise: bool) void {
 
 const metro = @import("metro.zig");
 fn drawZones(comptime Model: type, closed: bool) void {
+    if (Model.kind == .lisbon) return;
     // Test against the opaque city without letting translucent walls
     // write depth and hide each other. Flush before changing GPU state.
     r.rlDrawRenderBatchActive();
@@ -241,7 +242,7 @@ const detail = @import("orbit.zig").detail;
 fn vec(a: @Vector(3, f32)) r.Vector3 {
     return .{ .x = a[0], .y = a[1], .z = a[2] };
 }
-fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Camera3D {
+fn mapCamera(map: city.Map, view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Camera3D {
     const width = viewport.width;
     const height = viewport.height;
     const base = @max(58 / width, 37 / height);
@@ -268,7 +269,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Cam
         .{ .pivot = .{ -10.11, 0.45, 10.34 }, .yaw = 1.0, .elevation = 17, .zoom = 16 },
         .{ .pivot = .{ 22.27, 0.14, 4.76 }, .yaw = 0.505, .elevation = 26, .zoom = 11.0 },
     };
-    for (views, 0..) |preset, i| if (r.IsKeyPressed(r.KEY_ONE + @as(i32, @intCast(i)))) {
+    if (map == .london) for (views, 0..) |preset, i| if (r.IsKeyPressed(r.KEY_ONE + @as(i32, @intCast(i)))) {
         view.* = preset;
     };
     const scale = base / view.zoom;
@@ -313,13 +314,28 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
         const n: i32 = @intCast(i);
         rect(x + n * 5, 21 - n * 3, 3, 5 + n * 3, ui.gold);
     }
-    label(x + 22, 14, 13, ui.gold, if (!hover) "LONDON DISPATCH" else if (left == 0) "DOCK RIGHT   /   D" else "DOCK LEFT   /   D");
-    label(x, 33, 26, ui.white, if (Model.thesis) "Small London" else if (Model.metro) "Metro London" else "Fleet stress test");
+    const dispatch = if (Model.kind == .lisbon) "LISBON DISPATCH" else "LONDON DISPATCH";
+    label(x + 22, 14, 13, ui.gold, if (!hover) dispatch else if (left == 0) "DOCK RIGHT   /   D" else "DOCK LEFT   /   D");
+    label(x, 33, 26, ui.white, switch (Model.kind) {
+        .thesis => "Small London",
+        .stress => "Fleet stress test",
+        .metro => "Metro London",
+        .lisbon => "Metro Lisbon",
+    });
     if (saved) {
         label(x, 90, 13, ui.blue, "RECORDED RUN   /   READ ONLY");
-    } else for ([_][:0]const u8{ "Thesis", "3,000", "6,000" }, 0..) |name, i| {
-        const kind: sim.Kind = @enumFromInt(i);
-        if (button(x + @as(i32, @intCast(i)) * col, 80, col - 7, name, Model.kind == kind) and Model.kind != kind) return kind;
+    } else {
+        const choices = std.EnumArray(sim.Kind, [:0]const u8).init(.{
+            .thesis = "Thesis",
+            .stress = "3,000",
+            .metro = "6,000",
+            .lisbon = "Lisbon",
+        });
+        const tab = @divTrunc(inner + 4, @as(i32, choices.values.len));
+        for (choices.values, 0..) |name, i| {
+            const kind: sim.Kind = @enumFromInt(i);
+            if (button(x + @as(i32, @intCast(i)) * tab, 80, tab - 4, name, Model.kind == kind) and Model.kind != kind) return kind;
+        }
     }
 
     const rows = @import("metrics.zig").samples(s);
@@ -329,6 +345,7 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
     } else label(x, 138, 13, ui.muted, "AIRBORNE BY HUB");
     number(x + inner - 100, 134, 19, ui.mint, "{d:.0}/{d}", .{ network[1], s.drones.len });
     const start = page.* * 5;
+    const bar_left: i32 = if (Model.kind == .lisbon) 146 else 126;
     for (Model.names[start..][0..@min(5, Model.hubs)], start..) |name, i| {
         const y = 170 + @as(i32, @intCast(i - start)) * 25;
         if (Model.metro) {
@@ -336,11 +353,11 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page:
             label(x + 22, y, 13, ui.white, name);
         } else label(x, y, 14, ui.white, name);
         const airborne: i32 = @intFromFloat(rows[i + 1][1]);
-        const capacity: i32 = s.drones.len / Model.hubs;
-        const bar = inner - 166;
-        rect(x + 126, y + 4, bar, 7, ui.line);
-        rect(x + 126, y + 4, @divTrunc(airborne * bar, capacity), 7, ui.mint);
-        for (1..10) |j| rect(x + 125 + @divTrunc(@as(i32, @intCast(j)) * bar, 10), y + 4, 1, 7, ui.panel);
+        const capacity: i32 = @intCast(Model.fleetAt(i));
+        const bar = inner - bar_left - 40;
+        rect(x + bar_left, y + 4, bar, 7, ui.line);
+        rect(x + bar_left, y + 4, @divTrunc(airborne * bar, capacity), 7, ui.mint);
+        for (1..10) |j| rect(x + bar_left - 1 + @divTrunc(@as(i32, @intCast(j)) * bar, 10), y + 4, 1, 7, ui.panel);
         number(x + inner - 32, y, 15, ui.white, "{d}", .{airborne});
     }
     if (Model.thesis) {
@@ -427,7 +444,7 @@ pub fn main(init: std.process.Init) !void {
     } else null;
     defer if (source) |file| file.close();
     r.SetConfigFlags(r.FLAG_MSAA_4X_HINT | r.FLAG_WINDOW_RESIZABLE);
-    r.InitWindow(1380, 860, "Airspace | London delivery simulator");
+    r.InitWindow(1380, 860, "Airspace | Drone delivery simulator");
     if (!r.IsWindowReady()) return error.WindowUnavailable;
     defer r.CloseWindow();
     defer city.deinit();
@@ -439,12 +456,11 @@ pub fn main(init: std.process.Init) !void {
     var panels = Panels{};
     var effects = true;
     while (true) selected = (switch (selected) {
-        .thesis => try viewer(sim.Thesis, source, init.arena.allocator(), &effects, &panels),
-        .stress => try viewer(sim.Fleet(3000), source, init.arena.allocator(), &effects, &panels),
-        .metro => try viewer(sim.Metro, source, init.arena.allocator(), &effects, &panels),
+        inline else => |kind| try viewer(kind.model(), source, init.arena.allocator(), &effects, &panels),
     }) orelse break;
 }
 fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator, effects: *bool, panels: *Panels) !?sim.Kind {
+    const map: city.Map = if (Model.kind == .lisbon) .lisbon else .london;
     const playback = if (source) |file| try replay.Playback(Model).init(file, arena) else null;
     const saved = playback != null;
     const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
@@ -465,7 +481,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     const live = &Store.realtime;
     var markers = @import("markers.zig").Batch(live.drones.len).init();
     defer markers.deinit();
-    live.* = Model.london();
+    live.* = Model.start();
     if (playback) |run| {
         t.state = live.*;
         try run.restore(t, 0);
@@ -563,7 +579,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 if (!saved) t.reset(settings);
                 target = 0;
             } else {
-                live.* = Model.london();
+                live.* = Model.start();
                 settings.apply(live);
                 charts.reset();
             }
@@ -626,11 +642,11 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             continue;
         }
         if (r.IsKeyPressed(r.KEY_H)) view = home;
-        const closed = Model.metro and metro.active(s.elapsed, 0);
+        const closed = Model.kind == .metro and metro.active(s.elapsed, 0);
         // Keep one pixel under each horizontal HUD edge to preserve framing.
         const map_height = layout.mapHeight();
         const viewport = r.Rectangle{ .x = @floatFromInt(x), .y = 65, .width = @floatFromInt(layout.map_width), .height = @floatFromInt(map_height) };
-        const cam = mapCamera(&view, viewport, dragging or panels.drag != .none, dt);
+        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none, dt);
         // A saved replay never uses the real-time clock. Advance that spare
         // model without touching the playhead, chart history or file decoder.
         const ready = heat != .off and !dragging and target == t.position() and
@@ -652,14 +668,16 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             .up = basis.up,
             .span = .{ cam.fovy * viewport.width / viewport.height, cam.fovy },
         };
-        const river = cam.fovy < 13 and scene.visible(.{ 24.04, 0.03, 4.99 }, .{ 11, 11 });
+        const river = map == .london and cam.fovy < 13 and scene.visible(.{ 24.04, 0.03, 4.99 }, .{ 11, 11 });
         const key = Key{ .metres_per_pixel = cam.fovy * 100 / viewport.height, .heat = heat, .window = if (ready) target else null, .cam = cam, .hidden = hide_overlays, .closed = closed, .river = if (river) s.elapsed else 0 };
         if (last == null or !std.meta.eql(last.?, key)) {
             r.BeginTextureMode(layer);
             r.ClearBackground(c(0x15152b));
             r.BeginMode3D(cam);
-            city.draw(s.depots[0..Model.hubs], scene, key.metres_per_pixel);
-            if (river) @import("thames.zig").draw(scene, s.elapsed) else @import("landmarks.zig").draw(scene, 0);
+            city.draw(map, s.depots[0..Model.hubs], scene, key.metres_per_pixel);
+            if (map == .london) {
+                if (river) @import("thames.zig").draw(scene, s.elapsed) else @import("landmarks.zig").draw(scene, 0);
+            }
             if (!hide_overlays) {
                 r.BeginShaderMode(shader);
                 if (heat == .off) drawZones(Model, closed) else if (ready) history.draw(heat);
@@ -702,7 +720,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             const progress = @as(i32, @intCast(t.position() * @as(usize, @intCast(width)) / end));
             const knob = track_start + @as(i32, @intCast(target * @as(usize, @intCast(width)) / end));
             rect(track_start, track_y - 2, width, 4, ui.line);
-            if (Model.metro) for (metro.windows) |window| {
+            if (Model.kind == .metro) for (metro.windows) |window| {
                 const duration: f32 = @floatFromInt(seconds);
                 if (window.start >= duration) continue;
                 const scale = @as(f32, @floatFromInt(width)) / duration;
@@ -727,25 +745,31 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         if (button(x + (if (simulated) @as(i32, 433) else 201), h - 50, 107, "Charts   G", false)) graphs = true;
         label(right - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
         if (hide_overlays) {
-            label(x + 22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
+            label(x + 22, 87, 15, white, if (map == .london) "M   Show flights     /     1 to 7   Landmarks" else "M   Show flights");
         } else if (heat != .off) {
             history.legend(x, heat, ready, target, end);
             if (ready) history.inspect(heat, view, viewport, cam.fovy, s.depots[0..Model.hubs], &Model.names);
         } else {
             compass(view, right - 43, 108);
-            ui.tile(x + 18, 83, if (s.transfers > 0) 538 else 443, 33, ui.base);
+            const avoiding_offset: i32 = if (map == .london) 364 else 254;
+            ui.tile(x + 18, 83, if (s.transfers > 0) 538 else avoiding_offset + 79, 33, ui.base);
             r.DrawPoly(.{ .x = @floatFromInt(x + 36), .y = 99 }, 3, 7, -30, c(gold));
             r.DrawPoly(.{ .x = @floatFromInt(x + 146), .y = 99 }, 3, 7, 150, c(ui.blue));
-            r.DrawPoly(.{ .x = @floatFromInt(x + 254), .y = 99 }, 4, 7, 45, c(permanent));
-            r.DrawRing(.{ .x = @floatFromInt(x + 364), .y = 99 }, 4, 6, 0, 360, 16, c(avoidance));
+            r.DrawRing(.{ .x = @floatFromInt(x + avoiding_offset), .y = 99 }, 4, 6, 0, 360, 16, c(avoidance));
             label(x + 49, 92, 15, white, "Outbound");
             label(x + 159, 92, 15, white, "Returning");
-            label(x + 267, 92, 15, white, "No fly zone");
-            if (Model.metro) {
+            if (map == .london) {
+                r.DrawPoly(.{ .x = @floatFromInt(x + 254), .y = 99 }, 4, 7, 45, c(permanent));
+                label(x + 267, 92, 15, white, "No fly zone");
+            } else {
+                ui.tile(x + 18, 120, 236, 28, ui.base);
+                label(x + 30, 126, 14, muted, "No flight restrictions modeled");
+            }
+            if (Model.kind == .metro) {
                 ui.tile(x + 18, 120, 301, 28, ui.base);
                 label(x + 30, 126, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
             }
-            label(x + 376, 92, 15, white, "Avoiding");
+            label(x + avoiding_offset + 12, 92, 15, white, "Avoiding");
             if (s.transfers > 0) label(x + 464, 92, 15, mint, "Shared");
         }
         if (!panels.hidden) {

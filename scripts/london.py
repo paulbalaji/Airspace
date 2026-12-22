@@ -21,7 +21,7 @@ def local(node):
     return ((node.lon + .11) * 69400, (51.51 - node.lat) * 111200)
 
 
-def extract(source):
+def extract(source, project):
     roads = {'primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified', 'motorway', 'pedestrian', 'living_street'}
     processor = (osmium.FileProcessor(source).with_areas()
                  .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA | osmium.osm.WAY))
@@ -56,14 +56,14 @@ def extract(source):
             ring = next(iter(obj.outer_rings()), None)
             if not ring:
                 continue
-        x, z = local(ring[0])
+        x, z = project(ring[0])
         if kind in ('building', 'part') and (abs(x-2000) > 9700 or abs(z) > 6200):
             continue
         if obj.is_way():
-            geom = LineString(list(map(local, ring)))
+            geom = LineString(list(map(project, ring)))
         else:
             geom = shapely.MultiPolygon([
-                Polygon(list(map(local, outer)), [list(map(local, inner)) for inner in obj.inner_rings(outer)])
+                Polygon(list(map(project, outer)), [list(map(project, inner)) for inner in obj.inner_rings(outer)])
                 for outer in obj.outer_rings()])
         if geom.intersects(BOUNDS):
             yield kind, obj.id, dict(tags), geom
@@ -114,17 +114,23 @@ def destinations(candidates):
     homes = sorted(set(candidates))
     random.Random(91).shuffle(homes)
     valid = [point for point in homes if not mask.covers(shapely.Point(point))]
-    assert len(valid) >= 1024
-    (OUT / 'metro.bin').write_bytes(b''.join(struct.pack('<hh', *point) for point in valid[:1024]))
+    return valid[:1024]
 
 
-def build(features):
+def write_destinations(path, points):
+    if len(points) != 1024:
+        raise ValueError('Need 1,024 delivery targets')
+    path.write_bytes(b''.join(struct.pack('<hh', *point) for point in points))
+
+
+def build(features, *, london):
     tiles = [bytearray() for _ in range(18 * 11)]
     pack = struct.Struct('<hhhB').pack
     addresses = []
     buildings, parts, courtyards = 0, 0, 0
     features = list(features)
-    landmark_mask = shapely.union_all([geom for _, i, _, geom in features if i in LANDMARKS])
+    landmarks = LANDMARKS if london else set()
+    landmark_mask = shapely.union_all([geom for _, i, _, geom in features if i in landmarks])
     shapely.prepare(landmark_mask)
     # Only trim a shell where a mapped part starts on the ground.
     bases = [geom for kind, i, tags, geom in features if kind == 'part' and
@@ -134,12 +140,12 @@ def build(features):
     tree = shapely.STRtree(bases)
     for kind, ident, tags, geom in features:
         # Tower Bridge's two moving leaves replace the fixed deck and road.
-        if (kind == 'part' and ident in (1868113688, 1868113690)) or (
-                kind == 'bridge' and ident in (97440715, 153173958)):
+        if london and ((kind == 'part' and ident in (1868113688, 1868113690)) or (
+                kind == 'bridge' and ident in (97440715, 153173958))):
             continue
         low = 0
         if kind in ('building', 'part'):
-            if ident in LANDMARKS or geom.area < (12 if kind == 'part' else 70):
+            if ident in landmarks or geom.area < (12 if kind == 'part' else 70):
                 continue
             if tags.get('location') == 'underground' or tags.get('building') == 'construction':
                 continue
@@ -154,7 +160,7 @@ def build(features):
                     continue
                 parts += 1
             else:
-                if geom.area >= 95 and 'addr:housenumber' in tags and 'addr:street' in tags:
+                if london and geom.area >= 95 and 'addr:housenumber' in tags and 'addr:street' in tags:
                     pt = geom.representative_point()
                     x, z = round(pt.x), round(pt.y)
                     if -5500 <= x <= 9500 and abs(z) <= 4400:
@@ -204,12 +210,11 @@ def build(features):
             for index in reversed(indices):
                 vertices.extend(pack(*points[index], h, tint))
 
-    destinations(addresses)
     print(buildings, 'buildings,', parts, 'parts,', courtyards, 'holes', flush=True)
-    write_tiles(tiles)
+    return tiles, addresses
 
 
-def write_tiles(tiles):
+def write_tiles(tiles, path):
     meta, data = bytearray(), bytearray()
 
     def append(records):
@@ -234,10 +239,13 @@ def write_tiles(tiles):
         data.extend(np.diff(indices, prepend=np.uint16(0)).tobytes())
 
     for tile in tiles:
-        append(np.frombuffer(tile, dtype='V7'))
-    (OUT / 'tiles.bin').write_bytes(meta)
-    (OUT / 'london.bin').write_bytes(zlib.compress(data, 6))
+        if tile:
+            append(np.frombuffer(tile, dtype='V7'))
+    path.with_name('tiles.bin').write_bytes(meta)
+    path.write_bytes(zlib.compress(data, 6))
 
 
 if __name__ == '__main__':
-    build(extract(sys.argv[1]))
+    tiles, addresses = build(extract(sys.argv[1], local), london=True)
+    write_destinations(OUT / 'metro.bin', destinations(addresses))
+    write_tiles(tiles, OUT / 'london.bin')

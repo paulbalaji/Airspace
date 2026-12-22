@@ -51,30 +51,36 @@ pub fn run(viewer: anytype) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    try expect(try viewer(sim.Thesis, null, alloc, &effects, &panels) == null);
-    try expect(frame == frames and checks == frames - 1);
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const model = try alloc.create(sim.Metro);
-    model.* = sim.Metro.london();
-    try replay.record(io, alloc, tmp.dir, "test.airspace", 1, model);
-    const file = try replay.Source.open(io, tmp.dir, "test.airspace");
-    defer file.close();
-    saved = true;
-    frame = 0;
-    checks = 0;
-    panels = .{};
-    try expect(try viewer(sim.Metro, file, alloc, &effects, &panels) == null);
-    try expect(frame == frames and checks == frames - 1);
+    // Switch from London to Lisbon and back without recreating the context.
+    inline for (.{ sim.Thesis, sim.Lisbon, sim.Metro, sim.Lisbon }, 0..) |Model, i| {
+        saved = i >= 2;
+        lisbon = Model.kind == .lisbon;
+        frame = 0;
+        checks = 0;
+        panels = .{};
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const source: ?replay.Source = if (i >= 2) blk: {
+            const model = try alloc.create(Model);
+            model.* = Model.start();
+            try replay.record(io, alloc, tmp.dir, "test.airspace", 1, model);
+            break :blk try replay.Source.open(io, tmp.dir, "test.airspace");
+        } else null;
+        defer if (source) |file| file.close();
+        const choice = try viewer(Model, source, alloc, &effects, &panels);
+        const expected: ?sim.Kind = if (saved) null else if (Model.thesis) .lisbon else .metro;
+        try std.testing.expectEqual(expected, choice);
+        try expect(frame == frames + @intFromBool(!saved) and checks == frames - 1);
+    }
     try expect(gl.glGetError() == gl.GL_NO_ERROR);
 }
 
 // Only the smoke test links these replacements for window and input functions.
 // The same raylib renderer draws both the map cache and the final frame.
-const frames = 17;
+const frames: usize = 17;
 var target: r.RenderTexture2D = .{};
 var saved = false;
+var lisbon = false;
 var frame: usize = 0;
 var checks: usize = 0; // The full-screen chart bypasses map drawing for one frame.
 var key: c_int = 0;
@@ -117,7 +123,7 @@ export fn EndDrawing() void {
 }
 
 export fn WindowShouldClose() bool {
-    if (frame >= frames) return true;
+    if (frame >= frames + @intFromBool(!saved)) return true;
     if (frame == 0 or frame == 10) {
         if (target.id != 0) {
             r.rlDisableFramebuffer();
@@ -136,12 +142,19 @@ export fn WindowShouldClose() bool {
         1 => if (saved) {
             key = r.KEY_B;
         },
+        2 => if (lisbon) {
+            click(857, 145); // Second page includes Portuguese accents and the longest area name.
+        },
+        3 => if (lisbon) {
+            key = r.KEY_FIVE;
+        }, // London camera presets must be inactive.
         9 => click(1015, 30), // dock on the left
         11 => click(380, GetScreenHeight() - 170), // open the chart strip
         13 => key = r.KEY_G,
         14 => click(500, 30), // real time, unavailable during replay
         15 => click(610, 30), // simulated
         16 => key = r.KEY_D,
+        17 => click(if (lisbon) 1810 else 1870, 94), // London Metro or Lisbon
         else => {},
     }
     return false;
@@ -167,7 +180,8 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, gr
     try expect(texture.height == layout.mapHeight() * scale);
     try expect(simulated == (saved or frame != 14));
     try expect(graphs == (frame == 11));
-    try std.testing.expectEqual(if (saved) @as(usize, 40) else 4800, t.position());
+    const tick: usize = if (saved) 40 else if (lisbon) 600 else 4800;
+    try std.testing.expectEqual(tick, t.position());
     const totals = metrics.summary(&t.state, null);
     if (frame == 0) {
         try expect(totals[1] > 0);
@@ -185,14 +199,19 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, gr
     r.ImageFlipVertical(&img);
     // Reject an empty or transparent map even when the HUD still renders.
     var lit: usize = 0;
+    var water: usize = 0;
     for (1..17) |row| for (1..17) |col| {
         const px = layout.map_x + @divTrunc(layout.map_width * @as(i32, @intCast(col)), 17);
         const py = 65 + @divTrunc(layout.mapHeight() * @as(i32, @intCast(row)), 17);
         const pixel = r.GetImageColor(img, px, py);
         if (pixel.a != 0 and pixel.b > 50) lit += 1;
+        if (pixel.r < 75 and pixel.g > 100 and pixel.b > 120) water += 1;
     };
     try expect(lit > 32);
+    // At the Metro zoom, Lisbon's estuary is much wider than the Thames.
+    // This also catches a stale map after switching back into a London replay.
+    if (lisbon or saved) try expect((water > 35) == lisbon);
     var buf: [80]u8 = undefined;
-    const path = try std.fmt.bufPrintZ(&buf, "zig-out/viewer/{s}-{s}.png", .{ if (saved) "replay" else "live", if (frame == 8) "right" else "left" });
+    const path = try std.fmt.bufPrintZ(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ if (lisbon) "lisbon-" else "", if (saved) "replay" else "live", if (frame == 8) "right" else "left" });
     try expect(r.ExportImage(img, path.ptr));
 }

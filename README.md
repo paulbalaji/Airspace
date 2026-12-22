@@ -1,6 +1,6 @@
 # Airspace
 
-A native Zig simulator for drone delivery networks. Watch a fleet cross London, change how orders are dispatched, and compare the results with the original [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339).
+A native Zig simulator for drone delivery networks. Watch a fleet cross London or [Lisbon](#metro-lisbon), change how orders are dispatched, and compare the results with the original [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339).
 
 ![Rain sweeps across Tower Bridge as it lifts for a sailing barge. An Uber Boat passes HMS Belfast and delivery drones pulse cyan as they steer apart.](docs/thames.gif)
 
@@ -8,7 +8,7 @@ Select **3,000**, press **7** and click **Wind** twice for the storm. The bridge
 
 ## Run locally
 
-Tested on Apple Silicon with Zig 0.16.0 and raylib 6.2. The map and historical results work offline.
+Tested on Apple Silicon with Zig 0.16.0 and raylib 6.2. The maps and historical results work offline.
 
 ```sh
 brew install raylib
@@ -26,11 +26,11 @@ zig build bench -Doptimize=ReleaseFast
 zig build sharing -Doptimize=ReleaseFast > sharing.csv
 ```
 
-On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=ReleaseFast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and a temporary Metro replay heatmap at 1050 × 730 and 1920 × 1080. Inspect the four PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
+On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=ReleaseFast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
 
 ## Run paired Metro experiments
 
-Compare all six dispatch policies on the same orders. This example runs 432 simulations of 6,000 drones each.
+Compare all six dispatch policies on the same Metro London orders. This example runs 432 simulations of 6,000 drones each.
 
 ```sh
 zig build sweep -Doptimize=ReleaseFast -- 10 12 600,3000,6000 calm,storm > study.csv
@@ -142,11 +142,11 @@ zig build record -Doptimize=ReleaseFast -- metro 1440 day.airspace fcfs 6000
 zig build run -Doptimize=ReleaseFast -- --replay day.airspace
 ```
 
-Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`), orders per minute (0 to 7,500) and wind (`calm`, `breeze` or `storm`). Defaults are FCFS, the scenario's usual demand and calm wind. Thesis runs always use calm wind. The recorder leaves existing files untouched.
+Choose `thesis`, `stress`, `metro` (London) or `lisbon`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`), orders per minute (0 to 7,500) and wind (`calm`, `breeze` or `storm`). Defaults are FCFS, the scenario's usual demand and calm wind. Thesis runs always use calm wind. The recorder leaves existing files untouched.
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
-The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 53 seconds and wrote 136 MiB on a 15-core M5 Pro. Version 3 stores cumulative depot statistics in double precision. Chart samples remain single precision. The viewer also reads versions 1 and 2, which retain their original rounding. Older viewers cannot open new files.
+The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 53 seconds and wrote 136 MiB on a 15-core M5 Pro. London recordings use version 3. The viewer also reads versions 1 and 2 with their original rounding. Lisbon recordings use version 4 and include a fingerprint of the map, stops and depot allocations. The viewer rejects a mismatched city or fingerprint. Both current formats use double precision for cumulative depot statistics and single precision for chart samples.
 
 ## Compare alternate futures
 
@@ -170,7 +170,7 @@ Export five minutes from noon using the same start tick and duration as `branch`
 zig build heatmap -Doptimize=ReleaseFast -- day.airspace 172800 1200 > cells.csv
 ```
 
-Each row gives the centre of a nonempty 100 m square in [London map coordinates](src/data/README.md). Every 250 ms after the start through the last tick, each airborne drone contributes 0.25 drone-seconds to its cell and each queued order contributes 0.25 order-seconds at its depot. Divide by the window length in seconds for mean occupancy. Avoidance counts each pulse once where it starts. A pulse can signal a turn or altitude change and does not establish a separation breach.
+Each row gives the centre of a nonempty 100 m square in [local map coordinates](src/data/README.md). Every 250 ms after the start through the last tick, each airborne drone contributes 0.25 drone-seconds to its cell and each queued order contributes 0.25 order-seconds at its depot. Divide by the window length in seconds for mean occupancy. Avoidance counts each pulse once where it starts. A pulse can signal a turn or altitude change and does not establish a separation breach.
 
 ## Check flight separation on Apple Silicon
 
@@ -182,13 +182,14 @@ The default `auto` mode checks sparse ticks on the CPU. Starting at 128 airborne
 zig build audit -Doptimize=ReleaseFast -- auto thesis
 zig build audit -Doptimize=ReleaseFast -- metal stress
 zig build audit -Doptimize=ReleaseFast -- cpu metro
+zig build audit -Doptimize=ReleaseFast -- auto lisbon
 ```
 
 ## Explore the network
 
 ![Two university hubs dispatch drones around five restricted areas in central London. Live network totals run along the bottom.](docs/preview.png)
 
-**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. Both larger fleets run for 15 minutes in simulated mode.
+**Simulated** opens 20 minutes into the two-controller run. Drag the timeline to pause and inspect any instant, then press **Space** to continue. The first jump ahead computes the intervening flights. The track fills as the simulation catches up. Earlier positions use 30-second checkpoints, including random state, queues, batteries and settings. Changing a control after rewinding replaces the future from that tick onward. The thesis timeline spans 359 minutes. The larger fleets run for 15 minutes in simulated mode.
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
@@ -198,7 +199,7 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 | W | Toggle weather effects in the 3,000 and 6,000 drone views |
 | B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |
-| 7 | Frame HMS Belfast, Tower Bridge and the river traffic |
+| 7 | Frame HMS Belfast, Tower Bridge and the river traffic in London |
 | Left drag, scroll | Pan, zoom toward the pointer |
 | Right drag or Shift + left drag | Rotate horizontally and tilt vertically from 6° to overhead |
 | Hover over an aircraft | Inspect its route, payload, charge and altitude |
@@ -285,7 +286,7 @@ Split delivered the most orders with sharing. Rate earned the most profit, but s
 
 ## Collision avoidance
 
-All three scenarios use [artificial potential fields](docs/model.md#reactive-avoidance). Each aircraft steers toward its next waypoint and away from nearby aircraft and restricted areas. An altitude check handles remaining conflicts. Cyan rings expand for 1.5 simulated seconds after a substantial steering correction or an avoidance climb or descent. Pause and step with **Shift + Left** or **Shift + Right** to inspect a pass.
+All four scenarios use [artificial potential fields](docs/model.md#reactive-avoidance). Each aircraft steers toward its next waypoint and away from nearby aircraft and restricted areas. An altitude check handles remaining conflicts. Cyan rings expand for 1.5 simulated seconds after a substantial steering correction or an avoidance climb or descent. Pause and step with **Shift + Left** or **Shift + Right** to inspect a pass.
 
 ## Metro London
 
@@ -294,6 +295,23 @@ Select **6,000** for 20 depots and 1,024 mapped destinations. Hover over numbere
 Nine fixed restriction polygons use published boundaries and simplified approximations. Two fictional exercises close the amber zones from 02:00 to 05:00 and 09:00 to 12:00. Scrub across an amber interval to see them appear and expire. Dispatchers anticipate closures on outbound and return legs. [Sources, assumptions and routing details](docs/restrictions.md).
 
 ![Metro London with temporary closures in amber and permanent simulation restrictions in rose](docs/metro.png)
+
+## Metro Lisbon
+
+Select **Lisbon** to fly 6,000 drones between 20 depots and 1,024 delivery stops. Use **Next 5 hubs** to compare activity across the city. The bars show the share of each depot’s own fleet in flight.
+
+![Lisbon delivery flights around the Tagus estuary with network charts and depot activity](docs/lisbon.png)
+
+The [importer](scripts/depots.py) chooses 20 of 202 mapped industrial and logistics sites. It minimises the sum of squared distances to the nearest depot by adding sites one at a time, then trying replacements. Each address has the same chance of an order. A longer trip occupies an aircraft and its charger for longer, so each depot’s share of the 6,000 drones and 1,000 pads follows the total distance to its assigned stops.
+
+These are hypothetical sites named for nearby places. Lisbon uses direct routes with wind, collision avoidance and charging. It has no local flight restrictions modelled. London’s landmark camera keys and scheduled closures stay in London. See [map sources and assumptions](src/data/README.md).
+
+Record and replay a storm over Lisbon with the same controls as London. The `branch`, `heatmap` and `audit` commands also support Lisbon. Policy sweeps still use Metro London.
+
+```sh
+zig build record -Doptimize=ReleaseFast -- lisbon 15 lisbon.airspace rate 3000 storm
+zig build run -Doptimize=ReleaseFast -- --replay lisbon.airspace
+```
 
 ## Stress test
 
@@ -316,4 +334,4 @@ On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 768
 
 The dissertation built on the [AATC group project](https://github.com/samuknet/aatc-visualiser) by Sam Wood, Jan Matas, Galina Peycheva, Andrea Janoscikova, David Cattle and Paul Balaji. Its flight paths and shaded exclusion volumes inspired this viewer.
 
-Code is [MIT licensed](LICENSE). London geography © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under ODbL 1.0. See [data sources and regeneration](src/data/README.md). This is a research simulator. The airspace model is incomplete and unsuitable for navigation.
+Code is [MIT licensed](LICENSE). London and Lisbon geography © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under ODbL 1.0. See [data sources and regeneration](src/data/README.md). This is a research simulator. The airspace model is incomplete and unsuitable for navigation.

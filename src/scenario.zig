@@ -39,7 +39,10 @@ pub const metro_names = [_][:0]const u8{
     "Bow",          "Greenwich",   "Stratford",      "East Greenwich",
 };
 pub fn metroAddresses() [1024]Point {
-    const bytes = @embedFile("data/metro.bin");
+    return decodeAddresses(@embedFile("data/metro.bin"));
+}
+
+pub fn decodeAddresses(bytes: *const [4096]u8) [1024]Point {
     var points: [1024]Point = undefined;
     for (&points, 0..) |*a, i| a.* = p(@floatFromInt(std.mem.readInt(i16, bytes[i * 4 ..][0..2], .little)), @floatFromInt(std.mem.readInt(i16, bytes[i * 4 + 2 ..][0..2], .little)));
     return points;

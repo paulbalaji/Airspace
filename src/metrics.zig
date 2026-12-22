@@ -76,7 +76,7 @@ fn values(sum: sim.Stats, queued: usize, flying: usize) Summary {
 
 test "headless profit retains amounts below chart resolution" {
     const std = @import("std");
-    var s = sim.Thesis.london();
+    var s = sim.Thesis.start();
     s.stats[0].revenue = 1_000_000;
     s.stats[1].revenue = 0.01;
     try std.testing.expectEqual(@as(f64, 1_000_000.01), summary(&s, null)[2]);

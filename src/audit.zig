@@ -86,7 +86,7 @@ fn run(comptime Model: type, mode: Mode) !void {
         var state: Model = undefined;
     };
     const s = &Store.state;
-    s.* = Model.london();
+    s.* = Model.start();
     var cpu_frame: Frame = undefined;
     const use_metal = mode == .metal or (mode == .auto and s.drones.len >= crossover);
     const gpu = use_metal and auditInit(@embedFile("audit.metal"), @sizeOf(Frames), batch * @sizeOf(u32));
@@ -142,8 +142,6 @@ pub fn main(init: std.process.Init) !void {
     const kind = std.meta.stringToEnum(sim.Kind, args.next() orelse "metro") orelse return error.InvalidScenario;
     if (args.next() != null) return error.UnexpectedArgument;
     switch (kind) {
-        .thesis => try run(sim.Thesis, mode),
-        .stress => try run(sim.Fleet(3000), mode),
-        .metro => try run(sim.Metro, mode),
+        inline else => |k| try run(k.model(), mode),
     }
 }
