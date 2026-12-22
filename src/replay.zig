@@ -140,12 +140,13 @@ pub fn block(w: *Io.Writer, len: usize, payload: []const u8, hash: u64) !void {
     try w.writeAll(payload);
 }
 
-fn checkNew(io: Io, dir: Io.Dir, path: []const u8) !void {
+pub fn createNew(io: Io, dir: Io.Dir, path: []const u8) !Io.File.Atomic {
     // Fail early on a reused filename. Atomic.link also guards races at publish time.
     if (dir.access(io, path, .{})) |_| return error.PathAlreadyExists else |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
     }
+    return dir.createFileAtomic(io, path, .{});
 }
 
 pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
@@ -156,8 +157,7 @@ pub fn recordIndexed(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []cons
     if (minutes < 2 or minutes > max_minutes) return error.InvalidDuration;
     const name = try std.fmt.allocPrint(alloc, "{s}.heatmap", .{path});
     defer alloc.free(name);
-    try checkNew(io, dir, name);
-    var out = try dir.createFileAtomic(io, name, .{});
+    var out = try createNew(io, dir, name);
     defer out.deinit(io);
     var buffer: [65536]u8 = undefined;
     var file = out.file.writer(io, &buffer);
@@ -170,7 +170,8 @@ pub fn recordIndexed(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []cons
 
 fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype, index: ?*heat.Builder) !void {
     if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
-    try checkNew(io, dir, path);
+    var out = try createNew(io, dir, path);
+    defer out.deinit(io);
     const Model = @TypeOf(s.*);
     const end = @as(usize, minutes) * ticks_per_minute;
     const samples = try alloc.alloc(row(Model), end / timeline.sample_ticks + 1);
@@ -180,8 +181,6 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
     var output = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Model));
     defer output.deinit();
     var window: [flate.max_window_len]u8 = undefined;
-    var out = try dir.createFileAtomic(io, path, .{});
-    defer out.deinit(io);
     var buffer: [65536]u8 = undefined;
     var file = out.file.writer(io, &buffer);
     const w = &file.interface;
@@ -211,7 +210,7 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
             if (index) |idx| {
                 // The completed grid belongs to the previous checkpoint.
                 const seed = heat.checksum(Model.kind, tick, bytes.len, hash, payload);
-                if (tick != 0) try idx.flush(&output, &window);
+                if (tick != 0) try heat.flushGrid(idx.writer, &idx.grid, idx.seed, &output, &window);
                 idx.seed = seed;
             }
         }
@@ -354,6 +353,14 @@ pub fn Playback(comptime Model: type) type {
             var reader = Io.Reader.fixed(bytes);
             try checkpoint(&reader, s, self.source.version);
             if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+        }
+
+        // Valid only for the most recent decode, before scratch is reused.
+        // Block.load keeps compressed input after the decoded bytes.
+        pub fn restoredPayload(self: Self, index: usize) []const u8 {
+            const b = self.blocks[index];
+            const start = if (b.stored < b.len) b.len else 0;
+            return self.scratch[start..][0..b.stored];
         }
 
         // A one-off branch has no need for the viewer's rewind storage.
@@ -582,6 +589,7 @@ test "versions 1 and 2 widen checkpoint statistics and preserve chart samples" {
         const run = try Playback(sim.Thesis).init(source, alloc);
         var restored: sim.Thesis = undefined;
         try run.restoreAt(&restored, 0);
+        try std.testing.expectEqualSlices(u8, state.written(), run.restoredPayload(0));
         try std.testing.expectEqual(s.policy, restored.policy);
         try std.testing.expectEqualDeep(s.stats, restored.stats);
         try std.testing.expectEqualSlices(row(sim.Thesis), &rows, run.samples);

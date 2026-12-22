@@ -27,6 +27,9 @@ pub fn build(b: *std.Build) void {
     const heatmap = b.addRunArtifact(b.addExecutable(.{ .name = "heatmap", .root_module = b.createModule(.{ .root_source_file = b.path("src/heatmap.zig"), .target = target, .optimize = optimize }) }));
     heatmap.addPassthruArgs();
     b.step("heatmap", "Export airborne activity by map cell").dependOn(&heatmap.step);
+    const heatmap_index = b.addRunArtifact(b.addExecutable(.{ .name = "heatmap-index", .root_module = b.createModule(.{ .root_source_file = b.path("src/heat_index.zig"), .target = target, .optimize = optimize }) }));
+    heatmap_index.addPassthruArgs();
+    b.step("heatmap-index", "Index a saved recording for heatmaps").dependOn(&heatmap_index.step);
     const compare = b.addExecutable(.{ .name = "compare", .root_module = b.createModule(.{ .root_source_file = b.path("src/compare.zig"), .target = target, .optimize = optimize }) });
     b.step("compare", "Compare six schedulers at two demand levels").dependOn(&b.addRunArtifact(compare).step);
     const sharing = b.addExecutable(.{ .name = "sharing", .root_module = b.createModule(.{ .root_source_file = b.path("src/sharing.zig"), .target = target, .optimize = optimize }) });
