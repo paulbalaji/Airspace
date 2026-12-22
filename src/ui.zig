@@ -52,9 +52,40 @@ pub fn inside(x: i32, y: i32, w: i32, h: i32) bool {
     return r.GetMouseX() >= x and r.GetMouseX() < x + w and r.GetMouseY() >= y and r.GetMouseY() < y + h;
 }
 pub fn button(x: i32, y: i32, w: i32, s: [:0]const u8, on: bool) bool {
+    return iconButton(x, y, w, .none, s, on);
+}
+
+const Icon = enum { none, play, pause, route, chart, next };
+
+pub fn iconButton(x: i32, y: i32, w: i32, icon: Icon, s: [:0]const u8, on: bool) bool {
     const hover = inside(x, y, w, 34);
     tile(x, y, w, 34, if (on) mint else if (hover) 0x454365 else raised);
-    label(x + @divTrunc(w - textWidth(15, s), 2), y + 9, 15, if (on) base else white, s);
+    const ink: u32 = if (on) base else white;
+    const gap: i32 = if (icon == .none) 0 else 18;
+    const width = textWidth(15, s);
+    const start = x + @divTrunc(w - width - gap, 2);
+    const cy = y + 17;
+    const cx = start + 6;
+    label(if (icon == .next) start else start + gap, y + 9, 15, ink, s);
+    switch (icon) {
+        .none => {},
+        .next => chevron(start + width + 12, cy, false),
+        .play => r.DrawPoly(.{ .x = @floatFromInt(cx), .y = @floatFromInt(cy) }, 3, 7, 0, c(ink)),
+        .pause => {
+            rect(cx - 4, cy - 6, 3, 12, ink);
+            rect(cx + 1, cy - 6, 3, 12, ink);
+        },
+        .chart => {
+            rect(cx - 5, cy, 3, 6, ink);
+            rect(cx - 1, cy - 6, 3, 12, ink);
+            rect(cx + 3, cy - 3, 3, 9, ink);
+        },
+        .route => {
+            r.DrawLine(cx - 4, cy + 4, cx + 4, cy - 4, c(ink));
+            r.DrawCircle(cx - 4, cy + 4, 2.5, c(ink));
+            r.DrawCircle(cx + 4, cy - 4, 2.5, c(ink));
+        },
+    }
     return hover and r.IsMouseButtonPressed(0);
 }
 
@@ -62,4 +93,40 @@ pub fn init() void {
     title = font("/System/Library/Fonts/Supplemental/Arial Black.ttf", 26);
     bold = font("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 22);
     regular = font("/System/Library/Fonts/Supplemental/Arial.ttf", 22);
+}
+
+pub fn chevron(x: i32, y: i32, left: bool) void {
+    const dx: i32 = if (left) -3 else 3;
+    const tip = r.Vector2{ .x = @floatFromInt(x + dx), .y = @floatFromInt(y) };
+    for ([_]i32{ -5, 5 }) |dy| {
+        r.DrawLineEx(.{ .x = @floatFromInt(x - dx), .y = @floatFromInt(y + dy) }, tip, 2, c(white));
+    }
+}
+
+pub fn rightNumber(right: i32, y: i32, size: i32, tint: u32, comptime fmt: []const u8, args: anytype) void {
+    var buf: [100]u8 = undefined;
+    const s = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch unreachable;
+    label(right - textWidth(size, s), y, size, tint, s);
+}
+
+// A pitched roof and a loading bay. The dark keyline separates the badge
+// from traffic, including the cyan rings on aircraft avoiding each other.
+pub fn depotIcon(x: i32, y: i32, radius: i32, highlighted: bool) void {
+    const fill: u32 = if (highlighted) gold else base;
+    const ink: u32 = if (highlighted) base else mint;
+    const edge = radius + 2;
+    tile(x - edge, y - edge, 2 * edge, 2 * edge, base);
+    if (radius > 8) {
+        tile(x - radius, y - radius, 2 * radius, 2 * radius, if (highlighted) gold else mint);
+        const inner = radius - 1;
+        tile(x - inner, y - inner, 2 * inner, 2 * inner, fill);
+    }
+    const w = @divTrunc(2 * radius, 3);
+    const h = @divTrunc(radius, 2);
+    const door = @divTrunc(w, 2);
+    const top = y - @divTrunc(radius, 6);
+    r.DrawTriangle(.{ .x = @floatFromInt(x), .y = @floatFromInt(y - w) }, .{ .x = @floatFromInt(x - w), .y = @floatFromInt(top) }, .{ .x = @floatFromInt(x + w), .y = @floatFromInt(top) }, c(ink));
+    rect(x - w, top, 2 * w, y + h - top, ink);
+    rect(x - door, y, 2 * door, h, fill);
+    if (radius >= 12) rect(x - door, y + 2, 2 * door, 1, ink);
 }
