@@ -20,7 +20,8 @@ const Totals = struct {
     command: f64 = 0,
     gpu: f64 = 0,
 
-    fn sample(self: *Totals, comptime n: usize, drones: *const [n]sim.Drone, reverse: bool) !void {
+    fn sample(self: *Totals, comptime Model: type, drones: *const @FieldType(Model, "drones"), reverse: bool) !void {
+        const n = drones.len;
         const Field = repulsion.Field(n);
         var serial: Field = undefined;
         var adaptive: Field = undefined;
@@ -29,12 +30,12 @@ const Totals = struct {
         for (0..2) |i| {
             const start = now();
             if ((i == 0) != reverse) {
-                serial.buildFor(drones, false);
+                serial.buildFor(drones, null);
                 self.serial += now() - start;
             } else {
                 batch.collect(drones);
                 const collected = now();
-                adaptive.evaluate(&batch, n, true);
+                adaptive.evaluate(&batch, n, Model.full_threshold);
                 self.evaluate += now() - collected;
                 self.collect += collected - start;
             }
@@ -76,10 +77,10 @@ fn run(comptime Model: type, out: *std.Io.Writer) !void {
         const elapsed = now() - start;
 
         var warm = Totals{};
-        try warm.sample(n, &world.drones, false);
+        try warm.sample(Model, &world.drones, false);
         var totals = Totals{};
         for (0..ticks) |i| {
-            try totals.sample(n, &world.drones, i % 2 == 1);
+            try totals.sample(Model, &world.drones, i % 2 == 1);
             world.step(0.25);
         }
         if (world.delivered != control.delivered or world.requested != control.requested) return error.ControlMismatch;

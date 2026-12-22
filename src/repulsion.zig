@@ -207,21 +207,20 @@ pub fn Field(comptime n: usize) type {
         };
 
         pub fn build(self: *@This(), drones: *const [n]sim.Drone) void {
-            self.buildFor(drones, true);
+            self.buildFor(drones, threshold);
         }
 
         // Only IDs in the supplied prefix have defined forces.
-        pub fn buildFor(self: *@This(), drones: []const sim.Drone, comptime allow_parallel: bool) void {
+        pub fn buildFor(self: *@This(), drones: []const sim.Drone, comptime min_tracks: ?usize) void {
             std.debug.assert(drones.len <= n);
             var batch = Batch{};
             batch.collect(drones);
-            self.evaluate(&batch, drones.len, allow_parallel);
+            self.evaluate(&batch, drones.len, min_tracks);
         }
 
-        pub fn evaluate(self: *@This(), batch: *const Batch, len: usize, comptime allow_parallel: bool) void {
+        pub fn evaluate(self: *@This(), batch: *const Batch, len: usize, comptime min_tracks: ?usize) void {
             @memset(self.forces[0..len], .{});
-            // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
-            self.parallel = allow_parallel and macos and n >= threshold and batch.count >= threshold;
+            self.parallel = if (min_tracks) |cutoff| macos and n >= cutoff and batch.count >= cutoff else false;
             if (self.parallel) {
                 var job = Job{ .batch = batch };
                 job.parallel(&self.forces);
@@ -347,4 +346,21 @@ test "all nine occupied cells retain the first equal-distance neighbour" {
     var field: Field(drones.len) = undefined;
     field.build(&drones);
     try std.testing.expectEqual(Vec{ -1, -1 }, field.forces[9].nearest);
+}
+
+test "city dispatch counts moving tracks and excludes zero-length legs" {
+    const n = sim.Metro.full_threshold;
+    var fleet: [n]sim.Drone = undefined;
+    for (&fleet, 0..) |*d, i| {
+        const x: f32 = @floatFromInt(i);
+        d.* = drone(p(x, 0), p(x + 100, 0));
+    }
+    var field: Field(n) = undefined;
+    field.buildFor(&fleet, sim.Metro.full_threshold);
+    try std.testing.expectEqual(macos, field.parallel);
+    fleet[n - 1].target = fleet[n - 1].pos;
+    field.buildFor(&fleet, sim.Lisbon.full_threshold);
+    try std.testing.expect(!field.parallel);
+    field.buildFor(&fleet, sim.Fleet(n).full_threshold);
+    try std.testing.expectEqual(macos, field.parallel);
 }

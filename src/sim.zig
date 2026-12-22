@@ -199,6 +199,9 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         pub const thesis = kind == .thesis;
         const lisbon = @import("lisbon.zig");
         pub const metro = kind == .metro or kind == .lisbon;
+        // At the same fleet size, the two city networks have fewer nearby
+        // pairs than five-depot stress. Four lanes pay off later on M5 Pro.
+        pub const full_threshold = if (metro) 1024 else repulsion.threshold;
         const scenario = @import("scenario.zig");
         pub const names = switch (kind) {
             .thesis => scenario.campus_names,
@@ -620,7 +623,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const resident = external and @hasField(@TypeOf(batch), "results");
             var local: Field = undefined;
             const limit = if (options.prefix) |end| end.* else n;
-            if (!external and options.repel) local.buildFor(self.drones[0..limit], parallel);
+            const cutoff = if (purpose == .full) full_threshold else repulsion.threshold;
+            if (!external and options.repel) local.buildFor(self.drones[0..limit], if (parallel) cutoff else null);
             const field: ?*const Field = if (external and !resident) batch.field else if (options.repel) &local else null;
             var flights = Flights{ .model = self, .field = field, .dt = dt, .limit = limit };
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and
@@ -763,7 +767,7 @@ test "external forces collect next-tick flights from launch through landing in I
     var control = s;
     for (0..21) |tick| {
         var field: Sim.Field = undefined;
-        field.buildFor(&s.drones, false);
+        field.buildFor(&s.drones, null);
         var next = Snapshot{};
         s.stepWithForces(.full, 1, &field, &next);
         control.stepSerial(1);
