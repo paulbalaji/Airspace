@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) void {
     b.step("bench", "Measure headless fleet scaling").dependOn(&scaling.step);
     if (target.result.os.tag == .macos) {
         inline for (.{
+            .{ "profile", "src/profile.zig", "Compare Zig and Metal forces on identical flight snapshots" },
             .{ "metal-bench", "src/batch.zig", "Compare CPU and pipelined Metal flight simulations" },
             .{ "metal-sweep", "src/metal_sweep.zig", "Run paired Metro experiments with adaptive Metal batching" },
         }) |tool| {

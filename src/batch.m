@@ -24,6 +24,13 @@ static bool retire(unsigned slot) {
     return true;
 }
 
+// The single-world profile needs the completed command's execution interval.
+double batchProfileFinish(void) {
+    id<MTLCommandBuffer> cmd = commands[0];
+    if (!cmd || !retire(0)) return -1;
+    return (cmd.GPUEndTime - cmd.GPUStartTime) * 1e6;
+}
+
 bool batchFinish(void) {
     bool ok = true;
     for (unsigned i = 0; i < slots; ++i) {
