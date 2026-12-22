@@ -1,5 +1,6 @@
 #version 330
 in vec3 mapPosition;
+uniform vec2 mapHalfExtent;
 flat in int material;
 uniform float metresPerPixel;
 out vec4 finalColor;
@@ -24,7 +25,7 @@ const vec3 palette[15] = vec3[15](
 );
 
 void main() {
-    vec2 inset = vec2(90.0, 55.0) - abs(mapPosition.xz - vec2(20.0, 0.0));
+    vec2 inset = mapHalfExtent - abs(mapPosition.xz - vec2(20.0, 0.0));
     vec2 weight = smoothstep(vec2(0.0), vec2(14.0, 10.0), inset);
     vec3 surface = palette[material];
     // A typical block spans several pixels at street scale and one or two

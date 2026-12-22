@@ -244,6 +244,8 @@ zig build heatmap-index -Doptimize=fast -- day.airspace
 
 Both commands create a separate `.heatmap` file beside the recording and refuse to overwrite it. For example, `day.airspace` uses `day.airspace.heatmap`. You can delete the index to reclaim space. The viewer and exporter verify each summary against its starting checkpoint. If the selection starts just after a checkpoint and crosses the next one, they can subtract the skipped ticks from the first summary. They replay the remaining partial intervals tick by tick. Missing, stale or damaged summaries fall back to ordinary replay. The recording format stays the same.
 
+The [wider London map](https://github.com/paulbalaji/airspace/issues/190) changes the London sweep fingerprint. Start a new London sweep database when comparing runs. Older London recordings still play. For indexed exports, move the old `.heatmap` file aside and run `heatmap-index` again. Lisbon files are unchanged.
+
 On a 15-core M5 Pro, [parallel compression](https://github.com/paulbalaji/airspace/issues/179) cut index build time for a 24-hour London recording from 675 to 300 ms at 60 orders/min and from 7.47 to 7.10 seconds at 6,000 orders/min. Lisbon took 279 ms at 60 orders/min. For a dense London day, [a separate trial](https://github.com/paulbalaji/airspace/issues/171) measured 20 ms to export the full day with the index and 6.55 seconds without it. Short queries save less time.
 
 The exporter splits the window at checkpoints and runs independent intervals on available CPU cores. Each worker keeps its own replay state and cell counts. Longer exports can use more memory. The viewer samples up to 32 uncached ticks per frame. A five-minute map takes 38 updates without the index and 8 to 23 with it. Starting one tick past noon now takes [8 updates](https://github.com/paulbalaji/airspace/issues/172), down from 23 with the [original index](https://github.com/paulbalaji/airspace/issues/144).
@@ -306,9 +308,9 @@ To try it, select **3,000** or **6,000** and click **Wind** twice to go from cal
 
 ### London landmarks
 
-Press **H** to fit Metro London or Lisbon below the map legend. The view follows window and panel changes until you move the camera. Hover over a depot icon or its sidebar row to see its number and name. Scroll to zoom around the pointer and reveal local streets and building details. In the larger fleets, dots become heading arrows, then individual aircraft with rotors. The pink compass pointer tracks north as you rotate and tilt.
+Press **H** to fit the Metro London or Lisbon delivery area below the map legend. The view follows window and panel changes until you move the camera. Hover over a depot icon or its sidebar row to see its number and name. Scroll to zoom around the pointer and reveal local streets and building details. In the larger fleets, dots become heading arrows, then individual aircraft with rotors. The pink compass pointer tracks north as you rotate and tilt.
 
-The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
+The offline London map covers 24 × 15 km. It contains 223,522 building features and 18,280 building parts on 360 tiles. Pan or zoom out to see the surrounding boroughs. The delivery area and heatmap still cover 18 × 11 km. No-fly zones fade at that boundary. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
 
 At close range the boats and bridge follow the selected simulation clock. The city overview keeps the bridge closed and omits moving boats.
 

@@ -15,13 +15,16 @@ from shapely.geometry.polygon import orient
 
 OUT = Path(__file__).resolve().parents[1] / 'src' / 'data'
 BOUNDS = shapely.box(-7000, -5500, 11000, 5500)
+LONDON = shapely.box(-10000, -7500, 14000, 7500)
+LONDON_EXTENSION = LONDON.difference(BOUNDS)
 
 
 def local(node):
     return ((node.lon + .11) * 69400, (51.51 - node.lat) * 111200)
 
 
-def extract(source, project):
+def extract(source, project, bounds=BOUNDS):
+    left, top, right, bottom = bounds.bounds
     roads = {'primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified', 'motorway', 'pedestrian', 'living_street'}
     processor = (osmium.FileProcessor(source).with_areas()
                  .with_filter(osmium.filter.EntityFilter(osmium.osm.AREA | osmium.osm.WAY))
@@ -57,7 +60,7 @@ def extract(source, project):
             if not ring:
                 continue
         x, z = project(ring[0])
-        if kind in ('building', 'part') and (abs(x-2000) > 9700 or abs(z) > 6200):
+        if kind in ('building', 'part') and not (left - 700 <= x <= right + 700 and top - 700 <= z <= bottom + 700):
             continue
         if obj.is_way():
             geom = LineString(list(map(project, ring)))
@@ -65,7 +68,7 @@ def extract(source, project):
             geom = shapely.MultiPolygon([
                 Polygon(list(map(project, outer)), [list(map(project, inner)) for inner in obj.inner_rings(outer)])
                 for outer in obj.outer_rings()])
-        if geom.intersects(BOUNDS):
+        if geom.intersects(bounds):
             yield kind, obj.id, dict(tags), geom
 
 
@@ -123,8 +126,25 @@ def write_destinations(path, points):
     path.write_bytes(b''.join(struct.pack('<hh', *point) for point in points))
 
 
+def clipped(geom, bounds, london_water):
+    # Simplifying a longer reach of the Thames moves banks in central London.
+    # Keep the original clip and share its endpoints across both halves.
+    if london_water and geom.intersects(BOUNDS.boundary):
+        seam = geom.intersection(BOUNDS.boundary)
+        for region in (BOUNDS, LONDON_EXTENSION):
+            part = geom.intersection(region).simplify(1.6)
+            yield from polygons(shapely.snap(part, seam, 1.6))
+        return
+    if not bounds.contains(geom):
+        geom = geom.intersection(bounds)
+    yield from polygons(geom.simplify(1.6))
+
+
 def build(features, *, london):
-    tiles = [bytearray() for _ in range(18 * 11)]
+    bounds = LONDON if london else BOUNDS
+    left, top, right, bottom = bounds.bounds
+    cols, rows = int((right - left) / 1000), int((bottom - top) / 1000)
+    tiles = [bytearray() for _ in range(cols * rows)]
     pack = struct.Struct('<hhhB').pack
     addresses = []
     buildings, parts, courtyards = 0, 0, 0
@@ -185,13 +205,11 @@ def build(features, *, london):
             h, tint = {'water': (3, 0), 'park': (0, 1), 'forest': (1, 13), 'platform': (4, 12)}[kind]
         if not geom.is_valid:
             geom = geom.buffer(0)
-        if not BOUNDS.contains(geom):
-            geom = geom.intersection(BOUNDS)
-        for poly in polygons(geom.simplify(1.6)):
+        for poly in clipped(geom, bounds, london and kind == 'water'):
             xmin, zmin, xmax, zmax = poly.bounds
-            col = min(17, int((xmin + xmax + 14000) / 2000))
-            row = min(10, int((zmin + zmax + 11000) / 2000))
-            vertices = tiles[row * 18 + col]
+            col = min(cols - 1, int((xmin + xmax - 2 * left) / 2000))
+            row = min(rows - 1, int((zmin + zmax - 2 * top) / 2000))
+            vertices = tiles[row * cols + col]
             points, ends = [], []
             for ring in [poly.exterior, *poly.interiors]:
                 coords = [(round(x), round(z)) for x, z in ring.coords]
@@ -246,6 +264,6 @@ def write_tiles(tiles, path):
 
 
 if __name__ == '__main__':
-    tiles, addresses = build(extract(sys.argv[1], local), london=True)
+    tiles, addresses = build(extract(sys.argv[1], local, LONDON), london=True)
     write_destinations(OUT / 'metro.bin', destinations(addresses))
     write_tiles(tiles, OUT / 'london.bin')
