@@ -14,6 +14,14 @@
 
 In [Metro London](metro.png), scrub across 02:00 or 09:00 to see the [temporary closures](restrictions.md#metro-exercises). The camera keys bring [Tower Bridge](bridge.png) and other [landmarks](landmarks.md) into view. The bridge and boats follow the simulation clock at close range. The overview hides boats and keeps the bridge closed.
 
+## Disruptions
+
+Click a depot row or hover over a depot and press **X** to hold launches. Pink pause icons mark held sites. The sidebar shows their queue lengths. Deliveries in flight, returns and charging continue. Orders still arrive and can overflow. Click again or press **X** over the depot to resume.
+
+In Stress or Metro, click **S Squall** or press **S**. The whole city gets 30 seconds of breeze, 60 of storm and 30 of breeze. The countdown uses simulation time. **S** cancels and restores the previous wind. Selecting a wind manually replaces the event. **W** only changes how the weather looks.
+
+Try both at Bermondsey in London at 02:30. Release the hold at 04:30 and compare drops after recovery. Rewind before 02:30 and change a control to replace the future. Each clock has its own disruptions. Restart clears them. Saved replays stay read-only.
+
 ## Controls
 
 **Simulated** lets you drag the timeline to pause and inspect a tick. Jumping ahead computes the missing flights. Rewinding restores checkpoints every 30 seconds. Changing settings after rewinding replaces the future from that tick.
@@ -24,6 +32,8 @@ In [Metro London](metro.png), scrub across 02:00 or 09:00 to see the [temporary 
 | --- | --- |
 | M | Hide or restore map overlays |
 | P | Toggle horizontal repulsion and restart the selected clock with the same seed |
+| X | Hold or resume launches at the highlighted depot |
+| S | Start or cancel a squall in Stress or Metro |
 | W | Toggle weather effects in the 3,000 and 6,000 drone views |
 | B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |

@@ -160,7 +160,11 @@ export fn WindowShouldClose() bool {
         2 => if (!saved and kind == .newyork) {
             click(850, 95); // Close the picker without changing cities.
         },
-        3 => if (!kind.isLondon()) {
+        3 => if (saved) {
+            key = r.KEY_S;
+        } else if (kind == .metro) {
+            click(630, 122); // Trigger a timed squall.
+        } else if (!kind.isLondon()) {
             click(857, 145); // Check the second page of local depot names.
             key = r.KEY_FIVE; // London camera presets must be inactive.
         },
@@ -173,13 +177,14 @@ export fn WindowShouldClose() bool {
         8 => if (!saved) {
             switch (kind) {
                 .thesis => move(508, 144), // City University
-                .metro => move(423, 379), // Preview a different page of the London list.
+                .metro => {
+                    move(423, 379); // Preview a different page and hold Bermondsey.
+                    key = r.KEY_X;
+                },
                 else => move(850, 252),
             }
         },
-        10 => if (!saved) {
-            move(80, 177);
-        },
+        10 => click(80, 177), // Hold the first visible depot unless this is a saved run.
         9 => click(1015, 30), // dock on the left
         11 => click(380, GetScreenHeight() - 170), // open the chart strip
         13 => key = r.KEY_G,
@@ -227,6 +232,9 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     try expect(simulated == (saved or (frame != 14 and frame != 19)));
     try expect(repulsion == (saved or !simulated or frame < 17 or frame >= 21));
     try expect(graphs == (frame == 11));
+    const held: usize = if (saved or frame >= 17) 0 else @as(usize, @intFromBool(kind == .metro and frame >= 8)) + @as(usize, @intFromBool(frame >= 10));
+    try expect(t.state.events.holds.count() == held);
+    try expect((t.state.events.squall != null) == (!saved and kind == .metro and frame >= 3 and frame < 17));
     if (!saved and frame >= 17) {
         try expect(t.position() == 0 and t.frontier == 0 and t.state.requested == 0);
         return;
@@ -261,6 +269,7 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
             else => 8,
         };
         try std.testing.expectEqual(@as(?usize, expected), depot);
+        try expect(t.state.events.holds.isSet(expected) == (kind == .metro or frame == 10));
     }
     var img = r.LoadImageFromTexture(target.texture);
     defer r.UnloadImage(img);

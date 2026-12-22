@@ -23,6 +23,29 @@ const charge_seconds = 360;
 // Thesis chapter 7, 8355.1 W in motion and £55/MWh wholesale electricity.
 pub const battery_cost: f32 = 8355.1 * (range / speed) / 3600.0 * 0.000055;
 
+// Live edits belong to the current clock. The timeline logs them at tick boundaries.
+pub const Interventions = struct {
+    holds: std.StaticBitSet(32) = .empty,
+    squall: ?struct { end: f32, previous: Weather } = null,
+
+    pub fn toggleStorm(self: *Interventions, weather: *Weather, now: f32) void {
+        if (self.squall) |event| {
+            weather.* = event.previous;
+            self.squall = null;
+        } else {
+            self.squall = .{ .end = now + 120, .previous = weather.* };
+            weather.* = .breeze;
+        }
+    }
+
+    fn advance(self: *Interventions, weather: *Weather, now: f32) void {
+        const event = self.squall orelse return;
+        const left = event.end - now;
+        if (left <= 0) return self.toggleStorm(weather, now);
+        weather.* = if (left > 90 or left <= 30) .breeze else .storm;
+    }
+};
+
 pub const Weather = enum {
     calm,
     breeze,
@@ -273,6 +296,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         docks: [hubs]Dock = @splat(.{}),
         pads_per_depot: usize = if (metro) per_hub / 6 else (n + 29) / 30,
         weather: Weather = .calm,
+        events: Interventions = .{},
         depots: [slots]Point,
         homes: [stops]Point,
         drones: [n]Drone = undefined,
@@ -349,7 +373,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         fn transfer(self: *Self, from: usize, order: Order) bool {
             const to = 1 - from;
             const queue = &self.queues[to];
-            if (order.transferred or queue.len != 0 or self.depots[to].distance(order.destination) <= 250) return false;
+            if (order.transferred or self.events.holds.isSet(to) or queue.len != 0 or self.depots[to].distance(order.destination) <= 250) return false;
             for (&self.drones) |*d| {
                 if (d.depot == to and d.state == .idle) break;
             } else return false;
@@ -695,6 +719,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                                 if (i >= limit and self.queued == 0) break;
                                 continue;
                             }
+                            if (purpose == .full and self.events.holds.isSet(drone.depot)) continue;
                             if (thesis) {
                                 if (!launch[drone.depot]) continue;
                                 launch[drone.depot] = false;
@@ -768,6 +793,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     dock.busy += 1;
                 }
             }
+            if (purpose == .full and !thesis) self.events.advance(&self.weather, self.elapsed);
         }
     };
 }
@@ -1189,4 +1215,23 @@ test "full replay expands past idle gaps and resumes charging without losing sep
             try std.testing.expectEqual(other.battery, d.battery);
         }
     }
+}
+
+test "a held depot completes airborne work and charging, then drains its backlog" {
+    var s = Sim.init(@splat(base), @splat(address));
+    s.rate = 0;
+    s.request(address, .{ .fee = 10, .payload = 0 });
+    s.step(1);
+    s.events.holds.set(0);
+    for (0..Queue.capacity + 1) |_| s.request(address, .{ .fee = 10, .payload = 0 });
+    for (0..29) |_| s.step(1);
+    try std.testing.expectEqual(1, s.delivered);
+    try std.testing.expectEqual(1, s.dropped);
+    try std.testing.expectEqual(Queue.capacity, s.queued);
+    try std.testing.expectEqual(State.idle, s.drones[0].state);
+    try std.testing.expectEqual(0, s.active());
+    s.events.holds.unset(0);
+    s.step(1);
+    try std.testing.expectEqual(Sim.fleetAt(0), s.active());
+    try std.testing.expectEqual(s.requested, s.delivered + s.dropped + s.queued + s.active());
 }
