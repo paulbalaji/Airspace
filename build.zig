@@ -39,13 +39,30 @@ pub fn build(b: *std.Build) void {
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
     b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
     if (target.result.os.tag == .macos) {
-        const batch = b.createModule(.{ .root_source_file = b.path("src/batch.zig"), .target = target, .optimize = optimize, .link_libc = true });
-        batch.addCSourceFile(.{ .file = b.path("src/batch.m"), .flags = &.{"-fobjc-arc"} });
-        batch.linkFramework("Metal", .{});
-        batch.linkFramework("Foundation", .{});
-        const measure = b.addRunArtifact(b.addExecutable(.{ .name = "metal-bench", .root_module = batch }));
-        if (b.args) |args| measure.addArgs(args);
-        b.step("metal-bench", "Compare CPU and pipelined Metal flight simulations").dependOn(&measure.step);
+        inline for (.{
+            .{ "metal-bench", "src/batch.zig", "Compare CPU and pipelined Metal flight simulations" },
+            .{ "metal-sweep", "src/metal_sweep.zig", "Run paired Metro experiments with adaptive Metal batching" },
+        }) |tool| {
+            const module = b.createModule(.{ .root_source_file = b.path(tool[1]), .target = target, .optimize = optimize, .link_libc = true });
+            module.addCSourceFile(.{ .file = b.path("src/batch.m"), .flags = &.{"-fobjc-arc"} });
+            module.linkFramework("Metal", .{});
+            module.linkFramework("Foundation", .{});
+            if (std.mem.eql(u8, tool[0], "metal-bench")) {
+                const parity = b.addTest(.{ .root_module = module, .filters = &.{"Metal sweep switches"} });
+                const verify = b.addRunArtifact(parity);
+                verify.has_side_effects = true;
+                b.step("metal-test", "Compare Metal sweeps against CPU flight and accounting state").dependOn(&verify.step);
+            }
+            const binary = b.addExecutable(.{ .name = tool[0], .root_module = module });
+            const step = b.step(tool[0], tool[2]);
+            if (std.mem.eql(u8, tool[0], "metal-sweep") and b.args == null) {
+                step.dependOn(&b.addInstallArtifact(binary, .{}).step);
+            } else {
+                const measure = b.addRunArtifact(binary);
+                if (b.args) |args| measure.addArgs(args);
+                step.dependOn(&measure.step);
+            }
+        }
         const viewer_test = b.addTest(.{ .root_module = app, .filters = &.{"offscreen viewer"} });
         const smoke = b.addRunArtifact(viewer_test);
         smoke.has_side_effects = true;

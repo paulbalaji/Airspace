@@ -17,6 +17,32 @@ const Row = struct {
     balanced: bool = false,
     pending_start: usize = 0,
     pending_end: usize = 0,
+
+    pub fn start(row: *const Row, s: *sim.Metro, initial: *const sim.Metro) void {
+        s.* = initial.*;
+        s.random = std.Random.DefaultPrng.init(row.seed);
+        s.policy = row.policy;
+        s.rate = @floatFromInt(row.rate);
+        s.weather = row.weather;
+    }
+
+    pub fn observe(row: *Row, s: *sim.Metro) void {
+        row.pending_start = pending(s);
+        // Reset observation counters only. Orders keep their original
+        // timestamps and all aircraft, charges and queues stay live.
+        s.stats = @splat(.{});
+        s.delivered = 0;
+        s.requested = 0;
+        s.dropped = 0;
+    }
+
+    pub fn finish(row: *Row, s: *const sim.Metro) void {
+        row.pending_end = pending(s);
+        row.balanced = row.pending_start + s.requested == row.pending_end + s.delivered + s.dropped;
+        row.requested = s.requested;
+        row.dropped = s.dropped;
+        row.values = metrics.summary(s, null);
+    }
 };
 
 fn pending(s: *const sim.Metro) usize {
@@ -25,7 +51,7 @@ fn pending(s: *const sim.Metro) usize {
     return orders;
 }
 
-fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
+pub fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
     if (single) {
         for (0..ticks) |_| s.stepSweep(0.25, true);
     } else {
@@ -33,7 +59,7 @@ fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
     }
 }
 
-const Sweep = struct {
+pub const Sweep = struct {
     warmup: usize = 0,
     rows: []Row,
     ticks: usize,
@@ -45,27 +71,13 @@ const Sweep = struct {
             const index = self.next.fetchAdd(1, .monotonic);
             if (index >= self.rows.len) return;
             const row = &self.rows[index];
-            s.* = self.initial.*;
-            s.random = std.Random.DefaultPrng.init(row.seed);
-            s.policy = row.policy;
-            s.rate = @floatFromInt(row.rate);
-            s.weather = row.weather;
+            row.start(s, self.initial);
             if (self.warmup > 0) {
                 advance(s, self.warmup, single);
-                row.pending_start = pending(s);
-                // Reset observation counters only. Orders keep their original
-                // timestamps and all aircraft, charges and queues stay live.
-                s.stats = @splat(.{});
-                s.delivered = 0;
-                s.requested = 0;
-                s.dropped = 0;
+                row.observe(s);
             }
             advance(s, self.ticks, single);
-            row.pending_end = pending(s);
-            row.balanced = row.pending_start + s.requested == row.pending_end + s.delivered + s.dropped;
-            row.requested = s.requested;
-            row.dropped = s.dropped;
-            row.values = metrics.summary(s, null);
+            row.finish(s);
         }
     }
 
@@ -74,7 +86,6 @@ const Sweep = struct {
         for (models[1..]) |*s| group.async(io, worker, .{ self, s, false });
         self.worker(&models[0], models.len == 1);
         try group.await(io);
-        for (self.rows) |r| if (!r.balanced) return error.UnaccountedRequest;
     }
 };
 
@@ -122,6 +133,10 @@ fn jobs(alloc: std.mem.Allocator, seeds: u16, rates: []const u8, weather: []cons
 }
 
 pub fn main(init: std.process.Init) !void {
+    try cli(init, null);
+}
+
+pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const minutes = try std.fmt.parseInt(u16, args.next() orelse {
@@ -137,7 +152,8 @@ pub fn main(init: std.process.Init) !void {
     var options: Options = .{};
     var selected: [sim.policies.len]sim.Policy = undefined;
     var arg = args.next();
-    if (arg != null and !std.mem.startsWith(u8, arg.?, "--")) {
+    const limited = arg != null and !std.mem.startsWith(u8, arg.?, "--");
+    if (limited) {
         limit = try std.fmt.parseInt(usize, arg.?, 10);
         if (limit == 0) return error.InvalidWorkers;
         arg = args.next();
@@ -155,12 +171,15 @@ pub fn main(init: std.process.Init) !void {
     }
     const alloc = init.arena.allocator();
     const rows = try jobs(alloc, seeds, rates, weather, options);
-    const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
     const initial = try alloc.create(sim.Metro);
     initial.* = sim.Metro.london();
     var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
-    try sweep.run(init.io, models);
+    if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, init.io, alloc, cpus)) {
+        const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
+        try sweep.run(init.io, models);
+    }
 
+    for (rows) |r| if (!r.balanced) return error.UnaccountedRequest;
     var buffer: [8192]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
@@ -201,6 +220,7 @@ test "paired workers match individual runs and account for every request" {
     try std.testing.expectEqualDeep(one.rows, two.rows);
     try std.testing.expectEqual(12, rows.len);
     for (rows, 0..) |row, i| {
+        try std.testing.expect(row.balanced);
         try std.testing.expectEqual(42 + i / sim.policies.len, row.seed);
         try std.testing.expectEqual(sim.policies[i % sim.policies.len], row.policy);
         try std.testing.expectEqual(rows[i - i % sim.policies.len].requested, row.requested);
@@ -246,6 +266,7 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     for (0..120) |_| reference.step(0.25);
     var sweep = Sweep{ .initial = initial, .rows = rows[0..1], .warmup = 240, .ticks = 120 };
     sweep.worker(s, false);
+    try std.testing.expect(rows[0].balanced);
     try std.testing.expectEqual(start, rows[0].pending_start);
     try std.testing.expectEqual(pending(reference), rows[0].pending_end);
     try std.testing.expectEqual(reference.requested - requests, rows[0].requested);

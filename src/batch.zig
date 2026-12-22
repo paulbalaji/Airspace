@@ -5,7 +5,7 @@ const World = sim.Metro;
 const capacity = @typeInfo(@FieldType(World, "drones")).array.len;
 const Field = @import("repulsion.zig").Field(capacity);
 const slots = 4;
-const max_worlds = 64;
+pub const max_worlds = 64;
 const Atomic = std.atomic.Value(usize);
 const cancelled = std.math.maxInt(usize);
 
@@ -36,7 +36,7 @@ comptime {
 }
 
 extern fn batchInit(source: [*:0]const u8, inputs: usize, outputs: usize) bool;
-extern fn batchDeinit() void;
+pub extern fn batchDeinit() void;
 extern fn batchInput(slot: u32) [*]Input;
 extern fn batchOutput(slot: u32) [*]Output;
 extern fn batchSubmit(slot: u32, width: u32, worlds: u32) bool;
@@ -44,17 +44,20 @@ extern fn batchReady(slot: u32) c_int;
 extern fn batchFinish() bool;
 extern fn waitCpu(address: *Atomic, minimum: usize) void;
 extern fn wakeCpu(address: *Atomic) void;
-extern fn now() f64;
+pub extern fn now() f64;
 
 const Slot = struct {
+    // Consecutive CSV rows rotate through the four slots, so mixed
+    // workloads share dense worlds evenly. Each slot advances its own IDs.
     worlds: []World,
-    input: [*]Input,
-    output: [*]Output,
+    input: []Input,
+    output: []Output,
     done: Atomic align(128) = .init(0),
 
     fn verify(self: *Slot) !void {
         var reference: Field = undefined;
-        for (self.worlds, 0..) |*s, i| {
+        for (0..self.input.len) |i| {
+            const s = &self.worlds[i * slots];
             reference.buildFor(&s.drones, false);
             const input = &self.input[i];
             for (input.raw[0..input.count]) |track| {
@@ -77,7 +80,7 @@ const Pool = struct {
     next: Atomic align(128) = .init(0),
     ready: Atomic align(128) = .init(0),
 
-    fn worker(self: *Pool) void {
+    fn worker(self: *Pool, comptime purpose: sim.Purpose) void {
         while (true) {
             const ticket = self.next.fetchAdd(1, .monotonic);
             if (ticket >= self.tasks) return;
@@ -85,8 +88,10 @@ const Pool = struct {
             if (self.ready.load(.acquire) == cancelled) return;
             const slot = &self.groups[ticket / self.width % slots];
             const i = ticket % self.width;
+            // The final row can leave the last slots one world short.
+            if (i >= slot.input.len) continue;
             slot.input[i].count = 0;
-            slot.worlds[i].stepWithForces(0.25, &slot.output[i].field, &slot.input[i]);
+            slot.worlds[i * slots].stepWithForces(purpose, 0.25, &slot.output[i].field, &slot.input[i]);
             _ = slot.done.fetchAdd(1, .acq_rel);
         }
     }
@@ -110,13 +115,13 @@ const Pool = struct {
             }
             const index: u32 = @intCast(sent % slots);
             const group = &self.groups[index];
-            if (sent < total and group.done.load(.acquire) == sent / slots * self.width) {
+            if (sent < total and group.done.load(.acquire) == sent / slots * group.input.len) {
                 var width: u32 = 1;
-                for (group.input[0..self.width]) |*input| width = @max(width, input.count);
+                for (group.input) |*input| width = @max(width, input.count);
                 if (check) {
-                    for (group.output[0..self.width]) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
+                    for (group.output) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
                 }
-                if (!batchSubmit(index, width, @intCast(self.width))) return error.MetalSubmission;
+                if (!batchSubmit(index, width, @intCast(group.input.len))) return error.MetalSubmission;
                 sent += 1;
             } else std.atomic.spinLoopHint();
         }
@@ -124,12 +129,24 @@ const Pool = struct {
     }
 };
 
-fn hybrid(worlds: []World, ticks: usize, workers: usize, check: bool) !void {
-    const width = worlds.len / slots;
-    var pool = Pool{ .width = width, .tasks = ticks * worlds.len };
+pub fn initMetal(n: usize) !void {
+    const width = (n + slots - 1) / slots;
+    if (!batchInit(@embedFile("batch.metal"), @sizeOf(Input) * width, @sizeOf(Output) * width)) return error.MetalUnavailable;
+}
+
+pub fn hybrid(comptime purpose: sim.Purpose, worlds: []World, ticks: usize, workers: usize, check: bool) !void {
+    std.debug.assert(worlds.len >= slots and worlds.len <= max_worlds and workers > 0 and workers <= max_worlds);
+    const width = (worlds.len + slots - 1) / slots;
+    var pool = Pool{ .width = width, .tasks = ticks * slots * width };
     for (&pool.groups, 0..) |*slot, j| {
-        slot.* = .{ .worlds = worlds[j * width ..][0..width], .input = batchInput(@intCast(j)), .output = batchOutput(@intCast(j)) };
-        for (slot.worlds, 0..) |*s, i| {
+        const count = (worlds.len - j + slots - 1) / slots;
+        slot.* = .{
+            .worlds = worlds[j..],
+            .input = batchInput(@intCast(j))[0..count],
+            .output = batchOutput(@intCast(j))[0..count],
+        };
+        for (0..count) |i| {
+            const s = &slot.worlds[i * slots];
             slot.input[i].count = 0;
             for (&s.drones, 0..) |*d, id| {
                 if (d.state == .outbound or d.state == .returning) slot.input[i].add(id, d);
@@ -143,7 +160,7 @@ fn hybrid(worlds: []World, ticks: usize, workers: usize, check: bool) !void {
         pool.ready.store(cancelled, .release);
         wakeCpu(&pool.ready);
     }
-    while (count < workers) : (count += 1) threads[count] = try std.Thread.spawn(.{}, Pool.worker, .{&pool});
+    while (count < workers) : (count += 1) threads[count] = try std.Thread.spawn(.{}, Pool.worker, .{ &pool, purpose });
     try pool.drive(check);
 }
 
@@ -199,7 +216,7 @@ pub fn main(init: std.process.Init) !void {
     _ = args.skip();
     const n = try std.fmt.parseInt(usize, args.next() orelse "32", 10);
     const rate = try std.fmt.parseInt(u16, args.next() orelse "6000", 10);
-    if (n < slots or n > max_worlds or n % slots != 0 or rate > 7500 or args.next() != null)
+    if (n < slots or n > max_worlds or rate > 7500 or args.next() != null)
         return error.InvalidWorkload;
     const workers = @min(n, @max(1, (try std.Thread.getCpuCount()) -| 2));
     const alloc = init.arena.allocator();
@@ -207,7 +224,7 @@ pub fn main(init: std.process.Init) !void {
     const reference = try alloc.alloc(World, n);
     const candidate = try alloc.alloc(World, n);
     defer batchDeinit();
-    if (!batchInit(@embedFile("batch.metal"), @sizeOf(Input) * (n / slots), @sizeOf(Output) * (n / slots))) return error.MetalUnavailable;
+    try initMetal(n);
     start[0] = World.london();
     start[0].rate = @floatFromInt(rate);
     for (start, 0..) |*s, i| {
@@ -218,7 +235,7 @@ pub fn main(init: std.process.Init) !void {
     @memcpy(reference, start);
     @memcpy(candidate, start);
     try cpu(reference, 16);
-    try hybrid(candidate, 16, workers, true);
+    try hybrid(.full, candidate, 16, workers, true);
     try compare(reference, candidate);
 
     var buffer: [1024]u8 = undefined;
@@ -232,11 +249,36 @@ pub fn main(init: std.process.Init) !void {
             const states = if (use_gpu) candidate else reference;
             @memcpy(states, start);
             const begin = now();
-            if (use_gpu) try hybrid(states, 1200, workers, false) else try cpu(states, 1200);
+            if (use_gpu) try hybrid(.full, states, 1200, workers, false) else try cpu(states, 1200);
             times[@intFromBool(use_gpu)] = (now() - begin) / 1000;
         }
         try compare(reference, candidate);
         try out.print("{d},{d},{d},1200,{d},{d:.3},{d:.3}\n", .{ n, rate, workers, trial + 1, times[0], times[1] });
     }
     try out.flush();
+}
+
+test "Metal sweep switches preserve uneven worlds across both CPU boundaries" {
+    const alloc = std.testing.allocator;
+    const actual = try alloc.alloc(World, 7);
+    defer alloc.free(actual);
+    const expected = try alloc.alloc(World, actual.len);
+    defer alloc.free(expected);
+    actual[0] = World.london();
+    for (actual, 0..) |*s, i| {
+        if (i != 0) s.* = actual[0];
+        s.random = std.Random.DefaultPrng.init(42 + i);
+        s.policy = sim.policies[i % sim.policies.len];
+        s.weather = @enumFromInt(i % 3);
+        s.rate = if (i == 0) 0 else 6000;
+    }
+    @memcpy(expected, actual);
+    for (expected) |*s| for (0..256) |_| s.stepSweep(0.25, false);
+    defer batchDeinit();
+    try initMetal(actual.len);
+    for (actual) |*s| for (0..96) |_| s.stepSweep(0.25, false);
+    try hybrid(.sweep, actual, 32, 3, true);
+    for (actual) |*s| for (0..16) |_| s.stepSweep(0.25, false);
+    try hybrid(.sweep, actual, 112, 3, false);
+    try compare(expected, actual);
 }

@@ -13,6 +13,7 @@ pub const Point = struct {
     }
 };
 
+pub const Purpose = enum { full, sweep };
 pub const State = enum { idle, outbound, returning, waiting, charging };
 pub const Policy = enum { fcfs, sjf, llv, split, rate, hrrn };
 
@@ -415,11 +416,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Consume forces for the current tick and collect the next snapshot
         /// during the same ID-ordered pass over the fleet.
-        pub fn stepWithForces(self: *Self, dt: f32, field: *const Field, next: anytype) void {
-            self.stepInner(dt, false, .full, null, .{ .field = field, .next = next });
+        pub fn stepWithForces(self: *Self, comptime purpose: Purpose, dt: f32, field: *const Field, next: anytype) void {
+            self.stepInner(dt, false, purpose, null, .{ .field = field, .next = next });
         }
 
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: enum { full, sweep }, destinations: ?*const [stops]usize, batch: anytype) void {
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: Purpose, destinations: ?*const [stops]usize, batch: anytype) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -521,10 +522,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         }
                     },
                 }
-                if (purpose == .full and (drone.state == .outbound or drone.state == .returning)) {
-                    const altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
-                    if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
-                    drone.altitude = altitude;
+                if (drone.state == .outbound or drone.state == .returning) {
+                    if (purpose == .full) {
+                        const altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
+                        if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
+                        drone.altitude = altitude;
+                    }
                     if (external) batch.next.add(i, drone);
                 }
             }
@@ -585,7 +588,7 @@ test "external forces collect next-tick flights from launch through landing in I
         var field: Sim.Field = undefined;
         field.buildFor(&s.drones, false);
         var next = Snapshot{};
-        s.stepWithForces(1, &field, &next);
+        s.stepWithForces(.full, 1, &field, &next);
         control.stepSerial(1);
         try std.testing.expectEqualDeep(control.stats, s.stats);
         try std.testing.expectEqual(control.active(), next.count);
