@@ -39,7 +39,7 @@ Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes 
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
-The recorder saves a checkpoint every two simulated minutes and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Short rewinds within that interval reuse the viewer’s in-memory snapshots. The example above took 64 seconds and wrote 262 MiB on an M5 Pro. Use the same version of Airspace for recording and playback.
+The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Short rewinds within that interval reuse the viewer’s in-memory snapshots. The example above took 65 seconds and wrote 136 MiB on an M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
 
 ## Check flight separation on Apple Silicon
 
