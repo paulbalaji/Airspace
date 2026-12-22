@@ -32,11 +32,30 @@ fn Worker(comptime Model: type) type {
         state: Model,
         grid: Grid,
         failure: ?anyerror = null,
+        output: ?Io.Writer.Allocating = null,
 
         fn run(self: *@This(), start: usize, end: usize, index: usize, workers: usize) void {
             self.collectBlocks(start, end, index, workers) catch |err| {
                 self.failure = err;
+                return;
             };
+            if (self.output) |*out| {
+                self.encode(out, start / replay.interval + index) catch |err| {
+                    self.failure = err;
+                };
+            }
+        }
+
+        // The indexer assigns exactly one interval per worker in each batch.
+        // Compress before the join so only ordered writes remain serial.
+        fn encode(self: *@This(), out: *Io.Writer.Allocating, i: usize) !void {
+            const b = self.playback.blocks[i];
+            const seed = heat.checksum(Model.kind, i * replay.interval, b.len, b.hash, self.playback.restoredPayload(i));
+            var compressed = try Io.Writer.Allocating.initCapacity(std.heap.page_allocator, @sizeOf(Grid));
+            defer compressed.deinit();
+            var window: [std.compress.flate.max_window_len]u8 = undefined;
+            out.clearRetainingCapacity();
+            try heat.flushGrid(&out.writer, &self.grid, seed, &compressed, &window);
         }
 
         // Only the first worker can start partway through an interval.
@@ -102,6 +121,7 @@ fn makeWorkers(comptime Model: type, playback: replay.Playback(Model), alloc: st
         if (i != 0) worker.playback.scratch = try alloc.alloc(u8, playback.scratch.len);
         worker.grid = @splat(@splat(.{}));
         worker.failure = null;
+        worker.output = null;
     }
     return workers;
 }
@@ -129,9 +149,9 @@ pub fn buildIndex(comptime Model: type, source: replay.Source, alloc: std.mem.Al
     try playback.restoreAt(&workers[0].state, blocks * replay.interval);
     var buffer: [65536]u8 = undefined;
     var file = out.file.writer(source.io, &buffer);
-    var output = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Grid));
-    defer output.deinit();
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    // Only the indexer needs a private output buffer per worker.
+    for (workers) |*worker| worker.output = .init(std.heap.page_allocator);
+    defer for (workers) |*worker| worker.output.?.deinit();
     try file.interface.writeAll(heat.magic);
     // One complete interval per worker. Flush each batch in tick order,
     // reusing its grids and decoder scratch instead of buffering a day.
@@ -139,12 +159,7 @@ pub fn buildIndex(comptime Model: type, source: replay.Source, alloc: std.mem.Al
     while (base < blocks) : (base += workers.len) {
         const batch = workers[0..@min(workers.len, blocks - base)];
         try runWorkers(Model, batch, base * replay.interval, (base + batch.len) * replay.interval);
-        for (batch, base..) |*worker, i| {
-            const b = playback.blocks[i];
-            const payload = worker.playback.restoredPayload(i);
-            const seed = heat.checksum(Model.kind, i * replay.interval, b.len, b.hash, payload);
-            try heat.flushGrid(&file.interface, &worker.grid, seed, &output, &window);
-        }
+        for (batch) |*worker| try file.interface.writeAll(worker.output.?.written());
     }
     try file.interface.flush();
     try out.link(source.io);
@@ -375,7 +390,9 @@ test "offline indexing reproduces record-time bytes and never replaces a sidecar
     const alloc = arena.allocator();
     var state = sim.Thesis.start();
     state.rate = 60;
-    try replay.recordIndexed(io, alloc, tmp.dir, "day", 7, &state);
+    // Seventeen complete intervals exercise worker reuse and a short
+    // final batch on a 15-core host. The last minute remains unindexed.
+    try replay.recordIndexed(io, alloc, tmp.dir, "day", 35, &state);
     const source = try replay.Source.open(io, tmp.dir, "day");
     defer source.close();
     const expected = try tmp.dir.readFileAlloc(io, "day.heatmap", alloc, .limited(1024 * 1024));
