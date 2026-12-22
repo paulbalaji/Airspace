@@ -59,6 +59,19 @@ const Force = struct {
 const macos = @import("builtin").os.tag == .macos;
 extern "c" fn dispatch_apply_f(iterations: usize, queue: ?*anyopaque, context: *anyopaque, work: *const fn (*anyopaque, usize) callconv(.c) void) void;
 
+pub const lanes = 4;
+pub const threshold = 768;
+
+// Each phase joins before the next reads its results.
+pub fn dispatch(context: *anyopaque, run: *const fn (*anyopaque, usize) callconv(.c) void) void {
+    if (macos) {
+        dispatch_apply_f(lanes, null, context, run);
+    } else {
+        // Exercise the same partitions in headless tests.
+        for (0..lanes) |i| run(context, i);
+    }
+}
+
 pub fn Field(comptime n: usize) type {
     // Small fleets still span central London. A tiny table aliases distant cells.
     const buckets = std.math.ceilPowerOfTwoAssert(usize, @max(512, 2 * n));
@@ -83,6 +96,7 @@ pub fn Field(comptime n: usize) type {
     const Track = struct { pos: Vec, dir: Vec, remaining: f32, next: Index };
     return struct {
         forces: [n]Force,
+        parallel: bool,
 
         const Batch = struct {
             tracks: [n]Track = undefined,
@@ -154,7 +168,6 @@ pub fn Field(comptime n: usize) type {
         };
 
         const Job = struct {
-            const lanes = 4;
             batch: *const Batch,
             parts: [lanes][n]Force = undefined,
 
@@ -170,13 +183,7 @@ pub fn Field(comptime n: usize) type {
             }
 
             fn parallel(self: *@This(), forces: *[n]Force) void {
-                // dispatch_apply_f joins before returning. Workers only write their own part.
-                if (macos) {
-                    dispatch_apply_f(lanes, null, self, run);
-                } else {
-                    // Exercise the same partitions in headless tests.
-                    for (0..lanes) |i| run(self, i);
-                }
+                dispatch(self, run);
                 for (self.batch.ids[0..self.batch.count], 0..) |id, k| {
                     var best = self.parts[0][k];
                     // Strict comparisons in range order preserve the first hit on ties.
@@ -196,7 +203,8 @@ pub fn Field(comptime n: usize) type {
             batch.collect(drones);
             @memset(&self.forces, .{});
             // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
-            if (macos and n >= 768 and batch.count >= 768) {
+            self.parallel = macos and n >= threshold and batch.count >= threshold;
+            if (self.parallel) {
                 var job = Job{ .batch = &batch };
                 job.parallel(&self.forces);
             } else {
