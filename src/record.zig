@@ -44,6 +44,8 @@ pub fn main(init: std.process.Init) !void {
             else
                 try replay.record(init.io, init.gpa, .cwd(), path, minutes, s);
             std.debug.print("{s}  {s}  {d} min  {d} delivered  {d} dropped  {s}\n", .{ @tagName(k), @tagName(policy), minutes, s.delivered, s.dropped, path });
+            if (s.range_drops != 0 or s.grounded != 0)
+                std.debug.print("{d} orders declined for range  {d} aircraft grounded\n", .{ s.range_drops, s.grounded });
         },
     }
 }

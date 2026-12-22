@@ -499,6 +499,8 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list:
         for (&s.docks) |*dock| charging += dock.busy;
         if (button(x + inner - 99, if (saved) 525 else 593, 99, "Weather FX", effects.*)) effects.* = !effects.*;
         number(x, if (saved) 567 else 638, 14, ui.muted, "{d} charging    /    {d} waiting", .{ charging, s.waiting() });
+        if (s.range_drops > 0 or s.grounded > 0)
+            number(x, if (saved) 589 else 655, 12, ui.pink, "{d} range drops   /   {d} grounded", .{ s.range_drops, s.grounded });
     }
     if (saved) {
         label(x, 373, 13, ui.muted, "NETWORK TOTALS");

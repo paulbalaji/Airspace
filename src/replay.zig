@@ -10,9 +10,9 @@ const Io = std.Io;
 const flate = std.compress.flate;
 const heat = @import("heat_index.zig");
 const magic = "AIRSPACE";
-// London keeps its v3 wire format. Other cities use v4 with the map and
-// depot fingerprint because checkpoints omit fixed scenario data.
-const format_version = 4;
+// London keeps v3. Direct routes use v5 for battery-aware dispatch.
+// Preserve the original motion and dispatch rules in v4 recordings.
+const format_version = 5;
 pub const interval = 120 * timeline.ticks_per_second;
 pub const max_minutes = 24 * 60;
 const ticks_per_minute = 60 * timeline.ticks_per_second;
@@ -60,6 +60,14 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     const Field = std.meta.FieldEnum(Model);
     inline for (@typeInfo(timeline.Timeline(Model).Checkpoint).@"struct".field_names) |field| {
         switch (@field(Field, field)) {
+            .enforce_range => if (@TypeOf(stream) == *Io.Reader) {
+                s.enforce_range = version >= 5;
+            },
+            .range_drops, .grounded => if (version >= 5) {
+                try transfer(stream, &@field(s, field));
+            } else if (@TypeOf(stream) == *Io.Reader) {
+                @field(s, field) = 0;
+            },
             // Versions 1 and 2 stored the five accumulators as f32.
             .stats => if (version < 3) {
                 for (&s.stats) |*stats| {
@@ -120,6 +128,7 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     for (&s.docks, 0..) |*dock, hub| {
         if (dock.busy > s.padsAt(hub)) return error.InvalidReplay;
     }
+    if (s.range_drops > s.dropped or s.grounded > s.drones.len) return error.InvalidReplay;
     if (s.rate < 0 or s.rate > 7500 or s.until_next < 0) return error.InvalidReplay;
 }
 
@@ -171,6 +180,7 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
     if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
     // Headless recordings have fixed inputs and no interactive control stream.
     if (s.events.holds.count() != 0 or s.events.squall != null) return error.InteractiveRun;
+    if (!@TypeOf(s.*).kind.isLondon() and !s.enforce_range) return error.UnsupportedReplay;
     var out = try createNew(io, dir, path);
     defer out.deinit(io);
     const Model = @TypeOf(s.*);
@@ -262,12 +272,13 @@ pub const Source = struct {
         const kind = std.enums.fromInt(sim.Kind, header[magic.len + 1]) orelse return error.InvalidReplay;
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
-        if (kind.isLondon() == (version == format_version)) return error.InvalidScenario;
+        if (kind.isLondon() == (version >= 4)) return error.InvalidScenario;
         const source = Source{ .dir = dir, .path = path, .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
         if (!kind.isLondon()) {
             var fingerprint: [8]u8 = undefined;
             try source.read(header_len, &fingerprint);
-            if (std.mem.readInt(u64, &fingerprint, .little) != kind.sweepId()) return error.ScenarioMismatch;
+            const expected = if (version == 4) kind.mapId() else kind.sweepId();
+            if (std.mem.readInt(u64, &fingerprint, .little) != expected) return error.ScenarioMismatch;
         }
         return source;
     }
@@ -432,7 +443,7 @@ noinline fn checkSavedRun(comptime kind: sim.Kind, io: Io, dir: Io.Dir) !void {
     try record(io, std.testing.allocator, dir, name, 3, reference);
     const source = try Source.open(io, dir, name);
     defer source.close();
-    try std.testing.expectEqual(if (comptime kind.isLondon()) 3 else 4, source.version);
+    try std.testing.expectEqual(if (comptime kind.isLondon()) 3 else format_version, source.version);
     try std.testing.expectEqual(Model.kind, source.kind);
     try std.testing.expectEqual(720, source.end);
     const run = try Playback(Model).init(source, alloc, .keep);
@@ -449,6 +460,9 @@ noinline fn checkSavedRun(comptime kind: sim.Kind, io: Io, dir: Io.Dir) !void {
     }
     try std.testing.expectEqualDeep(reference.random, s.random);
     try std.testing.expectEqualDeep(reference.stats, s.stats);
+    try std.testing.expectEqual(reference.enforce_range, s.enforce_range);
+    try std.testing.expectEqual(reference.range_drops, s.range_drops);
+    try std.testing.expectEqual(reference.grounded, s.grounded);
     for (&reference.drones, &s.drones) |*a, *b| {
         try std.testing.expectEqual(a.pos, b.pos);
         try std.testing.expectEqual(a.battery, b.battery);
@@ -479,7 +493,7 @@ test "reject a stale map, a missing fingerprint and swapped city IDs" {
     defer tmp.cleanup();
     const name = "city.airspace";
     var header = magic.* ++ [_]u8{ 4, @backingInt(sim.Kind.lisbon), 1, 0 } ++ @as([8]u8, @splat(0));
-    std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.sweepId() ^ 1, .little);
+    std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.mapId() ^ 1, .little);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
     try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
@@ -487,7 +501,10 @@ test "reject a stale map, a missing fingerprint and swapped city IDs" {
     header[magic.len] = 3;
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
     try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
-    header[magic.len] = 4;
+    header[magic.len] = format_version;
+    std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.mapId(), .little);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
+    try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
     std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.sweepId(), .little);
     header[magic.len + 1] = @backingInt(sim.Kind.newyork);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
@@ -655,4 +672,25 @@ test "headless replay checks the entire chart block without retaining it" {
     inline for (.{ .keep, .verify }) |mode| {
         try std.testing.expectError(error.CorruptReplay, Player.init(source, arena.allocator(), mode));
     }
+}
+
+test "version 4 checkpoints retain the original direct flight rules" {
+    const t = std.testing;
+    const s = try t.allocator.create(sim.Lisbon);
+    defer t.allocator.destroy(s);
+    s.* = sim.Lisbon.start();
+    s.rate = 0;
+    const d = &s.drones[0];
+    d.state = .returning;
+    d.battery = 0;
+    d.pos.x += 120;
+    var buffer = Io.Writer.Allocating.init(t.allocator);
+    defer buffer.deinit();
+    try checkpoint(&buffer.writer, s, 4);
+    var reader = Io.Reader.fixed(buffer.written());
+    try checkpoint(&reader, s, 4);
+    try t.expect(!s.enforce_range);
+    const x = d.pos.x;
+    s.stepSerial(0.25);
+    try t.expectEqual(x - 4, d.pos.x);
 }

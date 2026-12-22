@@ -42,7 +42,7 @@ zig run src/sweep_ids.zig
 zig build test
 ```
 
-Commit `src/data/sweep_ids.zig` with the inputs. The tests recompute all fingerprints and fail on stale values. A direct build of either sweep uses the checked-in IDs, so regenerate them before comparing local edits. Outside London, recordings use the same IDs. Refresh them before recording or opening replays after a map change. Check the [depot names](../metros.zig) against the new site order. The importer can suggest nearby names with `--names FILE`.
+Commit `src/data/sweep_ids.zig` with the inputs. The tests recompute all fingerprints and fail on stale values. A direct build of either sweep uses the checked-in IDs, so regenerate them before comparing local edits. Outside London, sweeps and v5 recordings combine the map ID with the [battery model](../../docs/model.md#metro) version. Older v4 recordings use the map ID alone. Refresh them before recording or opening replays after a map change. Check the [depot names](../metros.zig) against the new site order. The importer can suggest nearby names with `--names FILE`.
 
 ## Geometry and coverage
 

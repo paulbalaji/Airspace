@@ -36,6 +36,7 @@ const Row = struct {
         s.delivered = 0;
         s.requested = 0;
         s.dropped = 0;
+        s.range_drops = 0;
     }
 
     pub fn finish(row: *Row, s: anytype) void {
@@ -232,7 +233,10 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
 test "sweep fingerprints match city inputs" {
     try std.testing.expectEqual(try @import("sweep_ids.zig").london(std.testing.allocator), sim.Kind.metro.sweepId());
     inline for (std.enums.values(sim.Kind)) |kind| {
-        if (comptime !kind.isLondon()) try std.testing.expectEqual(kind.fingerprint(), kind.sweepId());
+        if (comptime !kind.isLondon()) {
+            try std.testing.expectEqual(kind.fingerprint(), kind.mapId());
+            try std.testing.expect(kind.mapId() != kind.sweepId());
+        }
     }
 }
 

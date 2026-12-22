@@ -14,7 +14,7 @@ pub const Point = struct {
 };
 
 pub const Purpose = enum { full, sweep };
-pub const State = enum { idle, outbound, returning, waiting, charging };
+pub const State = enum { idle, outbound, returning, waiting, charging, grounded };
 pub const Policy = enum { fcfs, sjf, llv, split, rate, hrrn };
 
 const speed = 16; // metres per second
@@ -228,6 +228,11 @@ pub const Kind = enum {
 
     // Replay and CLI tools use the generated IDs without linking every mesh.
     pub fn sweepId(kind: Kind) u64 {
+        const id = kind.mapId();
+        return if (kind.isLondon()) id else std.hash.Wyhash.hash(id, "direct-battery-v1");
+    }
+
+    pub fn mapId(kind: Kind) u64 {
         const ids = @import("data/sweep_ids.zig");
         return switch (kind) {
             .thesis, .stress, .metro => ids.london,
@@ -297,6 +302,10 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         pads_per_depot: usize = if (metro) per_hub / 6 else (n + 29) / 30,
         weather: Weather = .calm,
         events: Interventions = .{},
+        // Earlier direct-route recordings allowed flights beyond battery range.
+        enforce_range: bool = direct,
+        range_drops: u32 = 0,
+        grounded: u32 = 0,
         depots: [slots]Point,
         homes: [stops]Point,
         drones: [n]Drone = undefined,
@@ -427,9 +436,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             if (queue.len > Queue.capacity) {
                 const evicted = queue.remove(self.policy, self.elapsed, true);
                 if (thesis and self.sharing and self.transfer(depot, evicted)) return;
-                self.stats[depot].dropped += 1;
-                self.stats[depot].evicted_value += evicted.value(self.elapsed + evicted.duration) - 2 * evicted.duration * 0.000055 * 8355.1 / 3600;
-                self.dropped += 1;
+                self.drop(depot, evicted);
             } else self.queued += 1;
         }
 
@@ -491,6 +498,29 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             return .{ .used = used, .arrived = !drone.route.advance() };
         }
 
+        // If changed wind or steering spent the reserve, land in place
+        // rather than starting a step that could exhaust the pack.
+        fn landNow(self: *const Self, d: *const Drone, dt: f32) bool {
+            // Even a 2.3 kg payload in a storm uses less than 0.002 packs/s.
+            if (!direct or !self.enforce_range or d.battery > dt * 0.002) return false;
+            const distance = d.pos.distance(d.target);
+            const velocity = self.weather.groundSpeed(d.pos, d.target, distance);
+            const travel = @min(distance, velocity * dt);
+            const needed = travel / velocity * (speed / @as(f32, range)) * self.weather.power(d.payload);
+            if (d.state == .returning and travel == distance) return d.battery < needed;
+            return d.battery <= needed;
+        }
+
+        fn flight(self: *const Self, field: ?*const Field, i: usize, d: *Drone, dt: f32, results: anytype) Motion {
+            if (self.landNow(d, dt)) {
+                const available = d.battery;
+                d.battery = 0;
+                return .{ .used = available, .arrived = false };
+            }
+            if (@TypeOf(results) != @TypeOf(null)) return results[i].apply(d, self.elapsed);
+            return move(field, i, d, self.weather, self.elapsed, dt);
+        }
+
         // Each aircraft moves using the position snapshot at the start of the tick.
         // Commit shared counters, arrivals and altitude reservations in ID order.
         const Flights = struct {
@@ -505,7 +535,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 const s = job.model;
                 for (lane * job.limit / lanes..(lane + 1) * job.limit / lanes) |i| {
                     const d = &s.drones[i];
-                    if (d.state == .outbound or d.state == .returning) job.results[i] = move(job.field, i, d, s.weather, s.elapsed, job.dt);
+                    if (d.state == .outbound or d.state == .returning) job.results[i] = s.flight(job.field, i, d, job.dt, null);
                 }
             }
         };
@@ -596,18 +626,44 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             }
         }
 
-        fn dispatchIdle(self: *Self, drone: *Drone) void {
+        fn drop(self: *Self, depot: usize, order: Order) void {
+            self.stats[depot].dropped += 1;
+            self.stats[depot].evicted_value += order.value(self.elapsed + order.duration) - 2 * order.duration * 0.000055 * 8355.1 / 3600;
+            self.dropped += 1;
+        }
+
+        fn roundTrip(self: *const Self, origin: Point, order: Order) f32 {
+            const dest = order.destination;
+            const distance = self.assignments[order.stop].distance;
+            const outbound = distance / self.weather.groundSpeed(origin, dest, distance);
+            const returning = distance / self.weather.groundSpeed(dest, origin, distance);
+            return (outbound * self.weather.power(order.payload) + returning * self.weather.power(0)) * (speed / @as(f32, range));
+        }
+
+        fn dispatchIdle(self: *Self, drone: *Drone) bool {
             const queue = &self.queues[drone.depot];
             const origin = self.depots[drone.depot];
             const policy: Policy = if (self.policy == .split) (if (drone.split_sjf) .sjf else .llv) else self.policy;
-            drone.order = queue.remove(policy, self.elapsed, false);
-            self.queued -= 1;
+            while (queue.len > 0) {
+                const order = queue.remove(policy, self.elapsed, false);
+                self.queued -= 1;
+                // Use launch weather, not the estimate made at enqueue. Keep
+                // ten percent of a full pack for steering and rounding.
+                if (direct and self.enforce_range and self.roundTrip(origin, order) + 0.10 > drone.battery) {
+                    self.range_drops += 1;
+                    self.drop(drone.depot, order);
+                    continue;
+                }
+                drone.order = order;
+                break;
+            } else return false;
             drone.target = drone.order.destination;
             drone.state = .outbound;
             drone.pulse_start = -2;
             drone.dispatched = self.elapsed;
             drone.payload = drone.order.payload;
             drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, false) else plan(origin, drone.target);
+            return true;
         }
 
         fn beginReturn(self: *const Self, drone: *Drone) void {
@@ -638,13 +694,19 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         continue;
                     }
                     if (self.queues[d.depot].len == 0) continue;
-                    self.dispatchIdle(d);
+                    if (!self.dispatchIdle(d)) continue;
                     next.add(i, d, true);
                     launches.ids.set(i);
                     launches.limit = @max(launches.limit, i + 1);
                     d.state = .idle;
                 },
                 .outbound, .returning => {
+                    if (self.landNow(d, 0.25)) {
+                        var copy = d.*;
+                        copy.state = .grounded;
+                        next.add(i, &copy, false);
+                        continue;
+                    }
                     // Steering is only attempted when travel < distance.
                     // Arrival outcomes for this tick depend solely on the
                     // current waypoint, position and weather.
@@ -724,7 +786,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                                 if (!launch[drone.depot]) continue;
                                 launch[drone.depot] = false;
                             }
-                            self.dispatchIdle(drone);
+                            if (!self.dispatchIdle(drone)) continue;
                             if (options.prefix) |end| end.* = @max(limit, i + 1);
                         }
                     },
@@ -735,16 +797,19 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                             dock.busy -= 1;
                         }
                     },
-                    .waiting => {},
+                    .waiting, .grounded => {},
                     .outbound, .returning => {
-                        const motion = if (resident)
-                            batch.results[i].apply(drone, self.elapsed)
-                        else if (distribute)
+                        const motion = if (distribute)
                             flights.results[i]
                         else
-                            move(field, i, drone, self.weather, self.elapsed, dt);
+                            self.flight(field, i, drone, dt, if (resident) batch.results else null);
                         stats.energy += motion.used;
-                        if (motion.arrived) {
+                        if (direct and self.enforce_range and drone.battery == 0 and !motion.arrived) {
+                            if (before == .outbound) self.drop(drone.depot, drone.order);
+                            self.grounded += 1;
+                            drone.state = .grounded;
+                            drone.altitude = 0;
+                        } else if (motion.arrived) {
                             if (drone.state == .outbound) {
                                 const duration = self.elapsed - drone.order.created;
                                 const value = drone.order.value(self.elapsed);
@@ -1234,4 +1299,63 @@ test "a held depot completes airborne work and charging, then drains its backlog
     s.step(1);
     try std.testing.expectEqual(Sim.fleetAt(0), s.active());
     try std.testing.expectEqual(s.requested, s.delivered + s.dropped + s.queued + s.active());
+}
+
+test "direct dispatch rechecks wind, drops an infeasible load and launches the next one" {
+    const t = std.testing;
+    const s = try t.allocator.create(Lisbon);
+    defer t.allocator.destroy(s);
+    const home = Point{ .x = 4550, .z = 0 };
+    s.* = Lisbon.init(@splat(base), @splat(home));
+    s.rate = 0;
+    s.enqueue(home, .{ .payload = 2.3, .fee = 10 }, 0, 4550, 0);
+    s.enqueue(home, .{ .payload = 0, .fee = 12 }, 0, 4550, 0);
+    s.weather = .storm;
+    s.stepSerial(0.25);
+    try t.expectEqual(2, s.requested);
+    try t.expectEqual(1, s.dropped);
+    try t.expectEqual(1, s.stats[0].dropped);
+    try t.expectEqual(1, s.range_drops);
+    try t.expectEqual(0, s.queued);
+    try t.expectEqual(1, s.active());
+    try t.expectEqual(0, s.drones[0].payload);
+    try t.expectEqual(0, s.stats[0].energy);
+}
+
+test "direct flights unable to cover another step land in place, except a reachable pad" {
+    const t = std.testing;
+    const s = try t.allocator.create(Lisbon);
+    defer t.allocator.destroy(s);
+    s.* = Lisbon.init(@splat(base), @splat(address));
+    s.rate = 0;
+    for (0..3) |_| s.enqueue(address, .{ .payload = 0, .fee = 10 }, 0, 160, 0);
+    s.stepSerial(0.25);
+    const outbound = &s.drones[0];
+    const returning = &s.drones[Lisbon.hubs];
+    const landing = &s.drones[2 * Lisbon.hubs];
+    outbound.battery = 0.00028;
+    returning.battery = 0.00028;
+    returning.pos = address;
+    s.beginReturn(returning);
+    landing.pos = .{ .x = 2.25, .z = 0 };
+    landing.battery = 0.25 * @as(f32, 0.001) * Weather.storm.power(0);
+    s.beginReturn(landing);
+    s.weather = .storm;
+    s.stepSerial(0.25);
+    try t.expectEqual(2, s.grounded);
+    try t.expectEqual(State.grounded, outbound.state);
+    try t.expectEqual(State.grounded, returning.state);
+    try t.expectEqual(State.charging, landing.state);
+    try t.expectEqual(0, landing.battery);
+    try t.expectEqual(0, s.active());
+    try t.expectEqual(1, s.dropped);
+    try t.expectEqual(1, s.stats[0].dropped);
+    try t.expectEqual(0, s.delivered);
+    const energy = s.stats[0].energy;
+    s.stepSerial(0.25);
+    try t.expectEqual(energy, s.stats[0].energy);
+    try t.expectEqual(base, outbound.pos);
+    try t.expectEqual(address, returning.pos);
+    try t.expectEqual(0, returning.altitude);
+    try t.expectEqual(0, outbound.battery);
 }
