@@ -241,7 +241,7 @@ const detail = @import("orbit.zig").detail;
 fn vec(a: @Vector(3, f32)) r.Vector3 {
     return .{ .x = a[0], .y = a[1], .z = a[2] };
 }
-fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
+fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Camera3D {
     const width = viewport.width;
     const height = viewport.height;
     const base = @max(58 / width, 37 / height);
@@ -249,7 +249,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
         const mouse = r.GetMousePosition();
         const delta = r.GetMouseDelta();
         const wheel = r.GetMouseWheelMove();
-        view.zoomAt(wheel, mouse.x - width / 2, mouse.y - viewport.y - height / 2, base, r.GetFrameTime());
+        view.zoomAt(wheel, mouse.x - width / 2, mouse.y - viewport.y - height / 2, base, dt);
         const primary = r.IsMouseButtonDown(r.MOUSE_BUTTON_LEFT);
         if (r.IsMouseButtonDown(r.MOUSE_BUTTON_RIGHT) or (primary and r.IsKeyDown(r.KEY_LEFT_SHIFT))) {
             view.rotate(delta.x, delta.y);
@@ -486,7 +486,11 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     var history: History = .{};
     var heat: History.Layer = .off;
     const speeds = [_]f32{ 1, 5, 20, 60 };
+    var previous_frame = r.GetTime();
     while (!r.WindowShouldClose()) {
+        const now = r.GetTime();
+        const dt: f32 = @floatCast(now - previous_frame);
+        previous_frame = now;
         const w = r.GetScreenWidth();
         const h = r.GetScreenHeight();
         if (r.IsKeyPressed(r.KEY_G)) {
@@ -569,7 +573,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 acc = 0;
             }
         } else dragging = false;
-        if (!paused and (!simulated or target == t.position())) acc += r.GetFrameTime() * (if (simulated) speeds[speed] else 1);
+        if (!paused and (!simulated or target == t.position())) acc += dt * (if (simulated) speeds[speed] else 1);
         if (simulated) {
             if (!paused and t.position() == end and target == end) {
                 target = 0;
@@ -594,7 +598,16 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             }
         }
         r.BeginDrawing();
-        defer r.EndDrawing();
+        var wait = false;
+        defer {
+            if (wait) r.EnableEventWaiting();
+            r.EndDrawing();
+            if (wait) {
+                r.DisableEventWaiting();
+                // Time spent waiting for input belongs to the paused frame.
+                previous_frame = r.GetTime();
+            }
+        }
         r.ClearBackground(c(0x15152b));
         if (graphs) {
             graphs = charts.draw(s, w, h, saved);
@@ -605,7 +618,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         // Keep one pixel under each horizontal HUD edge to preserve framing.
         const map_height = layout.mapHeight();
         const viewport = r.Rectangle{ .y = 65, .width = @floatFromInt(left), .height = @floatFromInt(map_height) };
-        const cam = mapCamera(&view, viewport, dragging or panels.drag != .none);
+        const cam = mapCamera(&view, viewport, dragging or panels.drag != .none, dt);
         // A saved replay never uses the real-time clock. Advance that spare
         // model without touching the playhead, chart history or file decoder.
         const ready = heat != .off and !dragging and target == t.position() and
@@ -647,7 +660,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
         if (!Model.thesis and effects.* and heat == .off) {
             // Keep rain smooth at 4 Hz and readable even at 60x.
-            if (!paused) weather_seconds += r.GetFrameTime();
+            if (!paused) weather_seconds += dt;
             @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
         }
         if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport);
@@ -734,6 +747,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         rect(@divTrunc(left, 2) - 24, layout.divider, 48, 3, if (edge == .charts) mint else ui.muted);
         if (!saved and simulated) t.edited();
+        // Buttons edit state after the map draws. Present the next frame before
+        // sleeping, and let camera easing, replay seeks and heatmaps finish.
+        wait = paused and !graphs and !dragging and !click and
+            !r.IsMouseButtonDown(0) and !r.IsMouseButtonDown(1) and
+            view.pending_zoom == 0 and (!simulated or t.position() == target) and
+            (heat == .off or ready or target == end);
     }
     return null;
 }
