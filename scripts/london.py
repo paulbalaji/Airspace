@@ -211,13 +211,19 @@ def build(features):
 
 def write_tiles(tiles):
     meta, data = bytearray(), bytearray()
-    for tile in tiles:
+
+    def append(records):
         # Preserve the first occurrence of each position/colour pair so
         # neighbouring triangles also have neighbouring indices.
-        records = np.frombuffer(tile, dtype='V7')
         unique, first, inverse = np.unique(records, return_index=True, return_inverse=True)
         if len(unique) > 65536:
-            raise ValueError('A London tile exceeds raylib’s 16-bit index range')
+            # Split on triangle boundaries, retaining draw order for coplanar
+            # surfaces. Each child gets its own bounds and 16-bit indices.
+            triangles = len(records) // 3
+            middle = triangles // 2 * 3
+            append(records[:middle])
+            append(records[middle:])
+            return
         order = first.argsort()
         vertices = unique[order].view('u1').reshape(-1, 7)
         indices = order.argsort()[inverse].astype('<u2')
@@ -226,6 +232,9 @@ def write_tiles(tiles):
                                 xyz['f0'].max(), xyz['f1'].max(), xyz['f2'].max()))
         data.extend(np.diff(vertices, axis=0, prepend=np.zeros((1, 7), 'u1')).tobytes())
         data.extend(np.diff(indices, prepend=np.uint16(0)).tobytes())
+
+    for tile in tiles:
+        append(np.frombuffer(tile, dtype='V7'))
     (OUT / 'tiles.bin').write_bytes(meta)
     (OUT / 'london.bin').write_bytes(zlib.compress(data, 6))
 
