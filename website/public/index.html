@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0e1c">
+  <title>Airspace · Drone delivery simulator</title>
+  <meta name="description" content="Explore ten cities in Airspace, an open-source drone delivery simulator built in Zig. Compare dispatch policies, replay flights and run experiments on your Mac.">
+  <meta property="og:title" content="Airspace · Drone delivery simulator">
+  <meta property="og:description" content="Fly 6,000 simulated drones, compare dispatch policies and replay a day of deliveries.">
+  <meta property="og:type" content="website">
+  <link rel="canonical" href="https://airspace.pbio.xyz/">
+  <meta property="og:url" content="https://airspace.pbio.xyz/">
+  <meta property="og:image" content="https://airspace.pbio.xyz/assets/thames.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1100">
+  <meta property="og:image:height" content="585">
+  <meta property="og:image:alt" content="Drones steer apart near Tower Bridge and HMS Belfast in Airspace. Map © OpenStreetMap contributors.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://airspace.pbio.xyz/assets/thames.jpg">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/thames.webp" as="image">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m3 5 7 7-7 7m10 0h8"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1"/><path d="M15 5V3H3v13h2"/></symbol>
+  </svg>
+
+  <header>
+    <div class="wrap mast">
+      <a href="#top" class="logo"><img width="38" height="38" src="assets/icon.svg" alt="">Airspace</a>
+      <nav aria-label="Main">
+        <a href="#cities">Cities</a>
+        <a href="#dispatch">Research</a>
+        <a href="#performance">Performance</a>
+        <a href="#install">Install</a>
+      </nav>
+      <a class="github" href="https://github.com/paulbalaji/airspace">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="scene">
+        <video id="thames" preload="none" src="assets/thames.mp4" muted playsinline loop poster="assets/thames.webp" aria-label="Simulated drones steer apart in the rain as Tower Bridge opens for a sailing barge."></video>
+      </div>
+      <div class="wrap hero-inner">
+        <div class="intro">
+          <p class="eyebrow"><span class="signal" aria-hidden="true"><i></i><i></i><i></i></span> Open source <span class="slash">/</span> Built in Zig</p>
+          <h1 id="headline">6,000 drones.<br><em>One airspace.</em></h1>
+          <p class="lead">Simulate drone deliveries across ten cities. Set the dispatch rules, watch traffic build and rewind to try a different decision.</p>
+          <div class="actions">
+            <a href="#install" class="button"><svg aria-hidden="true"><use href="#terminal"/></svg>Run locally</a>
+            <a href="#cities" class="explore">Explore cities <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+        </div>
+        <div class="playback">
+          <button type="button" id="toggle" aria-label="Play video" class="round" hidden><svg aria-hidden="true"><use href="#play"/></svg></button>
+          <div><span class="label">London · Tower Bridge</span><span class="clip">Viewer recording / 3,000 drones</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap block" id="cities" aria-labelledby="cities-title">
+      <div class="section-head">
+        <div><p class="eyebrow"><span>01</span> City atlas</p><h2 id="cities-title">Choose a city.</h2></div>
+        <p>Each city starts with the same 6,000 drones, 20 depots and 1,000 charging pads. Switch views to see where the traffic gathers.</p>
+      </div>
+      <div class="atlas">
+        <div id="city-list" aria-label="City screenshots" role="group">
+          <a class="selected" href="assets/london.webp" data-country="UK">London</a>
+          <a href="assets/newyork.webp" data-country="US">New York</a>
+          <a href="assets/tokyo.webp" data-country="JP">Tokyo</a>
+          <a href="assets/singapore.webp" data-country="SG">Singapore</a>
+          <a href="assets/lisbon.webp" data-country="PT">Lisbon</a>
+          <a href="assets/barcelona.webp" data-country="ES">Barcelona</a>
+          <a href="assets/sydney.webp" data-country="AU">Sydney</a>
+          <a href="assets/toronto.webp" data-country="CA">Toronto</a>
+          <a href="assets/capetown.webp" data-country="ZA">Cape Town</a>
+          <a href="assets/buenosaires.webp" data-country="AR">Buenos Aires</a>
+        </div>
+        <figure>
+          <a href="assets/london.webp" id="screen" aria-label="Enlarge London screenshot">
+            <img src="assets/london.webp" width="1050" height="730" loading="lazy" alt="London drone traffic and network charts in the native Airspace viewer">
+            <span class="round"><svg aria-hidden="true"><use href="#expand"/></svg></span>
+          </a>
+          <figcaption>
+            <span aria-live="polite" id="city-caption">London</span>
+            <span class="label">Native viewer <span class="slash">/</span> 02:30</span>
+            <div class="stepper" hidden>
+              <button type="button" aria-label="Previous city" data-step="-1"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+              <button type="button" aria-label="Next city" data-step="1"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+      <p class="note">London models restricted airspace. Other cities use direct routes between hypothetical depots and mapped addresses. <a href="https://github.com/paulbalaji/airspace/blob/main/src/data/README.md">Map assumptions</a></p>
+    </section>
+
+    <section class="band" id="dispatch" aria-labelledby="dispatch-title">
+      <div class="wrap block split">
+        <div>
+          <p class="eyebrow"><span>02</span> Scheduling research</p>
+          <h2 id="dispatch-title">Which order<br> flies first?</h2>
+          <p>Give six dispatch policies the same 1,959 orders in London. Prioritising the shortest flights completes the most deliveries. Ranking by fee per second earns more, but drops 41 extra orders.</p>
+          <p class="note">One simulation from the two-depot research scenario. Airspace builds on Paul Balaji’s <a href="https://github.com/paulbalaji/drone-sim">dissertation</a> and <a href="https://doi.org/10.1145/3306309.3306339">published research</a>.</p>
+        </div>
+        <div class="study">
+          <div class="study-head">
+            <h3>London <span>·</span> 30 drones</h3>
+            <label hidden><span class="sr">Compare by</span>
+              <select id="metric">
+                <option value="dropped">Orders dropped</option>
+                <option value="delivered">Orders delivered</option>
+                <option value="profit">Profit (GBP)</option>
+                <option value="seconds">Mean delivery (s)</option>
+              </select>
+            </label>
+          </div>
+          <div id="comparison" aria-live="polite"></div>
+          <p class="note" id="summary">The shortest job first policy dropped 128 orders. Rate dropped 169.</p>
+          <div class="study-foot">
+            <span class="label">359 min <span class="slash">/</span> Seed 42</span>
+            <a class="text-link" href="https://github.com/paulbalaji/airspace/blob/main/docs/comparison.csv">View data <svg aria-hidden="true"><use href="#external"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap block split" id="performance" aria-labelledby="performance-title">
+      <div>
+        <p class="eyebrow"><span>03</span> Performance</p>
+        <h2 id="performance-title">A day in<br><em>49.27 seconds.</em></h2>
+        <p>Airspace recorded 24 hours of London deliveries on a 15-core M5 Pro. That’s 1,754× real time, including the time to save the replay.</p>
+        <a class="text-link" href="https://github.com/paulbalaji/airspace/issues/37#issuecomment-7956978868">Read the benchmark <svg aria-hidden="true"><use href="#external"/></svg></a>
+      </div>
+      <div class="record">
+        <h3>Replay the same day twice.</h3>
+        <p>Record a run without opening a window. In the viewer, scrub to a busy minute and inspect each flight. From the command line, branch the recording to compare different dispatch rules.</p>
+        <dl>
+          <div><dt>Aircraft</dt><dd>6,000</dd></div>
+          <div><dt>Orders / min</dt><dd>6,000</dd></div>
+          <div><dt>Weather</dt><dd>Calm</dd></div>
+          <div><dt>Dispatch</dt><dd>First come, first served</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="install" class="band" aria-labelledby="install-title">
+      <div class="wrap block split">
+        <div>
+          <p class="eyebrow"><span>04</span> Installation</p>
+          <h2 id="install-title">Run Airspace.</h2>
+          <p>Build the native viewer on an Apple Silicon Mac with Git, Homebrew and Python 3. Tested with Zig 0.17.1 and raylib 6.2. All ten maps work offline.</p>
+          <a class="text-link" href="https://github.com/paulbalaji/airspace#run-locally">Full setup guide <svg aria-hidden="true"><use href="#external"/></svg></a>
+        </div>
+        <div class="shell">
+          <div class="study-head"><span class="label">macOS / Terminal</span><button type="button" id="copy-commands" hidden><svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy commands</span></button></div>
+          <pre tabindex="0" aria-label="Terminal commands"><code id="commands">git clone https://github.com/paulbalaji/airspace.git
+cd airspace
+brew install raylib
+python3 -m pip install --target .tools/v17 ziglang==0.17.1
+export PATH="$PWD/.tools/v17/ziglang:$PATH"
+zig build run -Doptimize=fast -Draylib="$(brew --prefix raylib)"</code></pre>
+          <p class="note">To see the river scene, select <strong>Stress 3,000</strong>, press <kbd>7</kbd> and click <strong>Wind</strong> twice. Tower Bridge starts lifting at 02:30.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <a href="#top" class="logo"><img width="32" height="32" src="assets/icon.svg" alt="">Airspace</a>
+    <div><a href="https://github.com/paulbalaji/airspace/blob/main/LICENSE">MIT license</a> · Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a><br>Research simulation only. Unsuitable for navigation.</div>
+  </footer>
+
+  <dialog id="enlarged" aria-label="Viewer screenshot">
+    <button type="button" class="round" aria-label="Close screenshot" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <img width="1050" height="730" alt="">
+  </dialog>
+</body>
+</html>
