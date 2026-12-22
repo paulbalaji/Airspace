@@ -6,7 +6,7 @@ const Io = std.Io;
 
 fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize) !struct { recorded: sim.Policy, states: []Model } {
     try source.checkWindow(start, horizon);
-    const playback = try replay.Playback(Model).init(source, alloc);
+    const playback = try replay.Playback(Model).init(source, alloc, .verify);
     const states = try alloc.alloc(Model, sim.policies.len);
     try playback.restoreAt(&states[0], start);
     const recorded = states[0].policy;

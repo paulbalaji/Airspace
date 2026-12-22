@@ -300,6 +300,21 @@ pub const Block = struct {
         return result;
     }
 
+    // Hash stored bytes without materializing a block. Chart rows are raw,
+    // while the heatmap index binds to the checkpoint as stored on disk.
+    pub fn storedHash(self: Block, source: Source, scratch: []u8, seed: u64) !u64 {
+        std.debug.assert(scratch.len != 0);
+        var hash = Hash.init(seed);
+        var pos: usize = 0;
+        while (pos < self.stored) {
+            const bytes = scratch[0..@min(scratch.len, self.stored - pos)];
+            try source.read(self.offset + pos, bytes);
+            hash.update(bytes);
+            pos += bytes.len;
+        }
+        return hash.final();
+    }
+
     pub fn load(self: Block, source: Source, bytes: []u8, scratch: []u8, seed: u64) !void {
         if (self.len != bytes.len) return error.InvalidReplay;
         if (self.stored == self.len) {
@@ -328,7 +343,7 @@ pub fn Playback(comptime Model: type) type {
         samples: []row(Model),
         scratch: []u8,
 
-        pub fn init(source: Source, arena: std.mem.Allocator) !Self {
+        pub fn init(source: Source, arena: std.mem.Allocator, comptime charts: enum { keep, verify }) !Self {
             if (source.kind != Model.kind) return error.InvalidScenario;
             const blocks = try arena.alloc(Block, source.end / interval + 1);
             var offset: u64 = header_len + if (Model.kind == .lisbon) @sizeOf(u64) else 0;
@@ -340,9 +355,14 @@ pub fn Playback(comptime Model: type) type {
             }
             const chart = try Block.index(source, &offset);
             if (offset != try source.file.length(source.io)) return error.InvalidReplay;
-            const samples = try arena.alloc(row(Model), source.end / timeline.sample_ticks + 1);
-            try chart.load(source, std.mem.sliceAsBytes(samples), &.{}, 0);
-            return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
+            const rows = source.end / timeline.sample_ticks + 1;
+            if (chart.stored != chart.len or chart.len != rows * @sizeOf(row(Model))) return error.InvalidReplay;
+            const scratch = try arena.alloc(u8, largest);
+            const samples: []row(Model) = if (charts == .keep) try arena.alloc(row(Model), rows) else &.{};
+            if (charts == .keep) {
+                try chart.load(source, std.mem.sliceAsBytes(samples), &.{}, 0);
+            } else if (try chart.storedHash(source, scratch, 0) != chart.hash) return error.CorruptReplay;
+            return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = scratch };
         }
 
         fn decode(self: Self, s: *Model, index: usize) !void {
@@ -410,7 +430,7 @@ test "saved runs restore the exact tick, chart history and settings across check
         try std.testing.expectEqual(if (kind == .lisbon) 4 else 3, source.version);
         try std.testing.expectEqual(Model.kind, source.kind);
         try std.testing.expectEqual(720, source.end);
-        const run = try Playback(Model).init(source, alloc);
+        const run = try Playback(Model).init(source, alloc, .keep);
         const t = try alloc.create(timeline.Timeline(Model));
         const s = &t.state;
         s.* = Model.start();
@@ -506,13 +526,13 @@ test "reject invalid durations, accidental overwrites, truncated and damaged rec
     {
         const truncated = try Source.open(io, tmp.dir, name);
         defer truncated.close();
-        try std.testing.expectError(error.InvalidReplay, Player.init(truncated, arena.allocator()));
+        try std.testing.expectError(error.InvalidReplay, Player.init(truncated, arena.allocator(), .keep));
     }
     data[header_len + 16] ^= 1;
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
     const damaged = try Source.open(io, tmp.dir, name);
     defer damaged.close();
-    const run = try Player.init(damaged, arena.allocator());
+    const run = try Player.init(damaged, arena.allocator(), .keep);
     const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
     try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
     try std.testing.expectError(error.CorruptReplay, run.restoreAt(&t.state, 1));
@@ -542,13 +562,13 @@ test "reject oversized stored and decoded lengths before allocating, and bound i
         try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
         const bad = try Source.open(io, tmp.dir, name);
         defer bad.close();
-        try std.testing.expectError(error.InvalidReplay, Player.init(bad, arena.allocator()));
+        try std.testing.expectError(error.InvalidReplay, Player.init(bad, arena.allocator(), .keep));
     }
     std.mem.writeInt(u32, decoded, len - 1, .little);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
     const bad = try Source.open(io, tmp.dir, name);
     defer bad.close();
-    const run = try Player.init(bad, arena.allocator());
+    const run = try Player.init(bad, arena.allocator(), .keep);
     const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
     try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
 }
@@ -586,12 +606,45 @@ test "versions 1 and 2 widen checkpoint statistics and preserve chart samples" {
         try tmp.dir.writeFile(io, .{ .sub_path = "legacy", .data = file.written() });
         const source = try Source.open(io, tmp.dir, "legacy");
         defer source.close();
-        const run = try Playback(sim.Thesis).init(source, alloc);
+        const run = try Playback(sim.Thesis).init(source, alloc, .keep);
         var restored: sim.Thesis = undefined;
         try run.restoreAt(&restored, 0);
         try std.testing.expectEqualSlices(u8, state.written(), run.restoredPayload(0));
         try std.testing.expectEqual(s.policy, restored.policy);
         try std.testing.expectEqualDeep(s.stats, restored.stats);
         try std.testing.expectEqualSlices(row(sim.Thesis), &rows, run.samples);
+        const headless = try Playback(sim.Thesis).init(source, alloc, .verify);
+        try std.testing.expectEqual(0, headless.samples.len);
+        try headless.restoreAt(&restored, 0);
+        try std.testing.expectEqualDeep(s.stats, restored.stats);
+    }
+}
+
+test "headless replay checks the entire chart block without retaining it" {
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    var state = sim.Thesis.start();
+    try record(io, alloc, tmp.dir, "run", 12, &state);
+    const source = try Source.open(io, tmp.dir, "run");
+    defer source.close();
+    const Player = Playback(sim.Thesis);
+    const replayed = try Player.init(source, arena.allocator(), .verify);
+    try std.testing.expectEqual(0, replayed.samples.len);
+    const last = replayed.blocks[replayed.blocks.len - 1];
+    var pos = last.offset + last.stored;
+    const chart = try Block.index(source, &pos);
+    try std.testing.expect(chart.len > replayed.scratch.len);
+    const file = try tmp.dir.openFile(io, "run", .{ .mode = .write_only });
+    defer file.close(io);
+    var byte: [1]u8 = undefined;
+    try source.read(pos - 1, &byte);
+    byte[0] ^= 1;
+    try file.writePositionalAll(io, &byte, pos - 1);
+    inline for (.{ .keep, .verify }) |mode| {
+        try std.testing.expectError(error.CorruptReplay, Player.init(source, arena.allocator(), mode));
     }
 }
