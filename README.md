@@ -29,7 +29,7 @@ Choose a city under **Change scenario**. Each has 20 depots, 6,000 drones, 1,000
 
 Barcelona, Buenos Aires, Cape Town, Lisbon, London, New York, Singapore, Sydney, Tokyo and Toronto are available [in the atlas](https://airspace.pbio.xyz/#cities). Only London models [restricted airspace](docs/restrictions.md). The other cities use direct routes and hypothetical depots. In Cape Town and Barcelona, some storm flights [continue at zero charge](docs/model.md#metro).
 
-Drag to pan, scroll to zoom and right-drag to rotate or tilt. Hover over a depot or aircraft to inspect it. Press **H** to recenter, **G** for network charts and **Space** to pause. [See all controls](docs/viewer.md#controls).
+Drag to pan, scroll to zoom and right-drag to rotate or tilt. Click a depot row to pause launches, press **S** for a two-minute squall and rewind to try a different response. Press **H** to recenter, **G** for charts and **Space** to pause. [See all controls](docs/viewer.md#controls).
 
 ## Record a day and replay it later
 

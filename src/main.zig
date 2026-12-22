@@ -180,6 +180,16 @@ const Depot = struct {
         return closest;
     }
 
+    fn icon(x: i32, y: i32, size: i32, selected: bool, held: bool) void {
+        if (!held) return ui.depotIcon(x, y, size, selected);
+        const edge = size + 2;
+        ui.tile(x - edge, y - edge, edge * 2, edge * 2, if (selected) gold else ui.base);
+        ui.tile(x - size, y - size, size * 2, size * 2, ui.pink);
+        const h = @divTrunc(size, 2);
+        rect(x - 4, y - h, 3, h * 2, ui.base);
+        rect(x + 1, y - h, 3, h * 2, ui.base);
+    }
+
     fn tooltip(viewport: r.Rectangle, pos: r.Vector2, width: i32) struct { x: i32, y: i32 } {
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
@@ -194,7 +204,7 @@ const Depot = struct {
     }
 };
 
-fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle, depot: *?usize) void {
+fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view: Orbit, viewport: r.Rectangle, depot: *?usize, editable: bool) void {
     const width = viewport.width;
     const height = viewport.height;
     const metres_per_pixel = camera.fovy * 100 / height;
@@ -266,22 +276,30 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
     markers.draw();
     var positions: [Model.hubs]r.Vector2 = undefined;
     for (s.depots[0..Model.hubs], &positions) |a, *pos| pos.* = proj.screen(a, 25);
-    if (on_map) depot.* = Depot.atMap(&positions, mouse);
+    if (on_map) {
+        depot.* = Depot.atMap(&positions, mouse);
+        if (editable and r.IsKeyPressed(r.KEY_X)) {
+            if (depot.*) |i| s.events.holds.toggle(i);
+        }
+    }
     for (positions, 0..) |pos, i| {
         if (depot.* == i or !overlapsMap(viewport, pos, Depot.radius)) continue;
-        ui.depotIcon(@intFromFloat(pos.x), @intFromFloat(pos.y), Depot.radius, false);
+        Depot.icon(@intFromFloat(pos.x), @intFromFloat(pos.y), Depot.radius, false, s.events.holds.isSet(i));
     }
     // Draw the selected hub above overlapping icons and suppress the drone tooltip.
     if (depot.*) |i| {
         const pos = positions[i];
         if (!overlapsMap(viewport, pos, Depot.radius)) return;
-        ui.depotIcon(@intFromFloat(pos.x), @intFromFloat(pos.y), Depot.radius, true);
+        Depot.icon(@intFromFloat(pos.x), @intFromFloat(pos.y), Depot.radius, true, s.events.holds.isSet(i));
         var buf: [80]u8 = undefined;
         const text = if (Model.thesis) names[i] else std.fmt.bufPrintSentinel(&buf, "{d:0>2}   {s}", .{ i + 1, names[i] }, 0) catch unreachable;
-        const w = ui.textWidth(15, text) + 22;
+        var info: [128]u8 = undefined;
+        const held = s.events.holds.isSet(i);
+        const caption = if (!editable) text else std.fmt.bufPrintSentinel(&info, "{s}   /   {d} queued   /   X  {s}", .{ text, s.queues[i].len, if (held) "Resume" else "Hold" }, 0) catch unreachable;
+        const w = ui.textWidth(15, caption) + 22;
         const tip = Depot.tooltip(viewport, pos, w);
         ui.tile(tip.x, tip.y, w, 28, ui.base);
-        label(tip.x + 11, tip.y + 6, 15, gold, text);
+        label(tip.x + 11, tip.y + 6, 15, if (held) ui.pink else gold, caption);
         return;
     }
     if (hovered) |id| {
@@ -439,11 +457,16 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list:
     const bar_left = list.bar_left;
     for (start..@min(start + Depot.per_page, Model.hubs)) |i| {
         const y = Depot.rowY(i - start);
+        const held = s.events.holds.isSet(i);
         if (depot == i) {
             ui.tile(x - 6, y - 4, inner + 12, 23, ui.raised);
             if (Model.thesis) label(x, y, 13, gold, scenario.campus_codes[i]) else ui.rightNumber(x + 16, y, 13, gold, "{d:0>2}", .{i + 1});
-        } else ui.depotIcon(x + 8, y + 7, 8, false);
-        label(x + 22, y, 13, if (depot == i) gold else ui.white, Depot.name(Model, i));
+        } else Depot.icon(x + 8, y + 7, 8, false, held);
+        label(x + 22, y, 13, if (held) ui.pink else if (depot == i) gold else ui.white, Depot.name(Model, i));
+        if (held) {
+            ui.rightNumber(x + inner, y, 13, ui.pink, "Q {d}   /   Resume", .{s.queues[i].len});
+            continue;
+        }
         const airborne: i32 = @intFromFloat(rows[i + 1][1]);
         const capacity: i32 = @intCast(Model.fleetAt(i));
         const bar = inner - bar_left - 40;
@@ -518,11 +541,14 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list:
             .calm => "Wind   /   Calm",
             .breeze => "Breeze  3 m/s",
             .storm => "Storm  7 m/s",
-        }, false)) s.weather = switch (s.weather) {
-            .calm => .breeze,
-            .breeze => .storm,
-            .storm => .calm,
-        };
+        }, false)) {
+            s.events.squall = null;
+            s.weather = switch (s.weather) {
+                .calm => .breeze,
+                .breeze => .storm,
+                .storm => .calm,
+            };
+        }
     }
     return null;
 }
@@ -670,12 +696,14 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         if (!paused) heat = .off;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
         const repulsion_x = x + @as(i32, if (Model.kind == .metro) 326 else if (map != .london) 261 else 18);
+        const storm_x = repulsion_x + 275;
+        const hover_storm = !Model.thesis and !saved and !graphs and !hide_overlays and inside(storm_x, 112, 84, 28);
         const hover_repulsion = !saved and !graphs and !hide_overlays and inside(repulsion_x, 112, 268, 28);
         const toggle = !saved and !graphs and (r.IsKeyPressed(r.KEY_P) or (hover_repulsion and click));
         const repulsion = (if (simulated) t.repulsion else realtime_repulsion) != toggle;
         const restart = toggle or r.IsKeyPressed(r.KEY_R);
         if (restart) {
-            const settings = timeline.Settings.read(s);
+            const settings = timeline.Settings.restart(s);
             charts.reset();
             if (simulated) {
                 if (!saved) t.resetWithRepulsion(settings, repulsion);
@@ -754,7 +782,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         else
             .{};
         var view = initial;
-        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion, dt);
+        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion or hover_storm, dt);
         if (!std.meta.eql(view, initial)) manual = view;
         // Use the spare real-time model for replay heatmaps. Checkpoint
         // restores share playback's decoder after the frame's seek completes.
@@ -797,13 +825,19 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             last = key;
         }
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
+        const editable = !saved and !picking and !dragging and panels.drag == .none and (!simulated or t.position() == target);
+        if (!Model.thesis and editable and (r.IsKeyPressed(r.KEY_S) or (hover_storm and click)))
+            s.events.toggleStorm(&s.weather, s.elapsed);
         if (!Model.thesis and effects.* and heat == .off) {
             // Keep rain smooth at 4 Hz and readable even at 60x.
             if (!paused) weather_seconds += dt;
             @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
         }
         depots.hovered = if (picking) null else Depot.atRow(layout, depots.page, Model.hubs, mouse, mouse_y);
-        if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport, &depots.hovered);
+        if (editable and (click or r.IsKeyPressed(r.KEY_X))) {
+            if (depots.hovered) |i| s.events.holds.toggle(i);
+        }
+        if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport, &depots.hovered, editable);
         rect(x, 0, layout.map_width, 66, ui.base);
         r.DrawRectangleGradientH(x, 63, layout.map_width, 3, c(ui.pink), c(gold));
         r.DrawCircle(x + 36, 32, 18, c(ui.pink));
@@ -883,6 +917,13 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 ui.tile(repulsion_x, 112, 268, 28, if (hover_repulsion) ui.line else ui.raised);
                 label(repulsion_x + 12, 118, 14, if (repulsion) mint else gold, if (repulsion) "P   Lateral repulsion on" else "P   Lateral repulsion off");
                 label(repulsion_x + 174, 118, 14, muted, "Restarts run");
+                if (!Model.thesis) {
+                    ui.tile(storm_x, 112, 84, 28, if (hover_storm) ui.line else ui.raised);
+                    if (s.events.squall) |event| {
+                        const left: u32 = @intFromFloat(@ceil(event.end - s.elapsed));
+                        number(storm_x + 11, 118, 14, gold, "S   {d}:{d:0>2}", .{ left / 60, left % 60 });
+                    } else label(storm_x + 11, 118, 14, mint, "S   Squall");
+                }
             }
             label(x + avoiding_offset + 12, 84, 15, white, if (repulsion) "Avoiding" else "Altitude");
             ui.depotIcon(x + avoiding_offset + 93, 91, 8, false);

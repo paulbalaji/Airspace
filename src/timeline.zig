@@ -7,15 +7,24 @@ pub const Settings = struct {
     rate: f32,
     sharing: bool,
     weather: sim.Weather,
+    events: sim.Interventions = .{},
 
     pub fn read(s: anytype) Settings {
-        return .{ .policy = s.policy, .rate = s.rate, .sharing = s.sharing, .weather = s.weather };
+        return .{ .policy = s.policy, .rate = s.rate, .sharing = s.sharing, .weather = s.weather, .events = s.events };
     }
     pub fn apply(self: Settings, s: anytype) void {
         s.policy = self.policy;
         s.rate = self.rate;
         s.sharing = self.sharing;
         s.weather = self.weather;
+        s.events = self.events;
+    }
+
+    pub fn restart(s: anytype) Settings {
+        var result = read(s);
+        if (result.events.squall) |event| result.weather = event.previous;
+        result.events = .{};
+        return result;
     }
 };
 
@@ -41,6 +50,7 @@ pub fn Timeline(comptime Model: type) type {
             for (fields) |field| {
                 switch (@field(Field, field)) {
                     .assignments, .homes, .depots => continue,
+                    .events => continue, // Restored from controls at the exact edit tick.
                     else => {},
                 }
                 names[n] = field;
@@ -298,4 +308,63 @@ test "backward steps reuse only the current run and edited future" {
     t.seek(240);
     t.seek(110);
     try std.testing.expectEqual(0, t.state.requested);
+}
+
+test "rewinding and editing a squall and two dispatch holds preserves the order stream" {
+    const Model = sim.Fleet(60);
+    const T = Timeline(Model);
+    const t = try std.testing.allocator.create(T);
+    defer std.testing.allocator.destroy(t);
+    var normal = Model.start();
+    t.reset(Settings.read(&normal));
+    t.seek(119);
+    t.state.events.holds.set(0);
+    t.state.events.toggleStorm(&t.state.weather, t.state.elapsed);
+    t.edited();
+    t.seek(120);
+    t.state.events.holds.set(2);
+    t.edited();
+    t.seek(238);
+    try std.testing.expectEqual(sim.Weather.breeze, t.state.weather);
+    t.seek(239);
+    try std.testing.expectEqual(sim.Weather.storm, t.state.weather);
+    t.seek(310);
+    t.state.events.holds.unset(0);
+    t.edited();
+    t.seek(479);
+    try std.testing.expectEqual(sim.Weather.breeze, t.state.weather);
+    t.seek(599);
+    try std.testing.expectEqual(sim.Weather.calm, t.state.weather);
+    try std.testing.expect(t.state.events.squall == null);
+    const stats = t.state.stats;
+    const drones = t.state.drones;
+    for (0..599) |_| normal.step(0.25);
+    try std.testing.expectEqualDeep(normal.random, t.state.random);
+    try std.testing.expectEqual(normal.requested, t.state.requested);
+    try std.testing.expect(t.state.queues[2].len > 0);
+    t.seek(118);
+    try std.testing.expectEqual(0, t.state.events.holds.count());
+    try std.testing.expectEqual(sim.Weather.calm, t.state.weather);
+    t.seek(119);
+    try std.testing.expectEqual(1, t.state.events.holds.count());
+    t.seek(120);
+    try std.testing.expectEqual(2, t.state.events.holds.count());
+    t.seek(309);
+    try std.testing.expectEqual(2, t.state.events.holds.count());
+    t.seek(310);
+    try std.testing.expect(!t.state.events.holds.isSet(0) and t.state.events.holds.isSet(2));
+    t.seek(599);
+    try std.testing.expectEqualDeep(stats, t.state.stats);
+    for (&drones, &t.state.drones) |*a, *b| {
+        try std.testing.expectEqual(a.pos, b.pos);
+        try std.testing.expectEqual(a.battery, b.battery);
+    }
+    t.seek(240);
+    const restart = Settings.restart(&t.state);
+    try std.testing.expectEqualDeep(Settings.read(&normal), restart);
+    t.state.events.toggleStorm(&t.state.weather, t.state.elapsed);
+    t.edited();
+    t.seek(310);
+    try std.testing.expectEqual(sim.Weather.calm, t.state.weather);
+    try std.testing.expectEqual(2, t.state.events.holds.count());
 }
