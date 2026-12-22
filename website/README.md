@@ -19,4 +19,4 @@ npx --yes cf@1.1.0 deploy public
 curl -fsSI https://airspace.pbio.xyz/
 ```
 
-Check the city selector, video and installation link on the live site. To roll back, redeploy the previous verified revision of this folder. Keep the `airspace` project separate from the main pbio.xyz Worker.
+On the live site, scrub the video, switch cities, select a chart metric with the keyboard, inspect a policy, pause the clock and check the installation link. To roll back, redeploy the previous verified revision of this folder. Keep the `airspace` project separate from the main pbio.xyz Worker.
