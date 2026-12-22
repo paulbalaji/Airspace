@@ -18,6 +18,7 @@ const rect = ui.rect;
 const inside = ui.inside;
 const button = ui.button;
 const replay = @import("replay.zig");
+const History = @import("history_map.zig");
 const timeline = @import("timeline.zig");
 const charts = @import("charts.zig");
 const traffic = @import("traffic.zig");
@@ -389,7 +390,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     defer r.UnloadShader(shader);
     var layer: r.RenderTexture2D = std.mem.zeroes(r.RenderTexture2D);
     defer if (layer.id != 0) r.UnloadRenderTexture(layer);
-    const Key = struct { cam: r.Camera3D, hidden: bool, closed: bool, river: f32 };
+    const Key = struct { window: ?usize, heat: History.Layer, cam: r.Camera3D, hidden: bool, closed: bool, river: f32 };
     var last: ?Key = null;
     var page: usize = 0;
     const T = timeline.Timeline(Model);
@@ -424,6 +425,8 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     var acc: f32 = 0;
     var graphs = false;
     var hide_overlays = false;
+    var history: History = .{};
+    var heat: History.Layer = .off;
     const speeds = [_]f32{ 1, 5, 20, 60 };
     while (!r.WindowShouldClose()) {
         const w = r.GetScreenWidth();
@@ -447,6 +450,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         const s = if (simulated) &t.state else live;
         if (r.IsKeyPressed(r.KEY_SPACE)) paused = !paused;
         if (r.IsKeyPressed(r.KEY_M)) hide_overlays = !hide_overlays;
+        if (saved and !graphs and r.IsKeyPressed(r.KEY_B)) {
+            heat = heat.next();
+            paused = true;
+            hide_overlays = false;
+        }
+        if (!paused) heat = .off;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
         if (r.IsKeyPressed(r.KEY_G)) graphs = !graphs;
         if (r.IsKeyPressed(r.KEY_R)) {
@@ -515,6 +524,10 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         const map_height = h - 273;
         const viewport = r.Rectangle{ .y = 65, .width = @floatFromInt(left), .height = @floatFromInt(map_height) };
         const cam = mapCamera(&view, viewport, dragging);
+        // A saved replay never uses the real-time clock. Advance that spare
+        // model without touching the playhead, chart history or file decoder.
+        const ready = heat != .off and !dragging and target == t.position() and
+            try history.update(s, live, target, end);
         // Cache only the depth-tested scene. Aircraft and UI stay live.
         const factor: i32 = if (w <= 1600 and h <= 1000) 2 else 1;
         if (layer.texture.width != left * factor or layer.texture.height != map_height * factor) {
@@ -533,7 +546,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             .span = .{ cam.fovy * viewport.width / viewport.height, cam.fovy },
         };
         const river = cam.fovy < 13 and scene.visible(.{ 24.04, 0.03, 4.99 }, .{ 11, 11 });
-        const key = Key{ .cam = cam, .hidden = hide_overlays, .closed = closed, .river = if (river) s.elapsed else 0 };
+        const key = Key{ .heat = heat, .window = if (ready) target else null, .cam = cam, .hidden = hide_overlays, .closed = closed, .river = if (river) s.elapsed else 0 };
         if (last == null or !std.meta.eql(last.?, key)) {
             r.BeginTextureMode(layer);
             r.ClearBackground(c(0x101b2a));
@@ -542,7 +555,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             if (river) @import("thames.zig").draw(scene, s.elapsed) else @import("landmarks.zig").draw(scene, 0);
             if (!hide_overlays) {
                 r.BeginShaderMode(shader);
-                drawZones(Model, closed);
+                if (heat == .off) drawZones(Model, closed) else if (ready) history.draw(heat);
                 r.EndShaderMode();
             }
             r.EndMode3D();
@@ -550,7 +563,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             last = key;
         }
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
-        if (!hide_overlays) flights(&markers, cam, s, routes, view, viewport);
+        if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
         r.DrawPoly(.{ .x = 36, .y = 33 }, 3, 11, -90, c(panel));
@@ -590,11 +603,16 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         if (simulated) for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
             if (button(106 + @as(i32, @intCast(i)) * 55, h - 50, 51, name, speed == i)) speed = i;
         };
-        if (button(if (simulated) 337 else 106, h - 50, 80, "Routes", routes)) routes = !routes;
+        if (heat == .off) {
+            if (button(if (simulated) 337 else 106, h - 50, 80, "Routes", routes)) routes = !routes;
+        } else if (button(337, h - 50, 80, "Exit map", false)) heat = .off;
         if (button(if (simulated) 433 else 201, h - 50, 107, "Charts   G", false)) graphs = true;
         label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
         if (hide_overlays) {
             label(22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
+        } else if (heat != .off) {
+            history.legend(heat, ready, target, end);
+            if (ready) history.inspect(heat, view, viewport, cam.fovy, s.depots[0..Model.hubs], &Model.names);
         } else {
             rect(18, 83, if (s.transfers > 0) 489 else 400, 33, 0x0b1522);
             label(30, 92, 15, gold, "Outbound");
@@ -608,7 +626,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             if (s.transfers > 0) label(423, 92, 15, mint, "Shared");
         }
         if (sidebar(s, left, h, &page, saved)) |choice| return choice;
-        if (simulated and !saved) t.edited();
+        if (saved) {
+            if (History.controls(left + 22, &heat)) {
+                paused = true;
+                hide_overlays = false;
+            }
+        } else if (simulated) t.edited();
     }
     return null;
 }

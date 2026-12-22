@@ -5,16 +5,16 @@ const Io = std.Io;
 
 // 100 m cells over the London extract (src/data/README.md). Even if all
 // 6,000 drones occupy one cell for a day, its 2,073,600,000 ticks fit u32.
-const Cell = struct {
+pub const Cell = struct {
     airborne: u32 = 0,
     pulses: u32 = 0,
     queued: u32 = 0,
 };
-const west = -70;
-const north = -55;
-const Grid = [110][180]Cell;
+pub const west = -70;
+pub const north = -55;
+pub const Grid = [110][180]Cell;
 
-fn cell(grid: *Grid, p: sim.Point) !*Cell {
+pub fn cell(grid: *Grid, p: sim.Point) !*Cell {
     const x = @floor(p.x / 100) - west;
     const z = @floor(p.z / 100) - north;
     if (!(x >= 0 and x < grid[0].len and z >= 0 and z < grid.len)) return error.OutsideLondon;
@@ -28,7 +28,13 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     try run.restoreAt(state, start);
     const grid = try alloc.create(Grid);
     grid.* = @splat(@splat(.{}));
-    for (0..horizon) |_| {
+    try advance(grid, state, horizon);
+    return grid;
+}
+
+// Sample after each tick, so splitting a window at any tick preserves counts.
+pub fn advance(grid: *Grid, state: anytype, ticks: usize) !void {
+    for (0..ticks) |_| {
         state.step(0.25);
         for (&state.drones) |*drone| {
             if (drone.state != .outbound and drone.state != .returning) continue;
@@ -42,7 +48,6 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
             depot.queued += @intCast(q.len);
         }
     }
-    return grid;
 }
 
 fn centre(index: usize, origin: i32) i32 {
@@ -105,6 +110,13 @@ test "replayed cell totals match a direct flight trace across a checkpoint" {
     const start = 481;
     try std.testing.expectError(error.InvalidHorizon, collect(sim.Thesis, source, alloc, start, source.end - start + 1));
     const grid = try collect(sim.Thesis, source, alloc, start, source.end - start);
+    const partial = try alloc.create(Grid);
+    partial.* = @splat(@splat(.{}));
+    try (try replay.Playback(sim.Thesis).init(source, alloc)).restoreAt(&recorded, start);
+    try advance(partial, &recorded, 32);
+    try advance(partial, &recorded, source.end - start - 32);
+    try std.testing.expectEqualDeep(grid.*, partial.*);
+
     var expected = Cell{};
     for (0..start) |_| trace.step(0.25);
     for (start..source.end) |_| {

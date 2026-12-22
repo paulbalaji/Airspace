@@ -92,6 +92,10 @@ Each branch starts with the same flights, queues and random state. Only the disp
 
 ## Map congestion in a recording
 
+In a saved replay, select **Density**, **Pulses** or **Queues** to pause and map the next five minutes, clipped at the recording end. Scrub to move the window. Hover over a cell or depot for the mean number of airborne drones, total avoidance pulses or mean queue length. Colours use a fourth-root scale relative to each layer’s peak. **Exit map** returns to flights at the same tick. **Space** resumes playback.
+
+![Mean airborne drones per 100 m cell in Metro London from noon to 12:05](docs/congestion.png)
+
 Export five minutes from noon using the same start tick and duration as `branch`.
 
 ```sh
@@ -122,7 +126,8 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 | Control | Action |
 | --- | --- |
-| M | Hide or restore aircraft, paths and zone overlays |
+| M | Hide or restore map overlays |
+| B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |
 | 7 | Frame HMS Belfast, Tower Bridge and the river traffic |
 | Left drag, scroll | Pan, zoom toward the pointer |
