@@ -111,4 +111,5 @@ test {
     _ = @import("restricted.zig");
     _ = @import("audit.zig");
     _ = @import("metro.zig");
+    _ = @import("metal_geometry.zig");
 }

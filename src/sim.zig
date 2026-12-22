@@ -42,7 +42,7 @@ pub const Weather = enum {
         return speed + self.wind() * (to.x - from.x) / distance;
     }
 
-    fn power(self: Weather, payload: f32) f32 {
+    pub fn power(self: Weather, payload: f32) f32 {
         const factor: f32 = switch (self) {
             .calm => 1,
             .breeze => 1.05,
@@ -78,7 +78,7 @@ pub const Drone = struct {
 
     pub const pulse_duration = 1.5;
 
-    fn signal(self: *Drone, now: f32) void {
+    pub fn signal(self: *Drone, now: f32) void {
         if (now - self.pulse_start >= pulse_duration) self.pulse_start = now;
     }
 };
@@ -347,8 +347,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             return to;
         }
 
-        const Motion = struct { used: f32, arrived: bool };
-        fn move(field: *const Field, i: usize, drone: *Drone, weather: Weather, elapsed: f32, dt: f32) Motion {
+        pub const Motion = struct { used: f32, arrived: bool };
+        pub fn move(field: *const Field, i: usize, drone: *Drone, weather: Weather, elapsed: f32, dt: f32) Motion {
             const next = drone.route.next(drone.target);
             const distance = drone.pos.distance(next);
             const velocity: f32 = if (thesis) 10 else weather.groundSpeed(drone.pos, next, distance);
@@ -428,6 +428,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             self.stepInner(dt, false, purpose, .{}, .{ .field = field, .next = next });
         }
 
+        // Resident flight changes legs only at launches, waypoints and arrivals.
+        // Keep the CPU in charge of the route, queue and accounting transitions.
+        pub fn stepWithMotion(self: *Self, results: anytype, next: anytype) void {
+            self.stepInner(0.25, false, .sweep, .{}, .{ .results = results, .next = next });
+        }
+
         const StepOptions = struct {
             destinations: ?*const [stops]usize = null,
             prefix: ?*usize = null,
@@ -465,10 +471,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             }
             // Reservations expire at the tick boundary. Keep them out of replay checkpoints.
             const external = @TypeOf(batch) != @TypeOf(null);
+            const resident = external and @hasField(@TypeOf(batch), "results");
             var local: Field = undefined;
             const limit = if (options.prefix) |end| end.* else n;
             if (!external) local.buildFor(self.drones[0..limit], parallel);
-            const field = if (external) batch.field else &local;
+            const field = if (external and !resident) batch.field else &local;
             var flights = Flights{ .model = self, .field = field, .dt = dt };
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
             if (distribute) repulsion.dispatch(&flights, Flights.run);
@@ -510,7 +517,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     },
                     .waiting => {},
                     .outbound, .returning => {
-                        const motion = if (distribute) flights.results[i] else move(field, i, drone, self.weather, self.elapsed, dt);
+                        const motion = if (resident)
+                            batch.results[i].apply(drone, self.elapsed)
+                        else if (distribute)
+                            flights.results[i]
+                        else
+                            move(field, i, drone, self.weather, self.elapsed, dt);
                         stats.energy += motion.used;
                         if (motion.arrived) {
                             if (drone.state == .outbound) {
@@ -546,7 +558,13 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
                         drone.altitude = altitude;
                     }
-                    if (external) batch.next.add(i, drone);
+                    if (external and !resident) batch.next.add(i, drone);
+                }
+                if (resident) {
+                    const launched = before == .idle and drone.state == .outbound;
+                    const flew = before == .outbound or before == .returning;
+                    if (launched or (flew and (drone.state != before or batch.results[i].advanced())))
+                        batch.next.add(i, drone, launched);
                 }
             }
             // Admit only after all arrivals and completions, preserving FIFO order.

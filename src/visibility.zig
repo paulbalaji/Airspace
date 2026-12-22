@@ -71,10 +71,10 @@ pub fn Planner(comptime zones: []const []const Point, comptime clearance: f32) t
         // Clamp distant points to the end bands; projection checks exact range.
         const radius = @import("repulsion.zig").influence;
         const Mask = @Int(.unsigned, vertex_count);
-        fn band(x: f32) usize {
+        pub fn band(x: f32) usize {
             return @intFromFloat(std.math.clamp(@floor(x / 256) + 64, 0, 127));
         }
-        const index = blk: {
+        pub const index = blk: {
             @setEvalBranchQuota(10000);
             var table: struct {
                 x: [128]Mask = @splat(0),
