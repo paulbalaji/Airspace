@@ -65,11 +65,30 @@ pub const Sweep = struct {
     ticks: usize,
     initial: *const sim.Metro,
     next: std.atomic.Value(usize) = .init(0),
+    offsets: []const usize = &.{},
+
+    fn busier(rows: []Row, a: usize, b: usize) bool {
+        return rows[a].rate > rows[b].rate;
+    }
+
+    // Each demand level has the same weather, seeds and policies. Start
+    // expensive runs first without reordering the rows used for output.
+    fn orderRates(self: *Sweep, alloc: std.mem.Allocator, rates: []const u8) !void {
+        const count = std.mem.countScalar(u8, rates, ',') + 1;
+        if (count == 1) return;
+        const offsets = try alloc.alloc(usize, count);
+        const width = @divExact(self.rows.len, count);
+        for (offsets, 0..) |*offset, i| offset.* = i * width;
+        std.mem.sort(usize, offsets, self.rows, busier);
+        self.offsets = offsets;
+    }
 
     fn worker(self: *Sweep, s: *sim.Metro, single: bool) void {
+        const width = if (self.offsets.len == 0) 0 else @divExact(self.rows.len, self.offsets.len);
         while (true) {
-            const index = self.next.fetchAdd(1, .monotonic);
-            if (index >= self.rows.len) return;
+            const ticket = self.next.fetchAdd(1, .monotonic);
+            if (ticket >= self.rows.len) return;
+            const index = if (width == 0) ticket else self.offsets[ticket / width] + ticket % width;
             const row = &self.rows[index];
             row.start(s, self.initial);
             if (self.warmup > 0) {
@@ -176,6 +195,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
     if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, init.io, alloc, cpus)) {
         const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
+        if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
         try sweep.run(init.io, models);
     }
 
@@ -287,4 +307,23 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     }
     try std.testing.expectEqual(reference.active(), assigned);
     try std.testing.expect(assigned > 0);
+}
+
+test "busy CPU runs start first without moving paired rows or warmup results" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const initial = try alloc.create(sim.Metro);
+    initial.* = sim.Metro.london();
+    const rates = "100,6000,450";
+    const rows = try jobs(alloc, 2, rates, "storm,calm", .{ .policies = &.{ .llv, .fcfs } });
+    var serial = Sweep{ .rows = rows, .initial = initial, .warmup = 24, .ticks = 40 };
+    var parallel = serial;
+    parallel.rows = try alloc.dupe(Row, rows);
+    try parallel.orderRates(alloc, rates);
+    try std.testing.expectEqualSlices(usize, &.{ 8, 16, 0 }, parallel.offsets);
+    const models = try alloc.alloc(sim.Metro, 3);
+    try serial.run(std.testing.io, models[0..1]);
+    try parallel.run(std.testing.io, models);
+    try std.testing.expectEqualDeep(serial.rows, parallel.rows);
 }
