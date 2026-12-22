@@ -166,10 +166,10 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
         ui.label(right - ui.textWidth(13, range), bottom + 10, 13, muted, range);
     }
 }
-pub fn strip(left: i32, y: i32, height: i32) bool {
-    const w = @divTrunc(left - 15, 4);
+pub fn strip(x_origin: i32, width: i32, y: i32, height: i32) bool {
+    const w = @divTrunc(width - 15, 4);
     for ([_]usize{ 0, 4, 2, 8 }, 0..) |idx, i| {
-        const x = 5 + @as(i32, @intCast(i)) * (w + 2);
+        const x = x_origin + 5 + @as(i32, @intCast(i)) * (w + 2);
         plot(x, y, w, height, idx, live[0..1], true);
         if (ui.inside(x, y, w, height) and r.IsMouseButtonPressed(0)) {
             page = switch (i) {
