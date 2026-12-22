@@ -108,6 +108,16 @@ Run `python3 scripts/scale.py --compare pro.csv studio.csv` on either Mac. Use t
 
 The fastest row compares each host’s lowest median wall time. The other rows compare equal worker counts, including 15 on both Macs. Wall time includes process startup and CSV output. Peak memory is the maximum resident size across the four trials. Throughput per core divides simulated hours per wall hour by all logical cores on that Mac.
 
+### Compare CPU and Metal on independent worlds
+
+On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=ReleaseFast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64 in multiples of four, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.
+
+The CPU runs one thread per world. The hybrid run splits worlds into four groups. Metal computes horizontal repulsion for one group while CPU workers advance others, including dispatch, movement, altitude and charging. Each world has 6,000 drones, calm weather and FCFS dispatch. Seeds start at 42.
+
+The CSV gives four paired trials in alternating order. Each trial starts from the same 600-tick warmup and times 1,200 quarter-second ticks, including thread startup, packing and final waits. Shader compilation, state restoration and checks are outside the timer. The benchmark checks active force bytes for 16 ticks before timing and compares flight state, queues, docks and accounting after each pair.
+
+On an M5 Pro the hybrid ran 1.32× as fast at 32 worlds and 1.60× at 64 worlds with 6,000 orders/min per world. CPU won at 16 worlds and at all three sizes with 600 orders/min. This experiment leaves the viewer, recordings and policy sweeps on CPU.
+
 ## Record a day and replay it later
 
 Run the simulation without opening a window, then load the saved run in the viewer. Only playback needs raylib.
