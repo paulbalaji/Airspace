@@ -1,5 +1,12 @@
 name: Simulation
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+concurrency:
+  group: simulation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -18,9 +25,24 @@ jobs:
         run: |
           python3 -m ziglang build sharing -Doptimize=ReleaseFast > "$RUNNER_TEMP/sharing.csv"
           diff -u docs/sharing.csv "$RUNNER_TEMP/sharing.csv"
-      - name: Check paired policy evaluation
+      - name: Check paired policies and sweep recovery
         run: |
           python3 -B -m unittest discover -s scripts -v
-          python3 -m ziglang build sweep -Doptimize=ReleaseFast -- 1 2 6000 calm > "$RUNNER_TEMP/sweep.csv"
+          sweep="$RUNNER_TEMP/sweep"
+          db="$RUNNER_TEMP/study.sqlite"
+          python3 -m ziglang build-exe src/sweep.zig -OReleaseFast -femit-bin="$sweep"
+          "$sweep" 1 11 6000 calm > "$RUNNER_TEMP/sweep.csv"
           python3 scripts/policy.py < "$RUNNER_TEMP/sweep.csv" > "$RUNNER_TEMP/held-out.csv"
-          test "$(wc -l < "$RUNNER_TEMP/held-out.csv")" -eq 2
+          test "$(wc -l < "$RUNNER_TEMP/held-out.csv")" -eq 7
+          python3 scripts/paired.py < "$RUNNER_TEMP/sweep.csv" > "$RUNNER_TEMP/paired.csv"
+          test "$(wc -l < "$RUNNER_TEMP/paired.csv")" -eq 26
+          python3 scripts/resume.py "$sweep" "$db" 1 11 6000 calm 2 > /dev/null
+          # Lose the last complete batch, then resume on a different worker count.
+          python3 - "$db" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              removed = db.execute("DELETE FROM results WHERE offset > 0").rowcount
+              assert removed == 1
+          PY
+          python3 scripts/resume.py "$sweep" "$db" 1 11 6000 calm 1 > "$RUNNER_TEMP/recovered.csv"
+          cmp "$RUNNER_TEMP/sweep.csv" "$RUNNER_TEMP/recovered.csv"
