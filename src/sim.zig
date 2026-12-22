@@ -424,11 +424,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             model: *Self,
             field: ?*const Field,
             dt: f32,
+            limit: usize = n,
             results: [n]Motion = undefined,
             fn run(context: *anyopaque, lane: usize) callconv(.c) void {
                 const job: *@This() = @ptrCast(@alignCast(context));
                 const s = job.model;
-                for (lane * n / lanes..(lane + 1) * n / lanes) |i| {
+                for (lane * job.limit / lanes..(lane + 1) * job.limit / lanes) |i| {
                     const d = &s.drones[i];
                     if (d.state == .outbound or d.state == .returning) job.results[i] = move(job.field, i, d, s.weather, s.elapsed, job.dt);
                 }
@@ -456,11 +457,25 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             self.stepInner(dt, parallel, .sweep, .{}, null);
         }
 
-        // Start each chunk at the last non-idle ID, including waiting and
-        // charging drones. Launches in increasing ID order extend the bound.
-        pub fn advanceSweep(self: *Self, ticks: usize, comptime parallel: bool) void {
+        // Keep the bound local to consecutive ticks. Restoring a checkpoint
+        // starts a new run and can bring back higher IDs.
+        pub const Run = struct {
+            state: *Self,
+            limit: usize,
+
+            pub fn step(self: *Run, comptime parallel: bool) void {
+                self.state.stepInner(0.25, parallel, .full, .{ .prefix = &self.limit }, null);
+            }
+        };
+
+        pub fn run(self: *Self) Run {
             var limit: usize = n;
             while (limit > 0 and self.drones[limit - 1].state == .idle) limit -= 1;
+            return .{ .state = self, .limit = limit };
+        }
+
+        pub fn advanceSweep(self: *Self, ticks: usize, comptime parallel: bool) void {
+            var limit = self.run().limit;
             for (0..ticks) |_| self.stepInner(0.25, parallel, .sweep, .{ .prefix = &limit }, null);
         }
 
@@ -607,7 +622,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const limit = if (options.prefix) |end| end.* else n;
             if (!external and options.repel) local.buildFor(self.drones[0..limit], parallel);
             const field: ?*const Field = if (external and !resident) batch.field else if (options.repel) &local else null;
-            var flights = Flights{ .model = self, .field = field, .dt = dt };
+            var flights = Flights{ .model = self, .field = field, .dt = dt, .limit = limit };
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and
                 (if (field) |f| f.parallel else self.active() >= repulsion.threshold);
             if (distribute) repulsion.dispatch(&flights, Flights.run);
@@ -1095,6 +1110,32 @@ test "sweep advances through idle gaps and resumes waiting and charging drones" 
             // New arrivals after a CPU handoff must still find idle IDs.
             s.rate = 60;
             reference.rate = s.rate;
+        }
+    }
+}
+
+test "full replay expands past idle gaps and resumes charging without losing separation" {
+    var s = Sim.init(@splat(base), @splat(address));
+    s.rate = 0;
+    var run = s.run();
+    try std.testing.expectEqual(0, run.limit);
+    for (0..3) |_| s.request(address, .{ .fee = 10, .payload = 0 });
+    var reference = s;
+    for (0..100) |tick| {
+        if (tick == 82) {
+            // Flights have ended. The last drone is waiting for a pad.
+            try std.testing.expectEqual(0, s.active());
+            run = s.run();
+            try std.testing.expectEqual(2 * Sim.hubs + 1, run.limit);
+        }
+        reference.step(0.25);
+        run.step(false);
+        for (&s.drones, &reference.drones) |*d, *other| {
+            try std.testing.expectEqual(other.state, d.state);
+            try std.testing.expectEqual(other.pos, d.pos);
+            try std.testing.expectEqual(other.altitude, d.altitude);
+            try std.testing.expectEqual(other.pulse_start, d.pulse_start);
+            try std.testing.expectEqual(other.battery, d.battery);
         }
     }
 }
