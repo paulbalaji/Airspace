@@ -111,7 +111,7 @@ zig build record -Doptimize=ReleaseFast -- metro 1440 day.airspace fcfs 6000
 zig build run -Doptimize=ReleaseFast -- --replay day.airspace
 ```
 
-Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`) and orders per minute (0 to 7,500). Defaults are FCFS and the scenario's usual demand. The recorder leaves existing files untouched.
+Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`), orders per minute (0 to 7,500) and wind (`calm`, `breeze` or `storm`). Defaults are FCFS, the scenario's usual demand and calm wind. Thesis runs always use calm wind. The recorder leaves existing files untouched.
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
@@ -161,9 +161,12 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 **Real time** starts a separate run at zero and advances at 1× while active. Switching clocks preserves each run and its pause state. **R** restarts the selected clock with its current settings. Changing scenario starts both clocks fresh.
 
+**Weather FX** is on by default. Select **3,000** or **6,000** and click **Wind** to cycle from calm to a breeze with drifting streaks, then [a storm with rain and mist](docs/storm.png). Press **W** or click **Weather FX** to hide the effects. Wind still affects speed and battery use. The animation runs at normal speed during fast playback, freezes on pause and stays off heatmaps. To record a storm, run `zig build record -Doptimize=ReleaseFast -- metro 15 storm.airspace fcfs 3000 storm`.
+
 | Control | Action |
 | --- | --- |
 | M | Hide or restore map overlays |
+| W | Toggle weather effects in the 3,000 and 6,000 drone views |
 | B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |
 | 7 | Frame HMS Belfast, Tower Bridge and the river traffic |

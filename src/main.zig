@@ -270,7 +270,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool) r.Camera3D {
     return .{ .position = vec(view.pivot + b.back * @as(V, @splat(250))), .target = vec(view.pivot), .up = vec(b.up), .fovy = scale * height, .projection = r.CAMERA_ORTHOGRAPHIC };
 }
 
-fn sidebar(s: anytype, left: i32, height: i32, page: *usize, saved: bool) ?sim.Kind {
+fn sidebar(s: anytype, effects: *bool, left: i32, height: i32, page: *usize, saved: bool) ?sim.Kind {
     const Model = @TypeOf(s.*);
     const names = Model.names;
     const x = left + 22;
@@ -307,6 +307,7 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize, saved: bool) ?sim.K
     }
     number(x, 312, 15, muted, "{d} dropped   /   {d:.1} s mean wait", .{ s.dropped, network[7] });
     rect(x, 343, 236, 1, 0x304053);
+    if (!Model.thesis and button(x + 137, if (saved) 524 else 593, 99, "Weather FX", effects.*)) effects.* = !effects.*;
     if (saved) {
         label(x, 368, 13, muted, "NETWORK TOTALS");
         number(x, 397, 19, white, "{d} delivered", .{s.delivered});
@@ -343,10 +344,10 @@ fn sidebar(s: anytype, left: i32, height: i32, page: *usize, saved: bool) ?sim.K
         label(x, 609, 13, muted, "BASELINE   /   15 PER HUB");
         label(x, 631, 15, white, "10 m/s    /    40 orders per queue");
     } else {
-        if (button(x, 593, 236, switch (s.weather) {
+        if (button(x, 593, 130, switch (s.weather) {
             .calm => "Wind   /   Calm",
-            .breeze => "Wind   /   Breeze  3 m/s",
-            .storm => "Wind   /   Storm  7 m/s",
+            .breeze => "Breeze  3 m/s",
+            .storm => "Storm  7 m/s",
         }, false)) s.weather = switch (s.weather) {
             .calm => .breeze,
             .breeze => .storm,
@@ -377,13 +378,14 @@ pub fn main(init: std.process.Init) !void {
     ui.init();
     charts.init();
     var selected: sim.Kind = if (source) |file| file.kind else .thesis;
+    var effects = true;
     while (true) selected = (switch (selected) {
-        .thesis => try viewer(sim.Thesis, source, init.arena.allocator()),
-        .stress => try viewer(sim.Fleet(3000), source, init.arena.allocator()),
-        .metro => try viewer(sim.Metro, source, init.arena.allocator()),
+        .thesis => try viewer(sim.Thesis, source, init.arena.allocator(), &effects),
+        .stress => try viewer(sim.Fleet(3000), source, init.arena.allocator(), &effects),
+        .metro => try viewer(sim.Metro, source, init.arena.allocator(), &effects),
     }) orelse break;
 }
-fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator) !?sim.Kind {
+fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator, effects: *bool) !?sim.Kind {
     const playback = if (source) |file| try replay.Playback(Model).init(file, arena) else null;
     const saved = playback != null;
     const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
@@ -425,6 +427,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     var acc: f32 = 0;
     var graphs = false;
     var hide_overlays = false;
+    var weather_seconds: f64 = 0;
     var history: History = .{};
     var heat: History.Layer = .off;
     const speeds = [_]f32{ 1, 5, 20, 60 };
@@ -449,6 +452,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         const s = if (simulated) &t.state else live;
         if (r.IsKeyPressed(r.KEY_SPACE)) paused = !paused;
+        if (!Model.thesis and r.IsKeyPressed(r.KEY_W)) effects.* = !effects.*;
         if (r.IsKeyPressed(r.KEY_M)) hide_overlays = !hide_overlays;
         if (saved and !graphs and r.IsKeyPressed(r.KEY_B)) {
             heat = heat.next();
@@ -563,6 +567,11 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             last = key;
         }
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
+        if (!Model.thesis and effects.* and heat == .off) {
+            // Keep rain smooth at 4 Hz and readable even at 60x.
+            if (!paused) weather_seconds += r.GetFrameTime();
+            @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
+        }
         if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport);
         rect(0, 0, left, 66, 0x0b1522);
         r.DrawPoly(.{ .x = 36, .y = 33 }, 6, 17, 30, c(mint));
@@ -625,7 +634,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             label(325, 92, 15, avoidance, "Avoiding");
             if (s.transfers > 0) label(423, 92, 15, mint, "Shared");
         }
-        if (sidebar(s, left, h, &page, saved)) |choice| return choice;
+        if (sidebar(s, effects, left, h, &page, saved)) |choice| return choice;
         if (saved) {
             if (History.controls(left + 22, &heat)) {
                 paused = true;
