@@ -7,11 +7,13 @@ const sim = @import("sim.zig");
 const timeline = @import("timeline.zig");
 const metrics = @import("metrics.zig");
 const Io = std.Io;
-const magic = "AIRSPACE\x01"; // Bump when the model or checkpoint format changes.
+const flate = std.compress.flate;
+const magic = "AIRSPACE";
+const format_version = 2; // Bump when the model or checkpoint format changes.
 const interval = 120 * timeline.ticks_per_second;
 pub const max_minutes = 24 * 60;
 const ticks_per_minute = 60 * timeline.ticks_per_second;
-const header_len = magic.len + 3;
+const header_len = magic.len + 4;
 const Hash = std.hash.Wyhash;
 
 fn row(comptime Model: type) type {
@@ -98,10 +100,13 @@ fn checkpoint(stream: anytype, s: anytype) !void {
     if (s.rate < 0 or s.rate > 7500 or s.until_next < 0) return error.InvalidReplay;
 }
 
-fn block(w: *Io.Writer, data: []const u8) !void {
+fn block(w: *Io.Writer, data: []const u8, compressed: []const u8) !void {
+    // Equal lengths mark an uncompressed block. Charts are always raw.
+    const payload = if (compressed.len < data.len) compressed else data;
+    try w.writeInt(u32, @intCast(payload.len), .little);
     try w.writeInt(u32, @intCast(data.len), .little);
     try w.writeInt(u64, Hash.hash(0, data), .little);
-    try w.writeAll(data);
+    try w.writeAll(payload);
 }
 
 pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
@@ -117,12 +122,16 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     defer alloc.free(samples);
     var buf = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Model));
     defer buf.deinit();
+    var output = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Model));
+    defer output.deinit();
+    var window: [flate.max_window_len]u8 = undefined;
     var out = try dir.createFileAtomic(io, path, .{});
     defer out.deinit(io);
     var buffer: [65536]u8 = undefined;
     var file = out.file.writer(io, &buffer);
     const w = &file.interface;
     try w.writeAll(magic);
+    try w.writeByte(format_version);
     try w.writeByte(@intFromEnum(Model.kind));
     try w.writeInt(u16, minutes, .little);
     for (0..end + 1) |tick| {
@@ -130,11 +139,16 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
         if (tick % interval == 0) {
             buf.clearRetainingCapacity();
             try checkpoint(&buf.writer, s);
-            try block(w, buf.written());
+            output.clearRetainingCapacity();
+            var encoder = try flate.Compress.init(&output.writer, &window, .raw, .fastest);
+            try encoder.writer.writeAll(buf.written());
+            try encoder.finish();
+            try block(w, buf.written(), output.written());
         }
         if (tick % timeline.sample_ticks == 0) samples[tick / timeline.sample_ticks] = metrics.samples(s);
     }
-    try block(w, std.mem.sliceAsBytes(samples));
+    const charts = std.mem.sliceAsBytes(samples);
+    try block(w, charts, charts);
     try w.flush();
     try out.link(io);
 }
@@ -144,6 +158,7 @@ pub const Source = struct {
     io: Io,
     kind: sim.Kind,
     end: usize,
+    version: u8,
 
     fn read(self: Source, offset: u64, bytes: []u8) !void {
         if (try self.file.readPositionalAll(self.io, bytes, offset) != bytes.len) return error.TruncatedReplay;
@@ -154,10 +169,12 @@ pub const Source = struct {
         errdefer file.close(io);
         var header: [header_len]u8 = undefined;
         if (try file.readPositionalAll(io, &header, 0) != header.len or !std.mem.eql(u8, header[0..magic.len], magic)) return error.UnsupportedReplay;
-        const kind = std.enums.fromInt(sim.Kind, header[magic.len]) orelse return error.InvalidReplay;
-        const minutes = std.mem.readInt(u16, header[magic.len + 1 ..][0..2], .little);
+        const version = header[magic.len];
+        if (version != 1 and version != format_version) return error.UnsupportedReplay;
+        const kind = std.enums.fromInt(sim.Kind, header[magic.len + 1]) orelse return error.InvalidReplay;
+        const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
-        return .{ .file = file, .io = io, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+        return .{ .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
     }
 
     pub fn close(self: Source) void {
@@ -168,21 +185,38 @@ pub const Source = struct {
 const Block = struct {
     offset: u64,
     len: u32,
+    stored: u32,
     hash: u64,
 
     fn index(source: Source, offset: *u64) !Block {
-        var header: [12]u8 = undefined;
-        try source.read(offset.*, &header);
-        const len = std.mem.readInt(u32, header[0..4], .little);
-        offset.* += header.len;
-        const result = Block{ .offset = offset.*, .len = len, .hash = std.mem.readInt(u64, header[4..12], .little) };
-        offset.* += len;
+        var header: [16]u8 = undefined;
+        // Version 1 omitted the stored size and always wrote raw bytes.
+        const bytes = if (source.version == 1) header[4..] else header[0..];
+        try source.read(offset.*, bytes);
+        const len = std.mem.readInt(u32, header[4..8], .little);
+        const stored = if (source.version == 1) len else std.mem.readInt(u32, header[0..4], .little);
+        if (stored == 0 or stored > len) return error.InvalidReplay;
+        offset.* += bytes.len;
+        const result = Block{ .offset = offset.*, .len = len, .stored = stored, .hash = std.mem.readInt(u64, header[8..16], .little) };
+        offset.* += stored;
         return result;
     }
 
-    fn load(self: Block, source: Source, bytes: []u8) !void {
+    fn load(self: Block, source: Source, bytes: []u8, scratch: []u8) !void {
         if (self.len != bytes.len) return error.InvalidReplay;
-        try source.read(self.offset, bytes);
+        if (self.stored == self.len) {
+            try source.read(self.offset, bytes);
+        } else {
+            if (self.stored > scratch.len) return error.InvalidReplay;
+            const payload = scratch[0..self.stored];
+            try source.read(self.offset, payload);
+            var input = Io.Reader.fixed(payload);
+            var window: [flate.max_window_len]u8 = undefined;
+            var decoder = flate.Decompress.init(&input, .raw, &window);
+            var out = Io.Writer.fixed(bytes);
+            const n = decoder.reader.streamRemaining(&out) catch return error.CorruptReplay;
+            if (n != bytes.len or input.bufferedLen() != 0) return error.CorruptReplay;
+        }
         if (Hash.hash(0, bytes) != self.hash) return error.CorruptReplay;
     }
 };
@@ -204,12 +238,12 @@ pub fn Playback(comptime Model: type) type {
             for (blocks) |*b| {
                 b.* = try Block.index(source, &offset);
                 if (b.len < 8 or b.len > @sizeOf(Model)) return error.InvalidReplay;
-                largest = @max(largest, b.len);
+                largest = @max(largest, @as(usize, b.len) + if (b.stored < b.len) b.stored else 0);
             }
             const chart = try Block.index(source, &offset);
             if (offset != try source.file.length(source.io)) return error.InvalidReplay;
             const samples = try arena.alloc(row(Model), source.end / timeline.sample_ticks + 1);
-            try chart.load(source, std.mem.sliceAsBytes(samples));
+            try chart.load(source, std.mem.sliceAsBytes(samples), &.{});
             return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
         }
 
@@ -217,7 +251,7 @@ pub fn Playback(comptime Model: type) type {
             if (index >= self.blocks.len) return error.InvalidTick;
             const b = self.blocks[index];
             const bytes = self.scratch[0..b.len];
-            try b.load(self.source, bytes);
+            try b.load(self.source, bytes, self.scratch[b.len..]);
             var reader = Io.Reader.fixed(bytes);
             try checkpoint(&reader, &t.state);
             if (reader.bufferedLen() != 0 or t.state.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
@@ -307,11 +341,79 @@ test "reject invalid durations, accidental overwrites, truncated and damaged rec
         defer truncated.close();
         try std.testing.expectError(error.InvalidReplay, Player.init(truncated, arena.allocator()));
     }
-    data[header_len + 12] ^= 1;
+    data[header_len + 16] ^= 1;
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
     const damaged = try Source.open(io, tmp.dir, name);
     defer damaged.close();
     const run = try Player.init(damaged, arena.allocator());
     const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
     try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
+}
+
+test "reject oversized stored and decoded lengths before allocating, and bound inflation" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const name = "size.airspace";
+    var s = sim.Thesis.london();
+    try record(io, std.testing.allocator, tmp.dir, name, 1, &s);
+    const data = try tmp.dir.readFileAlloc(io, name, std.testing.allocator, .limited(1024 * 1024));
+    defer std.testing.allocator.free(data);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const Player = Playback(sim.Thesis);
+    const stored = data[header_len..][0..4];
+    const decoded = data[header_len + 4 ..][0..4];
+    const len = std.mem.readInt(u32, decoded, .little);
+    try std.testing.expect(std.mem.readInt(u32, stored, .little) < len);
+    for ([_]*[4]u8{ stored, stored, decoded }, [_]u32{ 0, len + 1, @sizeOf(sim.Thesis) + 1 }) |field, n| {
+        const saved = field.*;
+        defer field.* = saved;
+        std.mem.writeInt(u32, field, n, .little);
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
+        const bad = try Source.open(io, tmp.dir, name);
+        defer bad.close();
+        try std.testing.expectError(error.InvalidReplay, Player.init(bad, arena.allocator()));
+    }
+    std.mem.writeInt(u32, decoded, len - 1, .little);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
+    const bad = try Source.open(io, tmp.dir, name);
+    defer bad.close();
+    const run = try Player.init(bad, arena.allocator());
+    const t = try arena.allocator().create(timeline.Timeline(sim.Thesis));
+    try std.testing.expectError(error.CorruptReplay, run.restore(t, 0));
+}
+
+test "version 1 checkpoints and charts still load" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var s = sim.Thesis.london();
+    s.policy = .sjf;
+    var state = Io.Writer.Allocating.init(alloc);
+    try checkpoint(&state.writer, &s);
+    const rows = [_]row(sim.Thesis){metrics.samples(&s)} ** (ticks_per_minute / timeline.sample_ticks + 1);
+
+    var file = Io.Writer.Allocating.init(alloc);
+    const w = &file.writer;
+    try w.writeAll("AIRSPACE\x01");
+    try w.writeByte(@intFromEnum(sim.Thesis.kind));
+    try w.writeInt(u16, 1, .little);
+    for ([_][]const u8{ state.written(), std.mem.sliceAsBytes(&rows) }) |bytes| {
+        try w.writeInt(u32, @intCast(bytes.len), .little);
+        try w.writeInt(u64, Hash.hash(0, bytes), .little);
+        try w.writeAll(bytes);
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = "v1", .data = file.written() });
+    const source = try Source.open(io, tmp.dir, "v1");
+    defer source.close();
+    const run = try Playback(sim.Thesis).init(source, alloc);
+    const t = try alloc.create(timeline.Timeline(sim.Thesis));
+    t.state = sim.Thesis.london();
+    try run.restore(t, 0);
+    try std.testing.expectEqual(s.policy, t.state.policy);
+    try std.testing.expectEqualSlices(row(sim.Thesis), &rows, run.samples);
 }
