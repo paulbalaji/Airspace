@@ -105,6 +105,7 @@ test {
     _ = @import("branch.zig");
     _ = @import("heatmap.zig");
     _ = @import("orbit.zig");
+    _ = @import("weather.zig");
     _ = @import("thames.zig");
     _ = @import("restricted.zig");
     _ = @import("audit.zig");
