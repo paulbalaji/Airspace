@@ -71,6 +71,31 @@ Run `python3 scripts/policy.py < study.csv > held-out.csv` on a Metro sweep with
 
 Each output row compares both choices on one unseen seed under the same demand and weather. Check profit, deliveries, drops and mean wait together. This offline test only covers the combinations present in training. It leaves the live dispatch controls unchanged.
 
+### Export demand by neighbourhood
+
+```sh
+zig build demand -Doptimize=ReleaseFast -- 7000 30 > windows.csv
+python3 scripts/forecast.py < windows.csv > forecasts.csv
+```
+
+Pass the first seed and seed count. Each seed runs FCFS and Rate on the same orders for two hours of calm Metro traffic in each of three synthetic scenarios. Windows and depots are zero-based. Each row gives the queue length and active flights at the end of five minutes, plus arrivals and evictions during those five minutes.
+
+- **constant** runs at 1,500 orders/min.
+- **lunch** follows 750, 1,500, 2,250, 2,250, 1,500 and 750 orders/min in 20-minute blocks. The peak shifts by up to ten minutes either way in five-minute increments. Edge rates extend to fill the two hours.
+- **burst** keeps 1,500 orders/min. For 20 minutes it redirects one quarter of address draws to the western or eastern four depots. Start time and direction use a separate random stream from order generation.
+
+The forecast script splits whole seeds into a lower training half and an upper test half. It scores evictions per depot for the next five minutes, starting after the first observation. Each test seed contributes 920 forecasts per scenario across both policies. Lower mean absolute error is better.
+
+The nearest-neighbour estimate uses the last four completed arrival counts, or all available counts early in the run. It finds five training windows with the smallest squared differences at that depot in that scenario. The prediction is the median number evicted in their following windows under the same policy. The other columns use the last observed count, the training mean and median, and the training median at that time of day.
+
+The example above trained on seeds 7000 through 7014 and scored 7015 through 7029. Each estimate knows the synthetic scenario. The test uses new orders and schedules from the same three families. These results measure forecast error only.
+
+| Evictions per depot per five minutes, mean absolute error | Training mean | Last count | Training median | Clock median | Neighbours |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Constant | 4.79 | 7.03 | 4.44 | **4.39** | 5.15 |
+| Lunch | 55.29 | 19.10 | 48.80 | 24.85 | **15.91** |
+| Burst | 15.98 | 10.97 | 12.38 | 12.61 | **7.35** |
+
 ### Measure throughput across Macs
 
 On macOS with Zig 0.16.0, run `python3 scripts/scale.py > scale.csv` from a clean checkout. It builds once, warms up, then times four alternating sweeps per worker count. Each sweep simulates one hour across 30 two-minute Metro runs (seeds 42 to 46, all six policies, calm, 6,000 orders/min). One worker runs one simulation at a time with internal parallelism. Larger counts run independent simulations.
