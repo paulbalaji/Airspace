@@ -100,7 +100,9 @@ The example above trained on seeds 7000 through 7014 and scored 7015 through 702
 
 On macOS with Zig 0.16.0, run `python3 scripts/scale.py > scale.csv` from a clean checkout. It builds once, warms up, then times four alternating sweeps per worker count. Each sweep simulates one hour across 30 two-minute Metro runs (seeds 42 to 46, all six policies, calm, 6,000 orders/min). One worker runs one simulation at a time with internal parallelism. Larger counts run independent simulations.
 
-Compare matching revisions and SHA-256 values first. The CSV records each process's wall time including startup and output, peak resident bytes, simulated hours per wall hour and host details. Keep power and thermal conditions comparable. Compare median wall times at each host's fastest worker count for total throughput.
+Run `python3 scripts/scale.py --compare pro.csv studio.csv` on either Mac. Use the same clean commit and keep power and thermal conditions comparable. The comparison checks both files for complete trials, matching revisions, Zig versions and identical sweep output hashes. Rerun older benchmarks that only recorded a short commit ID.
+
+The fastest row compares each host’s lowest median wall time. The other rows compare equal worker counts, including 15 on both Macs. Wall time includes process startup and CSV output. Peak memory is the maximum resident size across the four trials. Throughput per core divides simulated hours per wall hour by all logical cores on that Mac.
 
 ## Record a day and replay it later
 
