@@ -34,13 +34,28 @@ Compare all six dispatch policies on the same orders. This example runs 432 simu
 zig build sweep -Doptimize=ReleaseFast -- 10 12 600,3000,6000 calm,storm > study.csv
 ```
 
-Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional final argument limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
+Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional worker count after the weather limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
 
-Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. The CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
+Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. By default the CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
+
+### Compare policies on matched seeds
+
+```sh
+zig build sweep -Doptimize=ReleaseFast -- 10 30 900,1500,2400 calm --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
+python3 scripts/paired.py < window.csv > paired.csv
+```
+
+Each policy runs independently from the first tick. The example starts at seed 1000 and scores ten minutes after a 15-minute warmup. Warmup and measurement together can span at most 1,440 minutes. Select one or more policies in output order with `--policies`. The default still runs all six.
+
+With warmup, the CSV adds `warmup_minutes`, `pending_start` and `pending_end`. Pending orders are queued or outbound. The clock, demand, batteries and queues continue through the boundary. Profit counts delivery revenue and flight energy during the window. Waiting and delivery times include the full history of orders completed in the window. Queued and airborne counts describe the end of the window.
+
+Compare each policy with FCFS on the same seeds and incoming demand. Every seed has equal weight. Differences subtract FCFS within each seed. The 95% intervals are pointwise percentile estimates from 10,000 resamples of whole seed pairs (bootstrap seed 42). They describe simulation variability under these conditions. Use fresh seeds after choosing loads in a pilot. Every window needs requests and completed deliveries.
+
+Profit per request and drops per 100 requests use the requests received during the window as their denominator. Completions and evictions can include orders carried over from warmup. Interpret these as rates of activity during the window. See the [30-seed comparison](docs/paired.md).
 
 ### Compare policy selection on held-out seeds
 
-Run `python3 scripts/policy.py < study.csv > held-out.csv` on a Metro sweep with at least two seeds. The script uses the lower half of the sorted seeds for training, rounded down. It learns the highest-profit policy for each demand and weather combination and selects a single fixed policy by mean profit across all training runs. Ties follow the simulator's policy order.
+Run `python3 scripts/policy.py < study.csv > held-out.csv` on a Metro sweep with all six policies and at least two seeds. The script uses the lower half of the sorted seeds for training, rounded down. It learns the highest-profit policy for each demand and weather combination and selects a single fixed policy by mean profit across all training runs. Ties follow the simulator's policy order.
 
 Each output row compares both choices on one unseen seed under the same demand and weather. Check profit, deliveries, drops and mean wait together. This offline test only covers the combinations present in training. It leaves the live dispatch controls unchanged.
 

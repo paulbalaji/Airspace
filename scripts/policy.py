@@ -13,7 +13,7 @@ def evaluate(rows, output):
     for row in rows:
         seed = int(row["seed"])
         condition = int(row["orders_per_min"]), row["weather"]
-        durations.add(int(row["minutes"]))
+        durations.add((int(row["minutes"]), int(row.get("warmup_minutes", 0))))
         seeds.add(seed)
         conditions.add(condition)
         policies = trials.setdefault((seed, condition), {})
@@ -27,7 +27,7 @@ def evaluate(rows, output):
         policies[policy] = metrics
 
     if len(seeds) < 2 or len(durations) != 1:
-        raise ValueError("need at least two seeds at a single duration")
+        raise ValueError("need at least two seeds with matching measurement and warmup durations")
     if len(trials) != len(seeds) * len(conditions):
         raise ValueError("each seed must cover the same demand and weather conditions")
     for key, policies in trials.items():
@@ -47,14 +47,15 @@ def evaluate(rows, output):
     fixed = winner(conditions)
     table = {case: winner([case]) for case in sorted(conditions)}
     writer = csv.writer(output, lineterminator="\n")
-    minutes = durations.pop()
+    minutes, warmup = durations.pop()
+    extra = [warmup] if warmup else []
     writer.writerow(["minutes", "seed", "orders_per_min", "weather", "fixed", "selected"] +
-                    [f"{choice}_{key}" for key in METRICS for choice in ("fixed", "selected")])
+                    [f"{choice}_{key}" for key in METRICS for choice in ("fixed", "selected")] + (["warmup_minutes"] if warmup else []))
     for seed in test:
         for case, selected in table.items():
             scores = trials[seed, case]
             writer.writerow([minutes, seed, *case, fixed, selected] +
-                            [scores[p][key] for key in METRICS for p in (fixed, selected)])
+                            [scores[p][key] for key in METRICS for p in (fixed, selected)] + extra)
 
 
 if __name__ == "__main__":

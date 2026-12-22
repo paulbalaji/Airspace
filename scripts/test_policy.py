@@ -39,6 +39,7 @@ class PolicyTest(unittest.TestCase):
     def test_rejects_unpaired_runs(self):
         rows = list(samples())
         for bad in (rows[:-1], rows[:-6], rows + rows[:1], rows[:12],
+                    [dict(rows[0], warmup_minutes=15)] + rows[1:],
                     [dict(rows[0], minutes=1)] + rows[1:],
                     [dict(rows[0], profit_gbp="NaN")] + rows[1:],
                     [dict(rows[0], requested=99)] + rows[1:]):
