@@ -139,7 +139,7 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
     const rotors = detail(metres_per_pixel, 0.85, 1.9);
     const scale: V3 = @splat(1 / metres_per_pixel);
     const basis = view.basis();
-    const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = width / 2, .cy = viewport.y + height / 2 };
+    const proj = Projection{ .target = V3{ camera.target.x, camera.target.y, camera.target.z } * @as(V3, @splat(100)), .right = basis.right * scale, .up = basis.up * scale, .cx = viewport.x + width / 2, .cy = viewport.y + height / 2 };
     const mouse = r.GetMousePosition();
     const on_map = r.CheckCollisionPointRec(mouse, viewport);
     const Model = @TypeOf(s.*);
@@ -205,7 +205,7 @@ fn flights(markers: anytype, camera: r.Camera3D, s: anytype, routes: bool, view:
         const pos = proj.screen(a, 25);
         const x: i32 = @intFromFloat(pos.x);
         const y: i32 = @intFromFloat(pos.y);
-        const name_alpha = if (Model.metro and !inside(x - 15, y - 20, 30, 30)) detail(metres_per_pixel, 6, 13) else 1;
+        const name_alpha = if (Model.metro and !(on_map and inside(x - 15, y - 20, 30, 30))) detail(metres_per_pixel, 6, 13) else 1;
         if (name_alpha < 1) {
             r.DrawCircle(x, y, 13, r.Fade(c(ui.base), 1 - name_alpha));
             r.DrawRing(pos, 11, 12, 0, 360, 24, r.Fade(c(mint), 1 - name_alpha));
@@ -249,7 +249,7 @@ fn mapCamera(view: *Orbit, viewport: r.Rectangle, dragging: bool, dt: f32) r.Cam
         const mouse = r.GetMousePosition();
         const delta = r.GetMouseDelta();
         const wheel = r.GetMouseWheelMove();
-        view.zoomAt(wheel, mouse.x - width / 2, mouse.y - viewport.y - height / 2, base, dt);
+        view.zoomAt(wheel, mouse.x - viewport.x - width / 2, mouse.y - viewport.y - height / 2, base, dt);
         const primary = r.IsMouseButtonDown(r.MOUSE_BUTTON_LEFT);
         if (r.IsMouseButtonDown(r.MOUSE_BUTTON_RIGHT) or (primary and r.IsKeyDown(r.KEY_LEFT_SHIFT))) {
             view.rotate(delta.x, delta.y);
@@ -294,20 +294,26 @@ fn compass(view: Orbit, x: i32, y: i32) void {
     label(x - 5, y - 7, 13, white, "N");
 }
 
-fn sidebar(s: anytype, effects: *bool, left: i32, width: i32, height: i32, page: *usize, saved: bool) ?sim.Kind {
+fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, page: *usize, saved: bool) ?sim.Kind {
+    const left = layout.sidebar_x;
+    const width = layout.sidebar_width;
     const Model = @TypeOf(s.*);
     const x = left + 22;
     const inner = width - 44;
     const col = @divTrunc(inner + 7, 3);
     const half = @divTrunc(inner, 2);
     rect(left, 0, width, height, ui.panel);
-    rect(left, 0, 1, height, ui.line);
-    rect(left + 1, 0, width - 1, 66, ui.base);
+    rect(left, 0, width, 66, ui.base);
+    const dock_x = layout.dockButtonX();
+    const hover = inside(dock_x, 16, 34, 34);
+    ui.tile(dock_x, 16, 34, 34, if (hover) ui.line else ui.raised);
+    r.DrawRectangleLines(dock_x + 7, 25, 20, 16, c(white));
+    rect(dock_x + (if (left == 0) @as(i32, 20) else 9), 27, 5, 12, mint);
     for (0..3) |i| {
         const n: i32 = @intCast(i);
         rect(x + n * 5, 21 - n * 3, 3, 5 + n * 3, ui.gold);
     }
-    label(x + 22, 14, 13, ui.gold, "LONDON DISPATCH");
+    label(x + 22, 14, 13, ui.gold, if (!hover) "LONDON DISPATCH" else if (left == 0) "DOCK RIGHT   /   D" else "DOCK LEFT   /   D");
     label(x, 33, 26, ui.white, if (Model.thesis) "Small London" else if (Model.metro) "Metro London" else "Fleet stress test");
     if (saved) {
         label(x, 90, 13, ui.blue, "RECORDED RUN   /   READ ONLY");
@@ -342,14 +348,14 @@ fn sidebar(s: anytype, effects: *bool, left: i32, width: i32, height: i32, page:
         number(x, 270, 14, ui.muted, "{d} transferred   /   {d} delivered", .{ s.transfers, s.transferred_deliveries });
     }
 
-    rect(left + 1, 299, width - 1, 55, ui.base);
+    rect(left, 299, width, 55, ui.base);
     rect(x + half - 2, 309, 1, 35, ui.line);
     label(x, 307, 12, ui.muted, "DROPPED");
     label(x + half + 16, 307, 12, ui.muted, "MEAN WAIT");
     number(x, 324, 20, if (s.dropped == 0) ui.white else ui.pink, "{d}", .{s.dropped});
     number(x + half + 16, 324, 20, ui.gold, "{d:.1} s", .{network[7]});
 
-    rect(left + 1, height - 57, width - 1, 57, ui.base);
+    rect(left, height - 57, width, 57, ui.base);
     for ([_][:0]const u8{ "R", "H" }, 0..) |key, i| {
         const a = x + @as(i32, @intCast(i)) * (half + 4);
         rect(a, height - 40, 23, 23, ui.raised);
@@ -499,19 +505,25 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         const mouse = r.GetMouseX();
         const mouse_y = r.GetMouseY();
-        const click = r.IsMouseButtonPressed(0);
+        var click = r.IsMouseButtonPressed(0);
         if (!graphs and !dragging) {
             const previous = panels.layout(w, h);
             if (r.IsKeyPressed(r.KEY_BACKSPACE)) {
                 panels.* = .{};
-            } else if (r.IsKeyPressed(r.KEY_TAB) or (click and inside(previous.left - 42, 16, 32, 34))) {
+            } else if (r.IsKeyPressed(r.KEY_D) or (!panels.hidden and click and inside(previous.dockButtonX(), 16, 34, 34))) {
+                panels.on_left = !panels.on_left;
+                panels.drag = .none;
+                // The clock buttons can move under the pointer on the same frame.
+                click = false;
+            } else if (r.IsKeyPressed(r.KEY_TAB) or (click and inside(previous.mapRight() - 42, 16, 32, 34))) {
                 panels.hidden = !panels.hidden;
                 panels.drag = .none;
             } else panels.resize(w, h, mouse, mouse_y, click, r.IsMouseButtonDown(0));
         }
         const layout = panels.layout(w, h);
-        const left = layout.left;
-        const edge = if (graphs or dragging) Panels.Edge.none else if (panels.drag != .none) panels.drag else layout.edge(w, mouse, mouse_y);
+        const x = layout.map_x;
+        const right = layout.mapRight();
+        const edge = if (graphs or dragging) Panels.Edge.none else if (panels.drag != .none) panels.drag else layout.edge(mouse, mouse_y);
         if (edge != cursor) {
             cursor = edge;
             r.SetMouseCursor(switch (edge) {
@@ -520,11 +532,11 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 .charts => r.MOUSE_CURSOR_RESIZE_NS,
             });
         }
-        const track_start = 98;
-        const track_end = left - 100;
+        const track_start = x + 98;
+        const track_end = right - 100;
         const track_y = h - 85;
-        if (!saved and !graphs and (r.IsKeyPressed(r.KEY_T) or (click and inside(208, 16, 211, 34)))) {
-            const selected = if (r.IsKeyPressed(r.KEY_T)) !simulated else mouse >= 310;
+        if (!saved and !graphs and (r.IsKeyPressed(r.KEY_T) or (click and (inside(x + 208, 16, 99, 34) or inside(x + 310, 16, 109, 34))))) {
+            const selected = if (r.IsKeyPressed(r.KEY_T)) !simulated else mouse >= x + 310;
             if (selected != simulated) {
                 simulated = selected;
                 charts.switchClock(simulated);
@@ -617,7 +629,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         const closed = Model.metro and metro.active(s.elapsed, 0);
         // Keep one pixel under each horizontal HUD edge to preserve framing.
         const map_height = layout.mapHeight();
-        const viewport = r.Rectangle{ .y = 65, .width = @floatFromInt(left), .height = @floatFromInt(map_height) };
+        const viewport = r.Rectangle{ .x = @floatFromInt(x), .y = 65, .width = @floatFromInt(layout.map_width), .height = @floatFromInt(map_height) };
         const cam = mapCamera(&view, viewport, dragging or panels.drag != .none, dt);
         // A saved replay never uses the real-time clock. Advance that spare
         // model without touching the playhead, chart history or file decoder.
@@ -625,9 +637,9 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             try history.update(s, live, target, end);
         // Cache only the depth-tested scene. Aircraft and UI stay live.
         const factor: i32 = if (w <= 1600 and h <= 1000) 2 else 1;
-        if (layer.texture.width != left * factor or layer.texture.height != map_height * factor) {
+        if (layer.texture.width != layout.map_width * factor or layer.texture.height != map_height * factor) {
             if (layer.id != 0) r.UnloadRenderTexture(layer);
-            layer = r.LoadRenderTexture(left * factor, map_height * factor);
+            layer = r.LoadRenderTexture(layout.map_width * factor, map_height * factor);
             r.SetTextureFilter(layer.texture, r.TEXTURE_FILTER_BILINEAR);
             last = null;
         }
@@ -664,27 +676,27 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
         }
         if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport);
-        rect(0, 0, left, 66, ui.base);
-        r.DrawRectangleGradientH(0, 63, left, 3, c(ui.pink), c(gold));
-        r.DrawCircle(36, 32, 18, c(ui.pink));
-        for (0..4) |i| rect(17, 32 + @as(i32, @intCast(i)) * 5, 38, 2, ui.base);
-        r.DrawPoly(.{ .x = 36, .y = 31 }, 3, 11, -90, c(white));
-        label(64, 19, 24, white, "AIRSPACE");
+        rect(x, 0, layout.map_width, 66, ui.base);
+        r.DrawRectangleGradientH(x, 63, layout.map_width, 3, c(ui.pink), c(gold));
+        r.DrawCircle(x + 36, 32, 18, c(ui.pink));
+        for (0..4) |i| rect(x + 17, 32 + @as(i32, @intCast(i)) * 5, 38, 2, ui.base);
+        r.DrawPoly(.{ .x = @floatFromInt(x + 36), .y = 31 }, 3, 11, -90, c(white));
+        label(x + 64, 19, 24, white, "AIRSPACE");
         if (saved) {
-            label(210, 24, 16, mint, "SAVED REPLAY");
+            label(x + 210, 24, 16, mint, "SAVED REPLAY");
         } else {
-            _ = button(208, 16, 99, "Real time", !simulated);
-            _ = button(310, 16, 109, "Simulated", simulated);
+            _ = button(x + 208, 16, 99, "Real time", !simulated);
+            _ = button(x + 310, 16, 109, "Simulated", simulated);
         }
-        if (simulated and paused and left >= 860) number(440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.position(), (t.position() % 4) * 250 });
+        if (simulated and paused and layout.map_width >= 860) number(x + 440, 24, 16, muted, "Tick {d}   /   {d} ms", .{ t.position(), (t.position() % 4) * 250 });
         const sec: u32 = @intFromFloat(s.elapsed);
-        r.DrawCircle(left - 235, 33, 4, c(if (paused) gold else mint));
-        label(left - 223, 25, 15, if (paused) gold else mint, if (simulated and t.position() != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
-        number(left - 142, 19, 24, white, "{d:0>2}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 });
-        ui.tile(left - 42, 16, 32, 34, if (inside(left - 42, 16, 32, 34)) ui.line else ui.raised);
-        label(left - 31, 23, 18, white, if (panels.hidden) "<" else ">");
-        rect(0, layout.divider, left, h - layout.divider, ui.base);
-        if (charts.strip(left, layout.divider + 5, layout.chart_height)) graphs = true;
+        r.DrawCircle(right - 235, 33, 4, c(if (paused) gold else mint));
+        label(right - 223, 25, 15, if (paused) gold else mint, if (simulated and t.position() != target) "SEEKING" else if (paused) "PAUSED" else if (simulated) "PLAY" else "LIVE");
+        number(right - 142, 19, 24, white, "{d:0>2}:{d:0>2}:{d:0>2}", .{ sec / 3600, sec / 60 % 60, sec % 60 });
+        ui.tile(right - 42, 16, 32, 34, if (inside(right - 42, 16, 32, 34)) ui.line else ui.raised);
+        label(right - 31, 23, 18, white, if (panels.hidden != panels.on_left) "<" else ">");
+        rect(x, layout.divider, layout.map_width, h - layout.divider, ui.base);
+        if (charts.strip(x, layout.map_width, layout.divider + 5, layout.chart_height)) graphs = true;
         if (simulated) {
             const width = track_end - track_start;
             const progress = @as(i32, @intCast(t.position() * @as(usize, @intCast(width)) / end));
@@ -702,50 +714,50 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             r.DrawCircle(knob, track_y, 9, c(ui.base));
             r.DrawCircle(knob, track_y, 6, c(if (dragging) gold else mint));
             const seek = target / 4;
-            number(16, track_y - 8, 15, if (dragging) gold else mint, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seek / 3600, seek / 60 % 60, seek % 60 });
-            number(left - 83, track_y - 8, 15, muted, "{d:0>2}:{d:0>2}:00", .{ seconds / 3600, seconds / 60 % 60 });
-        } else label(18, track_y - 8, 15, muted, "Real time   /   1x   /   Switch to Simulated to scrub through a separate run.");
-        if (button(17, h - 50, 78, if (paused) "Play" else "Pause", false)) paused = !paused;
+            number(x + 16, track_y - 8, 15, if (dragging) gold else mint, "{d:0>2}:{d:0>2}:{d:0>2}", .{ seek / 3600, seek / 60 % 60, seek % 60 });
+            number(right - 83, track_y - 8, 15, muted, "{d:0>2}:{d:0>2}:00", .{ seconds / 3600, seconds / 60 % 60 });
+        } else label(x + 18, track_y - 8, 15, muted, "Real time   /   1x   /   Switch to Simulated to scrub through a separate run.");
+        if (button(x + 17, h - 50, 78, if (paused) "Play" else "Pause", false)) paused = !paused;
         if (simulated) for ([_][:0]const u8{ "1x", "5x", "20x", "60x" }, 0..) |name, i| {
-            if (button(106 + @as(i32, @intCast(i)) * 55, h - 50, 51, name, speed == i)) speed = i;
+            if (button(x + 106 + @as(i32, @intCast(i)) * 55, h - 50, 51, name, speed == i)) speed = i;
         };
         if (heat == .off) {
-            if (button(if (simulated) 337 else 106, h - 50, 80, "Routes", routes)) routes = !routes;
-        } else if (button(337, h - 50, 80, "Exit map", false)) heat = .off;
-        if (button(if (simulated) 433 else 201, h - 50, 107, "Charts   G", false)) graphs = true;
-        label(left - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
+            if (button(x + (if (simulated) @as(i32, 337) else 106), h - 50, 80, "Routes", routes)) routes = !routes;
+        } else if (button(x + 337, h - 50, 80, "Exit map", false)) heat = .off;
+        if (button(x + (if (simulated) @as(i32, 433) else 201), h - 50, 107, "Charts   G", false)) graphs = true;
+        label(right - 203, h - 42, 14, muted, "(c) OpenStreetMap contributors");
         if (hide_overlays) {
-            label(22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
+            label(x + 22, 87, 15, white, "M   Show flights     /     1 to 7   Landmarks");
         } else if (heat != .off) {
-            history.legend(heat, ready, target, end);
+            history.legend(x, heat, ready, target, end);
             if (ready) history.inspect(heat, view, viewport, cam.fovy, s.depots[0..Model.hubs], &Model.names);
         } else {
-            compass(view, left - 43, 108);
-            ui.tile(18, 83, if (s.transfers > 0) 538 else 443, 33, ui.base);
-            r.DrawPoly(.{ .x = 36, .y = 99 }, 3, 7, -30, c(gold));
-            r.DrawPoly(.{ .x = 146, .y = 99 }, 3, 7, 150, c(ui.blue));
-            r.DrawPoly(.{ .x = 254, .y = 99 }, 4, 7, 45, c(permanent));
-            r.DrawRing(.{ .x = 364, .y = 99 }, 4, 6, 0, 360, 16, c(avoidance));
-            label(49, 92, 15, white, "Outbound");
-            label(159, 92, 15, white, "Returning");
-            label(267, 92, 15, white, "No fly zone");
+            compass(view, right - 43, 108);
+            ui.tile(x + 18, 83, if (s.transfers > 0) 538 else 443, 33, ui.base);
+            r.DrawPoly(.{ .x = @floatFromInt(x + 36), .y = 99 }, 3, 7, -30, c(gold));
+            r.DrawPoly(.{ .x = @floatFromInt(x + 146), .y = 99 }, 3, 7, 150, c(ui.blue));
+            r.DrawPoly(.{ .x = @floatFromInt(x + 254), .y = 99 }, 4, 7, 45, c(permanent));
+            r.DrawRing(.{ .x = @floatFromInt(x + 364), .y = 99 }, 4, 6, 0, 360, 16, c(avoidance));
+            label(x + 49, 92, 15, white, "Outbound");
+            label(x + 159, 92, 15, white, "Returning");
+            label(x + 267, 92, 15, white, "No fly zone");
             if (Model.metro) {
-                ui.tile(18, 120, 301, 28, ui.base);
-                label(30, 126, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
+                ui.tile(x + 18, 120, 301, 28, ui.base);
+                label(x + 30, 126, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
             }
-            label(376, 92, 15, white, "Avoiding");
-            if (s.transfers > 0) label(464, 92, 15, mint, "Shared");
+            label(x + 376, 92, 15, white, "Avoiding");
+            if (s.transfers > 0) label(x + 464, 92, 15, mint, "Shared");
         }
         if (!panels.hidden) {
-            const width = w - left;
-            if (sidebar(s, effects, left, width, h, &page, saved)) |choice| return choice;
-            if (saved and History.controls(left + 22, width - 44, &heat)) {
+            if (sidebar(s, effects, layout, h, &page, saved)) |choice| return choice;
+            if (saved and History.controls(layout.sidebar_x + 22, layout.sidebar_width - 44, &heat)) {
                 paused = true;
                 hide_overlays = false;
             }
-            rect(left - 1, @divTrunc(h, 2) - 24, 3, 48, if (edge == .sidebar) mint else ui.muted);
+            rect(layout.split, 0, 1, h, ui.line);
+            rect(layout.split - 1, @divTrunc(h, 2) - 24, 3, 48, if (edge == .sidebar) mint else ui.muted);
         }
-        rect(@divTrunc(left, 2) - 24, layout.divider, 48, 3, if (edge == .charts) mint else ui.muted);
+        rect(x + @divTrunc(layout.map_width, 2) - 24, layout.divider, 48, 3, if (edge == .charts) mint else ui.muted);
         if (!saved and simulated) t.edited();
         // Buttons edit state after the map draws. Present the next frame before
         // sleeping, and let camera easing, replay seeks and heatmaps finish.
