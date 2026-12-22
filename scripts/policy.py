@@ -6,7 +6,8 @@ import sys
 
 POLICIES = ("fcfs", "sjf", "llv", "split", "rate", "hrrn")
 METRICS = ("profit_gbp", "delivered", "dropped", "mean_wait_s")
-CITIES = ("london", "lisbon")
+CITIES = ("london", "lisbon", "newyork", "singapore", "sydney", "capetown",
+          "toronto", "buenosaires", "tokyo", "barcelona")
 SCENARIO = ("city", "scenario_fingerprint")
 
 

@@ -43,13 +43,20 @@ const Tile = struct {
         });
     }
 };
-pub const Map = enum { london, lisbon };
+pub const Map = std.meta.DeclEnum(@import("data/sweep_ids.zig"));
 
 const Mesh = struct { directory: []const u8, data: []const u8, half_extent: [2]f32 };
-const meshes = std.EnumArray(Map, Mesh).init(.{
-    .london = .{ .half_extent = .{ 120, 75 }, .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") },
-    .lisbon = .{ .half_extent = .{ 90, 55 }, .directory = @embedFile("data/lisbon/tiles.bin"), .data = @embedFile("data/lisbon/map.bin") },
-});
+const meshes = blk: {
+    var table = std.EnumArray(Map, Mesh).initUndefined();
+    for (std.enums.values(Map)) |map| {
+        const dir = "data/" ++ @tagName(map) ++ "/";
+        table.set(map, if (map == .london)
+            .{ .half_extent = .{ 120, 75 }, .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") }
+        else
+            .{ .half_extent = .{ 90, 55 }, .directory = @embedFile(dir ++ "tiles.bin"), .data = @embedFile(dir ++ "map.bin") });
+    }
+    break :blk table;
+};
 const stride = 18;
 const max_tiles = blk: {
     var count: usize = 0;

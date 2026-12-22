@@ -416,7 +416,7 @@ fn PoolFor(comptime Model: type) type {
 }
 
 pub fn initMetal(comptime Model: type, n: usize, mode: Mode) !void {
-    if (Model != sim.Metro and Model != sim.Lisbon) @compileError("Unsupported Metal world");
+    if (!Model.metro) @compileError("Unsupported Metal world");
     if (@typeInfo(@FieldType(Model, "drones")).array.len != capacity) @compileError("Check the batch.metal fleet size");
     const geometry = @import("metal_geometry.zig");
     const restrictions = if (Model == sim.Metro) "#define RESTRICTED 1\n" else "#define RESTRICTED 0\n";

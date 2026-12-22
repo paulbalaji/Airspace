@@ -6,9 +6,7 @@ const metrics = @import("metrics.zig");
 const replay = @import("replay.zig");
 const ticks_per_second = @import("timeline.zig").ticks_per_second;
 
-const City = enum { london, lisbon };
-
-const ids = @import("data/sweep_ids.zig");
+const City = std.meta.DeclEnum(@import("data/sweep_ids.zig"));
 
 const Row = struct {
     seed: u64,
@@ -163,7 +161,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const minutes = try std.fmt.parseInt(u16, args.next() orelse {
-        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--city london|lisbon] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
+        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--city NAME] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
         return error.MissingDuration;
     }, 10);
     if (minutes == 0 or minutes > replay.max_minutes) return error.InvalidDuration;
@@ -202,7 +200,8 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     const city = chosen orelse .london;
     const identity = switch (city) {
         inline else => |c| blk: {
-            const Model = if (c == .london) sim.Metro else sim.Lisbon;
+            const kind: sim.Kind = comptime if (c == .london) .metro else @field(sim.Kind, @tagName(c));
+            const Model = kind.model();
             const initial = try alloc.create(Model);
             initial.* = Model.start();
             if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, initial, init.io, alloc, cpus)) {
@@ -210,7 +209,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
                 if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
                 try sweep.run(init.io, initial, models);
             }
-            break :blk @field(ids, @tagName(c));
+            break :blk kind.sweepId();
         },
     };
 
@@ -231,8 +230,10 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
 }
 
 test "sweep fingerprints match city inputs" {
-    try std.testing.expectEqual(try @import("sweep_ids.zig").london(std.testing.allocator), ids.london);
-    try std.testing.expectEqual(@import("lisbon.zig").fingerprint(), ids.lisbon);
+    try std.testing.expectEqual(try @import("sweep_ids.zig").london(std.testing.allocator), sim.Kind.metro.sweepId());
+    inline for (std.enums.values(sim.Kind)) |kind| {
+        if (comptime !kind.isLondon()) try std.testing.expectEqual(kind.fingerprint(), kind.sweepId());
+    }
 }
 
 test "reject empty or repeated experiments" {

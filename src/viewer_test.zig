@@ -12,7 +12,8 @@ fn lookup(name: [*:0]const u8) callconv(.c) ?*anyopaque {
     return gl.dlsym(gl.RTLD_DEFAULT, name);
 }
 
-pub fn run(viewer: anytype) !void {
+pub fn run(viewer: anytype, cities: []const sim.Kind) !void {
+    choices = cities;
     const attrs = [_]gl.CGLPixelFormatAttribute{ gl.kCGLPFAOpenGLProfile, gl.kCGLOGLPVersion_3_2_Core, gl.kCGLPFAAccelerated, gl.kCGLPFAAllowOfflineRenderers, 0 };
     var fmt: gl.CGLPixelFormatObj = null;
     var count: c_int = 0;
@@ -41,8 +42,8 @@ pub fn run(viewer: anytype) !void {
     @import("charts.zig").init();
 
     var effects = true;
-    inline for (.{ sim.Thesis, sim.Lisbon, sim.Fleet(3000), sim.Metro }) |Model| {
-        try session(viewer, Model, false, &effects);
+    inline for (std.enums.values(sim.Kind)) |mode| {
+        try session(viewer, mode.model(), false, &effects);
     }
     try session(viewer, sim.Metro, true, &effects);
     try session(viewer, sim.Lisbon, true, &effects);
@@ -53,7 +54,6 @@ pub fn run(viewer: anytype) !void {
 fn session(viewer: anytype, comptime Model: type, comptime replaying: bool, effects: *bool) !void {
     saved = replaying;
     kind = Model.kind;
-    lisbon = kind == .lisbon;
     var panels = Panels{};
     const io = std.testing.io;
     try std.Io.Dir.cwd().createDirPath(io, "zig-out/viewer");
@@ -73,17 +73,23 @@ fn session(viewer: anytype, comptime Model: type, comptime replaying: bool, effe
     } else null;
     defer if (source) |file| file.close();
     const choice = try viewer(Model, source, alloc, effects, &panels);
-    const expected: ?sim.Kind = if (saved) null else if (lisbon) .metro else .lisbon;
+    const expected: ?sim.Kind = if (saved) null else nextCity();
     try std.testing.expectEqual(expected, choice);
     try expect(frame == frames + @intFromBool(!saved) and checks == frames - 1);
 }
 
 // Only the smoke test links these replacements for window and input functions.
 // The same raylib renderer draws both the map cache and the final frame.
-const frames: usize = 22;
+var choices: []const sim.Kind = undefined;
+
+fn nextCity() sim.Kind {
+    const kinds = std.enums.values(sim.Kind);
+    return kinds[@max(2, (@as(usize, @backingInt(kind)) + 1) % kinds.len)];
+}
+
+const frames: usize = 23;
 var target: r.RenderTexture2D = .{};
 var saved = false;
-var lisbon = false;
 var kind: sim.Kind = .thesis;
 var frame: usize = 0;
 var checks: usize = 0; // The full-screen chart bypasses map drawing for one frame.
@@ -144,16 +150,20 @@ export fn WindowShouldClose() bool {
     // Seek a saved flight before loading its airborne map. The one-minute
     // recording fits in seven 32-tick batches from this position.
     switch (frame) {
-        0 => key = if (saved) r.KEY_RIGHT else r.KEY_SPACE,
+        0 => {
+            key = if (saved) r.KEY_RIGHT else r.KEY_SPACE;
+            if (!saved and kind == .newyork) click(850, 95);
+        },
         1 => if (saved) {
             key = r.KEY_B;
         },
-        2 => if (lisbon) {
-            click(857, 145); // Second page includes Portuguese accents and the longest area name.
+        2 => if (!saved and kind == .newyork) {
+            click(850, 95); // Close the picker without changing cities.
         },
-        3 => if (lisbon) {
-            key = r.KEY_FIVE;
-        }, // London camera presets must be inactive.
+        3 => if (!kind.isLondon()) {
+            click(857, 145); // Check the second page of local depot names.
+            key = r.KEY_FIVE; // London camera presets must be inactive.
+        },
         4 => if (!saved and kind == .metro) {
             key = r.KEY_FIVE; // Zoom to Tower Bridge with the depot list still active.
             move(850, 252);
@@ -164,7 +174,7 @@ export fn WindowShouldClose() bool {
             switch (kind) {
                 .thesis => move(508, 144), // City University
                 .metro => move(423, 379), // Preview a different page of the London list.
-                .lisbon, .stress => move(850, 252),
+                else => move(850, 252),
             }
         },
         10 => if (!saved) {
@@ -182,9 +192,10 @@ export fn WindowShouldClose() bool {
         },
         19, 20 => key = r.KEY_T, // The real-time clock keeps its own mode.
         21 => if (!saved) {
-            click(if (kind == .metro) 350 else if (lisbon) 300 else 60, 134); // Enable lateral repulsion again.
+            click(if (kind == .metro) 350 else if (!kind.isLondon()) 300 else 60, 134); // Enable lateral repulsion again.
         },
-        frames => click(if (lisbon) 1810 else 1870, 94), // London Metro or Lisbon
+        22 => click(1800, 94), // Open the scenario picker, unavailable during replay.
+        frames => click(1800, 260 + @as(i32, @intCast(std.mem.indexOfScalar(sim.Kind, choices, nextCity()).?)) * 40),
         else => {},
     }
     return false;
@@ -234,19 +245,20 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
             try expect(view.zoom > camera.zoom and depot == 3);
             camera = view;
         } else try std.testing.expectEqualDeep(camera, view);
-    } else if (kind == .metro or lisbon) {
+    } else if (kind == .metro or !kind.isLondon()) {
         const home = Orbit.metroHome(@floatFromInt(layout.map_width), @floatFromInt(layout.mapHeight()), if (saved and frame >= 1) 117 else 75);
         try std.testing.expectEqualDeep(home, view);
     } else try std.testing.expectEqualDeep(camera, view);
     if (saved and frame >= 8) try expect(heat);
-    if (frame != 8 and frame != 10) return;
+    const picker = !saved and kind == .newyork and frame == 1;
+    if (frame != 8 and frame != 10 and !picker) return;
 
-    if (!saved) {
-        const expected: usize = if (frame == 10) (if (lisbon) 5 else 0) else switch (kind) {
+    if (!saved and !picker) {
+        const expected: usize = if (frame == 10) (if (!kind.isLondon()) 5 else 0) else switch (kind) {
             .thesis => 0,
             .metro => 9,
-            .lisbon => 8,
             .stress => 3,
+            else => 8,
         };
         try std.testing.expectEqual(@as(?usize, expected), depot);
     }
@@ -267,13 +279,12 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     try expect(lit > 32);
     // At the Metro zoom, Lisbon's estuary is much wider than the Thames.
     // This also catches a stale map after switching back into a London replay.
-    if (kind == .metro or lisbon) try expect((water > 35) == lisbon);
+    if (kind == .metro or kind == .lisbon) try expect((water > 35) == (kind == .lisbon));
     var buf: [80]u8 = undefined;
-    const path = try std.fmt.bufPrintSentinel(&buf, "zig-out/viewer/{s}{s}-{s}.png", .{ switch (kind) {
-        .thesis => "",
-        .lisbon => "lisbon-",
-        .metro => if (saved) "" else "metro-",
-        .stress => "stress-",
-    }, if (saved) "replay" else "live", if (frame == 8) "right" else "left" }, 0);
+    if (picker) return expect(r.ExportImage(img, "zig-out/viewer/cities.png"));
+    const prefix = kind != .thesis and !(kind == .metro and saved);
+    const path = try std.fmt.bufPrintSentinel(&buf, "zig-out/viewer/{s}{s}{s}-{s}.png", .{
+        if (prefix) @tagName(kind) else "", if (prefix) "-" else "", if (saved) "replay" else "live", if (frame == 8) "right" else "left",
+    }, 0);
     try expect(r.ExportImage(img, path.ptr));
 }

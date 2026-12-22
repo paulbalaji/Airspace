@@ -100,6 +100,9 @@ pub fn main(init: std.process.Init) !void {
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
     try out.writeAll("scenario,fleet,orders_per_min,ticks,tracks,candidates,predicted,parallel_ticks,tick_us,serial_us,collect_us,evaluate_us,pack_us,command_us,gpu_us\n");
-    inline for (.{ sim.Fleet(60), sim.Fleet(1000), sim.Fleet(3000), sim.Fleet(6000), sim.Metro, sim.Lisbon }) |Model| try run(Model, out);
+    inline for (.{ sim.Fleet(60), sim.Fleet(1000), sim.Fleet(3000), sim.Fleet(6000) }) |Model| try run(Model, out);
+    inline for (std.enums.values(sim.Kind)) |kind| {
+        if (comptime kind.model().metro) try run(kind.model(), out);
+    }
     try out.flush();
 }

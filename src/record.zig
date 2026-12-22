@@ -5,7 +5,7 @@ const replay = @import("replay.zig");
 pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
-    const usage = "usage: zig build record -- <thesis|stress|metro|lisbon> <minutes> <file.airspace> [policy] [orders/min] [calm|breeze|storm] [--heatmap-index]\n";
+    const usage = "usage: zig build record -- <thesis|stress|metro|lisbon|newyork|singapore|sydney|capetown|toronto|buenosaires|tokyo|barcelona> <minutes> <file.airspace> [policy] [orders/min] [calm|breeze|storm] [--heatmap-index]\n";
     const kind = std.meta.stringToEnum(sim.Kind, args.next() orelse "") orelse {
         std.debug.print("{s}", .{usage});
         return error.InvalidScenario;
