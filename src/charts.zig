@@ -6,9 +6,10 @@ const c = @import("city.zig").color;
 const archive = @import("history.zig");
 const metrics = @import("metrics.zig");
 
-const colors = [_]u32{ 0x87b6ff, 0xffbc66, 0x58edd1, 0xda99ff, 0xff7886, 0xbdda70 };
-const muted = 0x96adc1;
-const white = 0xeef4fa;
+const colors = [_]u32{ ui.blue, ui.gold, ui.mint, 0xc99bff, ui.pink, 0xc9e77e };
+const accents = [metrics.titles.len]u32{ ui.gold, ui.blue, ui.pink, ui.mint, ui.mint, ui.gold, ui.blue, ui.gold, ui.blue, ui.pink };
+const muted = ui.muted;
+const white = ui.white;
 const Sample = metrics.Sample;
 const Series = struct {
     data: [archive.minutes]Sample = undefined,
@@ -67,6 +68,23 @@ pub fn record(s: anytype) void {
 fn f(i: anytype) f32 {
     return @floatFromInt(i);
 }
+// A single strip of quads fades from the curve into the chart background.
+fn ribbon(points: []const r.Vector2, bottom: f32, color: r.Color) void {
+    if (points.len < 2) return;
+    r.rlSetTexture(r.rlGetTextureIdDefault());
+    r.rlBegin(r.RL_QUADS);
+    for (points[0 .. points.len - 1], points[1..]) |a, b| {
+        r.rlColor4ub(color.r, color.g, color.b, 52);
+        r.rlVertex2f(a.x, a.y);
+        r.rlColor4ub(color.r, color.g, color.b, 2);
+        r.rlVertex2f(a.x, bottom);
+        r.rlVertex2f(b.x, bottom);
+        r.rlColor4ub(color.r, color.g, color.b, 52);
+        r.rlVertex2f(b.x, b.y);
+    }
+    r.rlEnd();
+    r.rlSetTexture(0);
+}
 fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compact: bool) void {
     const count = lines[0].count;
     if (count == 0) return;
@@ -80,37 +98,51 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
             low = @min(low, row[idx]);
         }
     }
-    ui.rect(x, y, w, h, 0x111f30);
-    ui.label(x + 14, y + 11, if (compact) 13 else 18, if (compact) muted else white, metrics.titles[idx]);
-    const l = x + 14;
-    const right = x + w - 15;
-    const bottom = y + h - (if (compact) @as(i32, 10) else 30);
-    const top = y + (if (compact) @as(i32, 38) else 74);
+    const l = x + 13;
+    const right = x + w - 14;
+    const bottom = y + h - (if (compact) @as(i32, 11) else 33);
+    const top = y + (if (compact) @as(i32, 38) else if (single) @as(i32, 55) else 74);
     const dx = f(right - l) / f(@max(1, count - 1));
     const dy = f(bottom - top) / (high - low);
-    for (0..4) |i| ui.rect(l, top + @divTrunc((bottom - top) * @as(i32, @intCast(i)), 3), right - l, 1, 0x23364a);
     const hover = !compact and ui.inside(l, top, right - l, bottom - top);
     const selected = if (hover) @min(count - 1, @as(usize, @intFromFloat(@round(f(r.GetMouseX() - l) / dx)))) else count - 1;
-    if (hover) ui.rect(r.GetMouseX(), top, 1, bottom - top, muted);
+    const background: u32 = if (compact and ui.inside(x, y, w, h)) ui.raised else ui.panel;
+    r.DrawRectangleRounded(.{ .x = f(x), .y = f(y), .width = f(w), .height = f(h) }, 20 / f(h), 4, c(background));
+    const title: [:0]const u8 = if (compact and w < 240 and idx == 8) "Avg time / s" else metrics.titles[idx];
+    ui.label(l, y + 12, if (compact) 13 else 19, if (compact) muted else white, title);
+    for (0..3) |i| ui.rect(l, top + @divTrunc((bottom - top) * @as(i32, @intCast(i)), 2), right - l, 1, ui.line);
+    if (hover) ui.rect(l + @as(i32, @intFromFloat(@round(f(selected) * dx))), top, 1, bottom - top, muted);
+    var vertices: [archive.minutes]r.Vector2 = undefined;
+    const points = vertices[0..count];
     for (lines, 0..) |*line, i| {
         if (!single and !shown[i]) continue;
-        const tint = if (single) colors[2] else colors[i];
-        var prev: r.Vector2 = undefined;
-        for (line.data[0..count], 0..) |row, j| {
-            const pt = r.Vector2{ .x = f(l) + dx * f(j), .y = f(bottom) - (row[idx] - low) * dy };
-            if (j > 0) r.DrawLineEx(prev, pt, if (single) 2.4 else 1.8, c(tint));
-            if (j == selected) r.DrawCircleV(pt, 3, c(tint));
-            prev = pt;
+        const tint = if (single) accents[idx] else colors[i];
+        const ink = c(tint);
+        for (line.data[0..count], points, 0..) |row, *pt, j| {
+            pt.* = .{ .x = f(l) + dx * f(j), .y = f(bottom) - (row[idx] - low) * dy };
         }
+        if (single) ribbon(points, f(bottom), ink);
+        for (points[0 .. count - 1], points[1..]) |a, b| r.DrawLineEx(a, b, if (single) 2.25 else 1.8, ink);
+        const marker = points[selected];
+        r.DrawCircleV(marker, 6, r.Fade(ink, 0.24));
+        r.DrawCircleV(marker, 3, ink);
         const value = line.data[selected][idx];
-        const xx = if (compact) right - 83 else l + @divTrunc((right - l) * @as(i32, @intCast(i)), @as(i32, @intCast(lines.len)));
-        const yy = if (compact) y + 8 else y + 39;
-        if (idx == 0 or idx == 1 or idx == 4) ui.number(xx, yy, 17, tint, "{d:.0}", .{value}) else ui.number(xx, yy, 17, tint, "{d:.2}", .{value});
+        var buf: [40]u8 = undefined;
+        const text = if (idx == 0 or idx == 1 or idx == 4) std.fmt.bufPrintZ(&buf, "{d:.0}", .{value}) catch unreachable else std.fmt.bufPrintZ(&buf, "{d:.2}", .{value}) catch unreachable;
+        if (single) {
+            var size: i32 = if (compact) 19 else 24;
+            if (compact and ui.textWidth(size, text) + ui.textWidth(13, title) + 6 > right - l) size = 14;
+            ui.label(right - ui.textWidth(size, text), y + @divTrunc((if (compact) @as(i32, 36) else 44) - size, 2), size, tint, text);
+        } else {
+            const xx = l + @divTrunc((right - l) * @as(i32, @intCast(i)), @as(i32, @intCast(lines.len)));
+            ui.label(xx, y + 40, 17, tint, text);
+        }
     }
     if (!compact) {
-        const span = if (single) f(count - 1) / 6 else f(count - 1);
-        ui.number(l, bottom + 7, 13, muted, "{d:.1} min", .{span - f(count - 1 - selected) * (if (single) @as(f32, 1.0 / 6.0) else 1)});
-        ui.number(right - 165, bottom + 7, 13, muted, "Range  {d:.1} to {d:.1}", .{ low, high });
+        ui.number(l, bottom + 10, 13, muted, "{d:.1} min", .{if (single) f(selected) / 6 else f(selected)});
+        var buf: [80]u8 = undefined;
+        const range = std.fmt.bufPrintZ(&buf, "Range  {d:.1} to {d:.1}", .{ low, high }) catch unreachable;
+        ui.label(right - ui.textWidth(13, range), bottom + 10, 13, muted, range);
     }
 }
 pub fn strip(left: i32, y: i32) bool {
@@ -132,7 +164,7 @@ pub fn strip(left: i32, y: i32) bool {
     return false;
 }
 pub fn draw(s: anytype, w: i32, h: i32, saved: bool) bool {
-    ui.rect(0, 0, w, h, 0x091421);
+    ui.rect(0, 0, w, h, ui.base);
     ui.label(24, 22, 25, white, "Network results");
     inline for ([_][:0]const u8{ "Live", "Original logs", "Simulate" }, 0..) |name, i| {
         if (ui.button(260 + 130 * i, 18, 122, if (i == 0 and saved) "Saved run" else name, @intFromEnum(mode) == i)) {
@@ -165,7 +197,7 @@ pub fn draw(s: anytype, w: i32, h: i32, saved: bool) bool {
     }
     if (mode != .live) for (lines, 0..) |_, i| {
         const x = 24 + @as(i32, @intCast(i)) * 100;
-        ui.rect(x, 113, 12, 12, if (shown[i]) colors[i] else 0x273447);
+        ui.rect(x, 113, 12, 12, if (shown[i]) colors[i] else ui.line);
         ui.label(x + 19, 110, 16, if (shown[i]) white else muted, sim.labels[i]);
         if (ui.inside(x, 102, 92, 33) and r.IsMouseButtonPressed(0)) shown[i] = !shown[i];
     };

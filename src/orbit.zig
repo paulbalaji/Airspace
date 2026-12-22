@@ -8,6 +8,8 @@ pub const Orbit = struct {
     yaw: f32 = 0.28,
     elevation: f32 = 48,
     zoom: f32 = 1,
+    pending_zoom: f32 = 0,
+    focus: [2]f32 = .{ 0, 0 },
 
     pub fn rotate(self: *Orbit, dx: f32, dy: f32) void {
         self.yaw -= dx * 0.006;
@@ -25,6 +27,19 @@ pub const Orbit = struct {
         const b = self.basis();
         const depth = dy * scale / b.back[1];
         return self.pivot + b.right * @as(Vec, @splat(dx * scale)) + Vec{ -b.right[2] * depth, 0, b.right[0] * depth };
+    }
+    // Ease discrete wheel notches in log space. Keep the last pointer anchor
+    // until the requested scale settles, then stop invalidating the city.
+    pub fn zoomAt(self: *Orbit, wheel: f32, dx: f32, dy: f32, base: f32, dt: f32) void {
+        if (wheel != 0) {
+            self.focus = .{ dx, dy };
+            self.pending_zoom += wheel;
+        }
+        if (self.pending_zoom == 0) return;
+        const remainder = self.pending_zoom * @exp(-24 * dt);
+        const next = if (@abs(remainder) < 0.005) 0 else remainder;
+        self.scroll(self.pending_zoom - next, self.focus[0], self.focus[1], base);
+        self.pending_zoom = if (self.zoom == 0.23 or self.zoom == 18) 0 else next;
     }
     pub fn scroll(self: *Orbit, wheel: f32, dx: f32, dy: f32, base: f32) void {
         const anchor = self.ground(dx, dy, base / self.zoom);
@@ -58,4 +73,37 @@ test "dragging right moves the near side of the map right without tilting" {
     try std.testing.expectEqual(48, o.elevation);
     o.rotate(-40, 0);
     try std.testing.expectEqual(0, o.yaw);
+}
+
+// Blend over a range of projected scales. Values are world metres per
+// logical pixel, independent of the backing texture's supersampling.
+pub fn detail(metres_per_pixel: f32, near: f32, far: f32) f32 {
+    const t = std.math.clamp((far - metres_per_pixel) / (far - near), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+test "detail fades continuously between street and overview scales" {
+    try std.testing.expectEqual(1, detail(0.5, 1, 3));
+    try std.testing.expectEqual(0.5, detail(2, 1, 3));
+    try std.testing.expectEqual(0, detail(20, 1, 3));
+    var last: f32 = 1;
+    for (0..401) |i| {
+        const amount = detail(@as(f32, @floatFromInt(i)) / 100, 1, 3);
+        try std.testing.expect(amount <= last and last - amount < 0.008);
+        last = amount;
+    }
+}
+
+test "a wheel notch settles at the same cursor anchor across frame rates" {
+    var direct = Orbit{};
+    direct.scroll(4, 225, -68, 0.06);
+    for ([_]f32{ 30, 60, 120 }) |fps| {
+        var o = Orbit{};
+        o.zoomAt(4, 225, -68, 0.06, 1 / fps);
+        try std.testing.expect(o.zoom > 1 and o.zoom < direct.zoom);
+        for (0..60) |_| o.zoomAt(0, 0, 0, 0.06, 1 / fps);
+        try std.testing.expectEqual(0, o.pending_zoom);
+        try std.testing.expectApproxEqAbs(direct.zoom, o.zoom, 0.00001);
+        inline for (0..3) |i| try std.testing.expectApproxEqAbs(direct.pivot[i], o.pivot[i], 0.0001);
+    }
 }

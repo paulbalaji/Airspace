@@ -48,6 +48,7 @@ const directory = @embedFile("data/tiles.bin");
 const stride = 18;
 var tiles: [directory.len / stride]Tile = @splat(.{});
 var shader: ?r.Shader = null;
+var scale_location: i32 = undefined;
 
 fn load() void {
     const data = @embedFile("data/london.bin");
@@ -56,6 +57,7 @@ fn load() void {
     var stream = std.compress.flate.Decompress.init(&input, .zlib, &window);
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
     if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid London shader");
+    scale_location = r.rlGetLocationUniform(shader.?.id, "metresPerPixel");
     for (&tiles, 0..) |*tile, i| {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
@@ -68,7 +70,7 @@ fn load() void {
         tile.center = (lo + hi) * @as(@Vector(3, f32), @splat(0.5));
         tile.extent = hi - tile.center;
         // Keep the source coordinates in metres. The fourth short selects the
-        // palette in city.vert, avoiding a per-vertex CPU colour expansion.
+        // palette in london.frag, avoiding a per-vertex CPU colour expansion.
         const vertices = std.heap.page_allocator.alloc([4]i16, count) catch @panic("London vertices");
         defer std.heap.page_allocator.free(vertices);
         var previous: @Vector(7, u8) = @splat(0);
@@ -112,10 +114,11 @@ pub fn deinit() void {
     if (shader) |sh| r.UnloadShader(sh);
     shader = null;
 }
-pub fn draw(depots: []const @import("sim.zig").Point, view: View) void {
+pub fn draw(depots: []const @import("sim.zig").Point, view: View, metres_per_pixel: f32) void {
     if (shader == null) load();
     const program = shader.?;
     r.rlEnableShader(program.id);
+    r.rlSetUniform(scale_location, &metres_per_pixel, r.RL_SHADER_UNIFORM_FLOAT, 1);
     const mvp = math.MatrixMultiply(@bitCast(r.rlGetMatrixModelview()), @bitCast(r.rlGetMatrixProjection()));
     r.rlSetUniformMatrix(program.locs[r.SHADER_LOC_MATRIX_MVP], @bitCast(mvp));
     for (&tiles) |*tile| {
@@ -127,10 +130,10 @@ pub fn draw(depots: []const @import("sim.zig").Point, view: View) void {
     r.rlDisableShader();
     // 20 m rooftop landing pads. The HUD pin remains visible at city scale.
     for (depots) |a| {
-        box(a.x, 0, a.z, 20, 23, 20, 0x237d80);
-        box(a.x, 23, a.z, 20, 1, 20, 0x60ffe0);
-        box(a.x, 24, a.z, 18, 0.2, 18, 0x115453);
-        for ([_]f32{ -3, 3 }) |dx| box(a.x + dx, 24.2, a.z, 1.5, 0.2, 10, 0x80ffdc);
-        box(a.x, 24.2, a.z, 6, 0.2, 1.5, 0x80ffdc);
+        box(a.x, 0, a.z, 20, 23, 20, 0x72486f);
+        box(a.x, 23, a.z, 20, 1, 20, 0xffdf9f);
+        box(a.x, 24, a.z, 18, 0.2, 18, 0x322542);
+        for ([_]f32{ -3, 3 }) |dx| box(a.x + dx, 24.2, a.z, 1.5, 0.2, 10, 0xffefa8);
+        box(a.x, 24.2, a.z, 6, 0.2, 1.5, 0xffefa8);
     }
 }

@@ -82,7 +82,7 @@ pub fn draw(self: *const History, layer: Layer) void {
 }
 
 pub fn controls(x: i32, layer: *Layer) bool {
-    ui.label(x, 599, 13, 0x96adc1, "NEXT 5 MIN   /   B");
+    ui.label(x, 599, 13, ui.muted, "NEXT 5 MIN   /   B");
     for ([_][:0]const u8{ "Density", "Pulses", "Queues" }, 0..) |name, i| {
         const choice: Layer = @enumFromInt(i + 1);
         if (ui.button(x + @as(i32, @intCast(i)) * 81, 621, 74, name, layer.* == choice)) {
@@ -95,27 +95,27 @@ pub fn controls(x: i32, layer: *Layer) bool {
 
 pub fn legend(self: *const History, layer: Layer, ready: bool, start: usize, end: usize) void {
     const duration = window(start, end);
-    const panel = 0x0b1522;
-    const mint = 0x5ef2cf;
+    const panel = ui.base;
+    const mint = ui.mint;
     ui.rect(18, 83, 292, 99, panel);
     if (!ready) {
         if (duration == 0) ui.label(31, 97, 15, mint, "Rewind to select a window") else {
             const done = if (self.start == start) self.done else 0;
             ui.number(31, 97, 16, mint, "Sampling  /  {d}%", .{100 * done / duration});
-            ui.rect(31, 134, 260, 5, 0x32435b);
+            ui.rect(31, 134, 260, 5, ui.line);
             ui.rect(31, 134, @intCast(260 * done / duration), 5, mint);
         }
         return;
     }
     const from = start / ticks;
     const to = (start + duration) / ticks;
-    ui.number(31, 93, 15, 0xeef4fa, "{d:0>2}:{d:0>2}:{d:0>2}.{d:0>2}  -  {d:0>2}:{d:0>2}:{d:0>2}.{d:0>2}   /   100 m", .{ from / 3600, from / 60 % 60, from % 60, (start % ticks) * 25, to / 3600, to / 60 % 60, to % 60, ((start + duration) % ticks) * 25 });
+    ui.number(31, 93, 15, ui.white, "{d:0>2}:{d:0>2}:{d:0>2}.{d:0>2}  -  {d:0>2}:{d:0>2}:{d:0>2}.{d:0>2}   /   100 m", .{ from / 3600, from / 60 % 60, from % 60, (start % ticks) * 25, to / 3600, to / 60 % 60, to % 60, ((start + duration) % ticks) * 25 });
     const count: f32 = @floatFromInt(layer.count(self.peak));
     if (layer == .pulses) ui.number(31, 116, 15, mint, "Peak  /  {d:.0} avoidance pulses", .{count}) else ui.number(31, 116, 15, mint, "Peak  /  {d:.2} {s}", .{ count / @as(f32, @floatFromInt(duration)), if (layer == .airborne) @as([]const u8, "avg airborne") else "avg queued" });
     for (palette, 0..) |tint, i| ui.rect(31 + @as(i32, @intCast(i)) * 44, 140, 42, 9, tint);
-    ui.label(31, 155, 13, 0x96adc1, "0");
-    ui.label(111, 155, 13, 0x96adc1, "Fourth-root scale");
-    ui.label(265, 155, 13, 0x96adc1, "Peak");
+    ui.label(31, 155, 13, ui.muted, "0");
+    ui.label(111, 155, 13, ui.muted, "Fourth-root scale");
+    ui.label(265, 155, 13, ui.muted, "Peak");
 }
 
 pub fn inspect(self: *History, layer: Layer, view: @import("orbit.zig").Orbit, viewport: r.Rectangle, height: f32, depots: []const @import("sim.zig").Point, names: []const [:0]const u8) void {
@@ -137,10 +137,10 @@ pub fn inspect(self: *History, layer: Layer, view: @import("orbit.zig").Orbit, v
             if (x < 325 and y_label < 183) continue;
             if (ui.inside(x - 20, @min(y, y_label) - 4, 40, 39)) {
                 const left = @min(x - 15, right - 170);
-                ui.rect(left, y_label, 170, 23, 0x091421);
+                ui.rect(left, y_label, 170, 23, ui.base);
                 ui.number(left + 5, y_label + 4, 14, 0xffdd72, "{s}   {d:.2}", .{ name, mean });
             } else {
-                ui.rect(x - 15, y_label, 33, 20, 0x091421);
+                ui.rect(x - 15, y_label, 33, 20, ui.base);
                 ui.number(x - 9, y_label + 3, 14, 0xffdd72, "{d:.0}", .{mean});
             }
         }
@@ -153,6 +153,6 @@ pub fn inspect(self: *History, layer: Layer, view: @import("orbit.zig").Orbit, v
     if (value == 0) return;
     const x = @min(r.GetMouseX() + 10, r.GetScreenWidth() - 445);
     const y = @max(r.GetMouseY() - 30, 68);
-    ui.rect(x, y, 149, 24, 0x091421);
-    if (layer == .pulses) ui.number(x + 7, y + 4, 15, 0x5ef2cf, "{d} pulses", .{value}) else ui.number(x + 7, y + 4, 15, 0x5ef2cf, "{d:.2} avg airborne", .{@as(f32, @floatFromInt(value)) / duration});
+    ui.rect(x, y, 149, 24, ui.base);
+    if (layer == .pulses) ui.number(x + 7, y + 4, 15, ui.mint, "{d} pulses", .{value}) else ui.number(x + 7, y + 4, 15, ui.mint, "{d:.2} avg airborne", .{@as(f32, @floatFromInt(value)) / duration});
 }
