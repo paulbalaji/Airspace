@@ -36,6 +36,8 @@ zig build sweep -Doptimize=ReleaseFast -- 10 12 600,3000,6000 calm,storm > study
 
 Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional worker count after the weather limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
 
+Policy sweeps keep horizontal repulsion and routing but skip altitude assignments. Altitude affects separation and the avoidance rings, and neither feeds the policy metrics. Use a recording for flight replay or the separation audit to check aircraft spacing.
+
 Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. By default the CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
 
 ### Compare policies on matched seeds

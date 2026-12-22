@@ -393,21 +393,27 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
-            self.stepInner(dt, true, null);
+            self.stepInner(dt, true, .full, null);
         }
 
         // Across independent worlds the caller already occupies the worker pool.
         pub fn stepSerial(self: *Self, dt: f32) void {
-            self.stepInner(dt, false, null);
+            self.stepInner(dt, false, .full, null);
+        }
+
+        /// Policy sweeps discard altitude and pulse history. Never resume
+        /// one of these worlds as a replay or use it to audit separation.
+        pub fn stepSweep(self: *Self, dt: f32, comptime parallel: bool) void {
+            self.stepInner(dt, parallel, .sweep, null);
         }
 
         // Redirect only new demand. Existing orders keep their original stop
         // and return route when a neighbourhood burst starts or ends.
         pub fn stepMapped(self: *Self, dt: f32, destinations: *const [stops]usize) void {
-            self.stepInner(dt, false, destinations);
+            self.stepInner(dt, false, .full, destinations);
         }
 
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, destinations: ?*const [stops]usize) void {
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: enum { full, sweep }, destinations: ?*const [stops]usize) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -444,7 +450,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
             if (distribute) repulsion.dispatch(&flights, Flights.run);
             var grid: traffic.Grid(n) = undefined;
-            grid.reset();
+            if (purpose == .full) grid.reset();
             for (&self.drones, 0..) |*drone, i| {
                 const dock = &self.docks[drone.depot];
                 const stats = &self.stats[drone.depot];
@@ -507,7 +513,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                         }
                     },
                 }
-                if (drone.state == .outbound or drone.state == .returning) {
+                if (purpose == .full and (drone.state == .outbound or drone.state == .returning)) {
                     const altitude = grid.reserve(drone.pos, drone.state == .returning, i, drone.altitude);
                     if (before == drone.state and altitude != drone.altitude) drone.signal(self.elapsed);
                     drone.altitude = altitude;
