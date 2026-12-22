@@ -1,6 +1,6 @@
 """Score five-minute Metro eviction forecasts on held-out seeds."""
 import csv
-from heapq import nsmallest
+from bisect import bisect_left, insort
 from statistics import fmean, median
 import sys
 
@@ -38,17 +38,39 @@ def observations(rows):
     return sorted(seeds), arrivals, series
 
 
+def samples(training):
+    # Sort by the last arrival count for each history length. Zero-pad both
+    # sides of early comparisons so all distances use the same four terms.
+    result = {}
+    for size in range(1, 5):
+        rows = []
+        for seed, history in training.items():
+            for w in range(size, len(history)):
+                a, b, c, d = [0] * (4 - size) + history[w - size:w]
+                rows.append((d, a, b, c, seed, w))
+        result[size] = sorted(rows)
+    return result
+
+
 def neighbours(training, past):
-    # Compare up to 20 minutes of completed windows. The target window's
-    # arrivals are unknown. Match the same depot even when a peak shifts.
     recent = past[-4:]
-    candidates = []
-    for seed, history in training.items():
-        for w in range(len(recent), len(history)):
-            sample = history[w - len(recent):w]
-            distance = sum((a - b) ** 2 for a, b in zip(recent, sample))
-            candidates.append((distance, seed, w))
-    return [(seed, w) for _, seed, w in nsmallest(5, candidates)]
+    a, b, c, d = [0] * (4 - len(recent)) + recent
+    rows = training[len(recent)]
+    pivot = bisect_left(rows, (d,))
+    best = []
+    for indices in (range(pivot, len(rows)), range(pivot - 1, -1, -1)):
+        for i in indices:
+            last, x, y, z, seed, w = rows[i]
+            delta = (last - d) * (last - d)
+            # This term alone rules out the rest of this side. Keep ties
+            # for exact ordering by seed and window.
+            if len(best) == 5 and delta > best[-1][0]:
+                break
+            dx, dy, dz = x - a, y - b, z - c
+            insort(best, (delta + dx * dx + dy * dy + dz * dz, seed, w))
+            if len(best) > 5:
+                best.pop()
+    return [(seed, w) for _, seed, w in best]
 
 
 def evaluate(rows, output):
@@ -60,7 +82,7 @@ def evaluate(rows, output):
     for scenario in SCENARIOS:
         errors = {seed: [] for seed in test}
         for depot in DEPOTS:
-            training = {s: arrivals[scenario, s, depot] for s in train}
+            training = samples({s: arrivals[scenario, s, depot] for s in train})
             profiles = {}
             for policy in POLICIES:
                 histories = [drops[scenario, s, depot, policy] for s in train]
