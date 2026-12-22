@@ -163,6 +163,18 @@ Run `python3 scripts/scale.py --compare pro.csv studio.csv` on either Mac. Use t
 
 The fastest row compares each host’s lowest median wall time. The other rows compare equal worker counts, including 15 on both Macs. Wall time includes process startup and CSV output. Peak memory is the maximum resident size across the four trials. Throughput per core divides simulated hours per wall hour by all logical cores on that Mac.
 
+### Profile one world on Apple Silicon
+
+Run `zig build profile -Doptimize=fast` on macOS 15 or later. It checks serial Zig, adaptive Zig and Metal forces byte for byte on the same 128 snapshots after 600 warmup ticks. Five-depot London uses the fleet sizes and seed from `bench`. Metro London and Lisbon each use 6,000 drones and seed 42. Each fleet runs at 0.1 and 1 order per drone per minute.
+
+The CSV counts moving tracks, candidate pairs visited (including hash collisions), tracks with a predicted avoidance force and ticks using parallel scans. Times are means in microseconds per snapshot.
+
+- `tick_us` measures a separate run of ordinary CPU ticks from the same starting state.
+- Compare `serial_us` with `collect_us + evaluate_us` for adaptive Zig. Evaluation includes the scan, worker synchronization and force reduction.
+- For synchronous Metal, add `pack_us` and `command_us`. The latter includes submission and the wait for completion. `gpu_us` measures GPU execution within that interval.
+
+Use `metal-bench` below to measure throughput when other worlds can run during that wait.
+
 ### Compare CPU and Metal on independent worlds
 
 On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=fast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.

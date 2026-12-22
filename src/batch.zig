@@ -20,6 +20,13 @@ const Input = extern struct {
     pad: u32,
     unsorted: [capacity][32]u8 align(8),
 
+    fn pack(self: *Input, drones: []const sim.Drone) void {
+        self.count = 0;
+        for (drones, 0..) |*d, id| {
+            if (d.state == .outbound or d.state == .returning) self.add(id, d);
+        }
+    }
+
     pub fn add(self: *Input, id: usize, d: *const sim.Drone) void {
         const next = d.route.next(d.target);
         if (d.pos.x == next.x and d.pos.z == next.z) return;
@@ -137,6 +144,35 @@ extern fn waitCpu(address: *Atomic, minimum: usize) void;
 extern fn wakeCpu(address: *Atomic) void;
 pub extern fn now() f64;
 
+extern fn batchProfileFinish() f64;
+
+pub const Profile = struct {
+    pack_us: f64,
+    command_us: f64,
+    gpu_us: f64,
+};
+
+// One synchronous world in slot zero. Only the packed IDs have defined output.
+pub fn profileForces(drones: []const sim.Drone, reference: anytype, tracks: usize) !Profile {
+    std.debug.assert(drones.len <= capacity);
+    const input: *Input = @ptrCast(batchBuffer(0, 0));
+    const output: *Output = @ptrCast(batchBuffer(0, 1));
+    const start = now();
+    input.pack(drones);
+    const packed_at = now();
+    if (input.count != tracks) return error.TrackCountMismatch;
+    if (!batchSubmit(0, @max(input.count, 1), 1)) return error.SubmitFailed;
+    const gpu_us = batchProfileFinish();
+    const end = now();
+    if (gpu_us <= 0) return error.MetalTimingUnavailable;
+    for (input.raw[0..input.count]) |track| {
+        const expected = &reference.forces[track.id];
+        const actual = &output.field.forces[track.id];
+        if (!std.mem.eql(u8, std.mem.asBytes(expected), std.mem.asBytes(actual))) return error.ForceMismatch;
+    }
+    return .{ .pack_us = packed_at - start, .command_us = end - packed_at, .gpu_us = gpu_us };
+}
+
 const Slot = struct {
     // Consecutive CSV rows rotate through the four slots, so mixed
     // workloads share dense worlds evenly. Each slot advances its own IDs.
@@ -156,10 +192,7 @@ const Slot = struct {
             .forces => {
                 const inputs: [*]Input = @ptrCast(batchBuffer(index, 0));
                 for (inputs[0..count], 0..) |*input, i| {
-                    input.count = 0;
-                    for (&worlds[i * slots].drones, 0..) |*d, id| {
-                        if (d.state == .outbound or d.state == .returning) input.add(id, d);
-                    }
+                    input.pack(&worlds[i * slots].drones);
                 }
                 slot.work = .{ .forces = inputs };
             },

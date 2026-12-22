@@ -98,13 +98,13 @@ pub fn Field(comptime n: usize) type {
         forces: [n]Force,
         parallel: bool,
 
-        const Batch = struct {
+        pub const Batch = struct {
             tracks: [n]Track = undefined,
             previous: [n][9]Index = undefined,
             ids: [n]Index = undefined,
             count: usize = 0,
 
-            fn collect(self: *@This(), drones: []const sim.Drone) void {
+            pub fn collect(self: *@This(), drones: []const sim.Drone) void {
                 var heads: [buckets]Index = @splat(n);
                 for (drones, 0..) |*d, id| {
                     if (d.state != .outbound and d.state != .returning) continue;
@@ -207,11 +207,15 @@ pub fn Field(comptime n: usize) type {
             std.debug.assert(drones.len <= n);
             var batch = Batch{};
             batch.collect(drones);
-            @memset(self.forces[0..drones.len], .{});
+            self.evaluate(&batch, drones.len, allow_parallel);
+        }
+
+        pub fn evaluate(self: *@This(), batch: *const Batch, len: usize, comptime allow_parallel: bool) void {
+            @memset(self.forces[0..len], .{});
             // Dispatch overhead dominates below about 750 airborne tracks on M5 Pro.
             self.parallel = allow_parallel and macos and n >= threshold and batch.count >= threshold;
             if (self.parallel) {
-                var job = Job{ .batch = &batch };
+                var job = Job{ .batch = batch };
                 job.parallel(&self.forces);
             } else {
                 var compact: [n]Force = undefined;
