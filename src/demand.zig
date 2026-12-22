@@ -123,34 +123,37 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("usage: zig build demand -- first_seed seed_count\n", .{});
         return error.MissingSeed;
     }, 10);
-    const count = try std.fmt.parseInt(u16, args.next() orelse return error.MissingCount, 10);
+    const count: usize = try std.fmt.parseInt(u16, args.next() orelse return error.MissingCount, 10);
     if (args.next() != null) return error.UnexpectedArgument;
     if (count == 0 or start > std.math.maxInt(u64) - @as(u64, count - 1)) return error.InvalidSeeds;
     const alloc = init.arena.allocator();
     const initial = try alloc.create(Model);
     initial.* = Model.london();
-    const trials = try alloc.alloc(Trial, @min(count, std.Thread.getCpuCount() catch 1));
+    const patterns = std.enums.values(Pattern);
+    const jobs = patterns.len * count;
+    const trials = try alloc.alloc(Trial, @min(jobs, std.Thread.getCpuCount() catch 1));
     var buffer: [8192]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
     try out.writeAll("scenario,seed,policy,window,depot,queue_end,active_end,arrivals,evictions\n");
-    for (std.enums.values(Pattern)) |pattern| {
-        var offset: usize = 0;
-        while (offset < count) : (offset += trials.len) {
-            const batch = trials[0..@min(count - offset, trials.len)];
-            var group: std.Io.Group = .init;
-            for (batch, 0..) |*t, i| {
-                t.err = null;
-                group.async(init.io, Trial.worker, .{ t, initial, start + offset + i, pattern });
-            }
-            try group.await(init.io);
-            for (batch, 0..) |*t, i| {
-                if (t.err) |err| return err;
-                for (&t.rows, policies) |*run, policy| {
-                    for (run, 0..) |*row, w| {
-                        for (row, 0..) |hub, depot| {
-                            try out.print("{s},{d},{s},{d},{d},{d},{d},{d},{d}\n", .{ @tagName(pattern), start + offset + i, @tagName(policy), w, depot, hub.queued, hub.active, hub.arrivals, hub.evictions });
-                        }
+    // Let batches cross scenario boundaries to leave just one partial batch.
+    var offset: usize = 0;
+    while (offset < jobs) : (offset += trials.len) {
+        const batch = trials[0..@min(jobs - offset, trials.len)];
+        var group: std.Io.Group = .init;
+        for (batch, offset..) |*t, job| {
+            t.err = null;
+            group.async(init.io, Trial.worker, .{ t, initial, start + job % count, patterns[job / count] });
+        }
+        try group.await(init.io);
+        for (batch, offset..) |*t, job| {
+            if (t.err) |err| return err;
+            const pattern = patterns[job / count];
+            const seed = start + job % count;
+            for (&t.rows, policies) |*run, policy| {
+                for (run, 0..) |*row, w| {
+                    for (row, 0..) |hub, depot| {
+                        try out.print("{s},{d},{s},{d},{d},{d},{d},{d},{d}\n", .{ @tagName(pattern), seed, @tagName(policy), w, depot, hub.queued, hub.active, hub.arrivals, hub.evictions });
                     }
                 }
             }
