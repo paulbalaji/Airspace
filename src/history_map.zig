@@ -81,11 +81,12 @@ pub fn draw(self: *const History, layer: Layer) void {
     };
 }
 
-pub fn controls(x: i32, layer: *Layer) bool {
+pub fn controls(x: i32, width: i32, layer: *Layer) bool {
+    const col = @divTrunc(width + 7, 3);
     ui.label(x, 599, 13, ui.muted, "NEXT 5 MIN   /   B");
     for ([_][:0]const u8{ "Density", "Pulses", "Queues" }, 0..) |name, i| {
         const choice: Layer = @enumFromInt(i + 1);
-        if (ui.button(x + @as(i32, @intCast(i)) * 81, 621, 74, name, layer.* == choice)) {
+        if (ui.button(x + @as(i32, @intCast(i)) * col, 621, col - 7, name, layer.* == choice)) {
             layer.* = if (layer.* == choice) .off else choice;
             return true;
         }
@@ -151,7 +152,7 @@ pub fn inspect(self: *History, layer: Layer, view: @import("orbit.zig").Orbit, v
     const hit = view.ground(mouse.x - cx, mouse.y - cy + (elevation - view.pivot[1]) * basis.up[1] / scale, scale);
     const value = layer.count((map.cell(&self.grid, .{ .x = hit[0] * 100, .z = hit[2] * 100 }) catch return).*);
     if (value == 0) return;
-    const x = @min(r.GetMouseX() + 10, r.GetScreenWidth() - 445);
+    const x = @min(r.GetMouseX() + 10, @as(i32, @intFromFloat(viewport.width)) - 165);
     const y = @max(r.GetMouseY() - 30, 68);
     ui.rect(x, y, 149, 24, ui.base);
     if (layer == .pulses) ui.number(x + 7, y + 4, 15, ui.mint, "{d} pulses", .{value}) else ui.number(x + 7, y + 4, 15, ui.mint, "{d:.2} avg airborne", .{@as(f32, @floatFromInt(value)) / duration});
