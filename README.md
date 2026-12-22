@@ -42,6 +42,21 @@ Policy sweeps keep horizontal repulsion and routing but skip altitude assignment
 
 Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. By default the CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
 
+### Accelerate a sweep on Apple Silicon
+
+On macOS 15 or later, `metal-sweep` takes the same arguments and writes the same CSV as `sweep`. This example runs 60 worlds across all six policies.
+
+```sh
+zig build metal-sweep -Doptimize=ReleaseFast -- 10 5 6000 calm,storm --warmup 5 > study.csv
+zig build metal-test -Doptimize=ReleaseFast --summary all
+```
+
+Airspace splits the rows into balanced batches of up to 64 worlds. It stays on CPU for an explicit worker limit, less than two simulated minutes including warmup, small batches or demand up to 1,500 orders/min across all scenarios.
+
+After eight simulated seconds, batches averaging at least 200 airborne drones per world check one tick of Metal forces against Zig. Airspace then times three consecutive eight-second windows on CPU, hybrid and CPU. Every tick counts toward the run. The hybrid computes horizontal repulsion on Metal while the CPU handles dispatch, movement and charging. It continues on Metal only if the hybrid window takes over 10% less time than the CPU average. Each probe reports its decision on stderr. A failed force check or Metal command aborts before CSV output.
+
+The speedup depends on workload and hardware. A batch keeps one model per world in memory and uses a CPU thread to poll Metal. Use `sweep` for lower memory use. To resume an accelerated study, run `zig build metal-sweep -Doptimize=ReleaseFast` without arguments and pass `zig-out/bin/metal-sweep` to [the recovery script](#resume-an-interrupted-sweep). Omit the worker count to allow Metal.
+
 ### Compare policies on matched seeds
 
 ```sh
@@ -110,13 +125,13 @@ The fastest row compares each host’s lowest median wall time. The other rows c
 
 ### Compare CPU and Metal on independent worlds
 
-On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=ReleaseFast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64 in multiples of four, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.
+On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=ReleaseFast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.
 
 The CPU runs one thread per world. The hybrid run splits worlds into four groups. Metal computes horizontal repulsion for one group while CPU workers advance others, including dispatch, movement, altitude and charging. Each world has 6,000 drones, calm weather and FCFS dispatch. Seeds start at 42.
 
 The CSV gives four paired trials in alternating order. Each trial starts from the same 600-tick warmup and times 1,200 quarter-second ticks, including thread startup, packing and final waits. Shader compilation, state restoration and checks are outside the timer. The benchmark checks active force bytes for 16 ticks before timing and compares flight state, queues, docks and accounting after each pair.
 
-On an M5 Pro the hybrid ran 1.32× as fast at 32 worlds and 1.60× at 64 worlds with 6,000 orders/min per world. CPU won at 16 worlds and at all three sizes with 600 orders/min. This experiment leaves the viewer, recordings and policy sweeps on CPU.
+On an M5 Pro the hybrid ran 1.32× as fast at 32 worlds and 1.60× at 64 worlds with 6,000 orders/min per world. CPU won at 16 worlds and at all three sizes with 600 orders/min. The viewer, recordings and standard `sweep` command stay on CPU.
 
 ## Record a day and replay it later
 
