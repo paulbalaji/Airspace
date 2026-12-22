@@ -53,6 +53,18 @@ Compare each policy with FCFS on the same seeds and incoming demand. Every seed 
 
 Profit per request and drops per 100 requests use the requests received during the window as their denominator. Completions and evictions can include orders carried over from warmup. Interpret these as rates of activity during the window. See the [30-seed comparison](docs/paired.md).
 
+### Resume an interrupted sweep
+
+Build once and keep this executable for the whole study. The SQLite file records the executable digest and experiment settings.
+
+```sh
+mkdir -p .tools/study
+zig build-exe src/sweep.zig -OReleaseFast -femit-bin=.tools/study/sweep
+python3 scripts/resume.py .tools/study/sweep .tools/study/run.sqlite 10 30 900,1500,2400 calm 8 --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
+```
+
+After an interruption, repeat only the Python command. The worker limit (8 here) can change. Use a new database for a different binary or workload. Each transaction covers whole seeds across all requested conditions, up to 60 simulations or one full seed if larger. An unfinished batch runs again. The wrapper writes one ordered CSV after all batches finish. Use `>` to replace the output file on each attempt.
+
 ### Compare policy selection on held-out seeds
 
 Run `python3 scripts/policy.py < study.csv > held-out.csv` on a Metro sweep with all six policies and at least two seeds. The script uses the lower half of the sorted seeds for training, rounded down. It learns the highest-profit policy for each demand and weather combination and selects a single fixed policy by mean profit across all training runs. Ties follow the simulator's policy order.
