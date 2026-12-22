@@ -53,7 +53,7 @@
   <main id="main">
     <section class="hero" aria-labelledby="headline">
       <div class="scene">
-        <video id="thames" preload="none" src="assets/thames.mp4" muted playsinline loop poster="assets/thames.webp" aria-label="Simulated drones steer apart in the rain as Tower Bridge opens for a sailing barge."></video>
+        <video id="thames" preload="metadata" src="assets/thames.mp4" muted playsinline loop poster="assets/thames.webp" aria-label="Simulated drones steer apart in the rain as Tower Bridge opens for a sailing barge."></video>
       </div>
       <div class="wrap hero-inner">
         <div class="intro">
@@ -65,9 +65,16 @@
             <a href="#cities" class="explore">Explore cities <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
         </div>
-        <div class="playback">
-          <button type="button" id="toggle" aria-label="Play video" class="round" hidden><svg aria-hidden="true"><use href="#play"/></svg></button>
-          <div><span class="label">London · Tower Bridge</span><span class="clip">Viewer recording / 3,000 drones</span></div>
+        <div class="playback" role="group" aria-label="Viewer recording">
+          <div class="clip-title">
+            <span class="label">London · Tower Bridge</span>
+            <span class="clip">3,000 drones</span>
+          </div>
+          <div class="transport" hidden>
+            <button type="button" id="toggle" aria-label="Play video" aria-controls="thames" class="round"><svg aria-hidden="true"><use href="#play"/></svg></button>
+            <input id="seek" type="range" min="0" step="0.1" value="0" aria-label="Video position" aria-controls="thames" disabled>
+            <span class="clip" aria-hidden="true"><span id="elapsed">0:00</span> / <span id="duration">0:00</span></span>
+          </div>
         </div>
       </div>
     </section>
@@ -95,6 +102,7 @@
             <img src="assets/london.webp" width="1050" height="730" loading="lazy" alt="London drone traffic and network charts in the native Airspace viewer">
             <span class="round"><svg aria-hidden="true"><use href="#expand"/></svg></span>
           </a>
+          <span id="city-status" role="status"></span>
           <figcaption>
             <span aria-live="polite" id="city-caption">London</span>
             <span class="label">Native viewer <span class="slash">/</span> 02:30</span>
@@ -119,17 +127,22 @@
         <div class="study">
           <div class="study-head">
             <h3>London <span>·</span> 30 drones</h3>
-            <label hidden><span class="sr">Compare by</span>
-              <select id="metric">
-                <option value="dropped">Orders dropped</option>
-                <option value="delivered">Orders delivered</option>
-                <option value="profit">Profit (GBP)</option>
-                <option value="seconds">Mean delivery (s)</option>
-              </select>
-            </label>
+            <div class="picker" hidden>
+              <button type="button" id="metric" aria-haspopup="listbox" aria-controls="metrics" aria-expanded="false">
+                <span class="sr">Compare by </span><span id="metric-name">Orders dropped</span>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+              </button>
+              <div id="metrics" role="listbox" aria-label="Compare by" hidden>
+                <button type="button" role="option" tabindex="-1" data-key="dropped" aria-selected="true">Orders dropped</button>
+                <button type="button" role="option" tabindex="-1" data-key="delivered" aria-selected="false">Orders delivered</button>
+                <button type="button" role="option" tabindex="-1" data-key="profit" aria-selected="false">Profit (GBP)</button>
+                <button type="button" role="option" tabindex="-1" data-key="seconds" aria-selected="false">Mean delivery (s)</button>
+              </div>
+            </div>
           </div>
-          <div id="comparison" aria-live="polite"></div>
-          <p class="note" id="summary">The shortest job first policy dropped 128 orders. Rate dropped 169.</p>
+          <div id="comparison" role="group" aria-label="Orders dropped"></div>
+          <p id="hint" hidden>Select a bar to inspect a policy</p>
+          <p class="note" id="summary" aria-live="polite">The shortest job first policy dropped 128 orders. Rate dropped 169.</p>
           <div class="study-foot">
             <span class="label">359 min <span class="slash">/</span> Seed 42</span>
             <a class="text-link" href="https://github.com/paulbalaji/airspace/blob/main/docs/comparison.csv">View data <svg aria-hidden="true"><use href="#external"/></svg></a>
@@ -148,6 +161,14 @@
       <div class="record">
         <h3>Replay the same day twice.</h3>
         <p>Record a run without opening a window. In the viewer, scrub to a busy minute and inspect each flight. From the command line, branch the recording to compare different dispatch rules.</p>
+        <div class="clock" hidden>
+          <button type="button" class="round" aria-label="Play time comparison"><svg aria-hidden="true"><use href="#play"/></svg></button>
+          <div>
+            <div class="clock-label"><span>Simulated time at 1,754×</span><span id="sim-time">00:00:00</span></div>
+            <div class="ticks"><div></div></div>
+            <div class="clock-label"><span>Wall time</span><span id="wall-time">0.00 / 49.27 s</span></div>
+          </div>
+        </div>
         <dl>
           <div><dt>Aircraft</dt><dd>6,000</dd></div>
           <div><dt>Orders / min</dt><dd>6,000</dd></div>
