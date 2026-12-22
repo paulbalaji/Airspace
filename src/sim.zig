@@ -166,21 +166,66 @@ pub const Sim = Fleet(60);
 pub const Thesis = Network(30, .thesis);
 pub const Metro = Network(6000, .metro);
 pub const Lisbon = Network(6000, .lisbon);
+// Existing tags are part of the replay wire format. Append new cities at the end.
 pub const Kind = enum {
     thesis,
     stress,
     metro,
     lisbon,
+    newyork,
+    singapore,
+    sydney,
+    capetown,
+    toronto,
+    buenosaires,
+    tokyo,
+    barcelona,
+
+    pub fn isLondon(kind: Kind) bool {
+        return switch (kind) {
+            .thesis, .stress, .metro => true,
+            else => false,
+        };
+    }
+
+    pub fn label(kind: Kind) [:0]const u8 {
+        return switch (kind) {
+            .thesis, .stress, .metro => "London",
+            .lisbon => "Lisbon",
+            .newyork => "New York",
+            .singapore => "Singapore",
+            .sydney => "Sydney",
+            .capetown => "Cape Town",
+            .toronto => "Toronto",
+            .buenosaires => "Buenos Aires",
+            .tokyo => "Tokyo",
+            .barcelona => "Barcelona",
+        };
+    }
+
+    // Replay and CLI tools use the generated IDs without linking every mesh.
+    pub fn sweepId(kind: Kind) u64 {
+        const ids = @import("data/sweep_ids.zig");
+        return switch (kind) {
+            .thesis, .stress, .metro => ids.london,
+            inline else => |city| @field(ids, @tagName(city)),
+        };
+    }
+
+    pub fn fingerprint(comptime kind: Kind) u64 {
+        return @import("metros.zig").fingerprint(kind);
+    }
 
     pub fn model(comptime kind: Kind) type {
         return switch (kind) {
             .thesis => Thesis,
             .stress => Fleet(3000),
             .metro => Metro,
-            .lisbon => Lisbon,
+            else => Network(6000, kind),
         };
     }
 };
+
 pub const policies = std.enums.values(Policy);
 pub const labels = [_][:0]const u8{ "FCFS", "SJF", "LLV", "Split", "Rate", "HRRN" };
 
@@ -197,23 +242,25 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         const Field = repulsion.Field(n);
         pub const kind = mode;
         pub const thesis = kind == .thesis;
-        const lisbon = @import("lisbon.zig");
-        pub const metro = kind == .metro or kind == .lisbon;
-        // At the same fleet size, the two city networks have fewer nearby
-        // pairs than five-depot stress. Four lanes pay off later on M5 Pro.
+        const metros = @import("metros.zig");
+        const direct = !kind.isLondon();
+        const layout = if (direct) metros.layout(kind) else {};
+        pub const metro = kind == .metro or direct;
+        // At the same fleet size, London and Lisbon had fewer nearby pairs
+        // than five-depot stress. Four lanes paid off later on M5 Pro.
         pub const full_threshold = if (metro) 1024 else repulsion.threshold;
         const scenario = @import("scenario.zig");
         pub const names = switch (kind) {
             .thesis => scenario.campus_names,
             .stress => scenario.names,
             .metro => scenario.metro_names,
-            .lisbon => lisbon.names,
+            else => metros.names(kind),
         };
         const slots = if (metro) names.len else 5;
         pub const stops = if (metro) 1024 else 128;
         pub const hubs = names.len;
-        const per_hub = if (kind == .lisbon) std.mem.max(usize, &lisbon.layout.fleet) else (n + hubs - 1) / hubs;
-        const Assignment = if (kind == .lisbon) lisbon.Assignment else @import("metro.zig").Assignment;
+        const per_hub = if (direct) std.mem.max(usize, &layout.fleet) else (n + hubs - 1) / hubs;
+        const Assignment = if (direct) metros.Assignment else @import("metro.zig").Assignment;
         const Dock = struct {
             busy: usize = 0,
             head: usize = 0,
@@ -244,11 +291,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         until_next: f32 = 0,
 
         pub fn fleetAt(depot: usize) usize {
-            return if (kind == .lisbon) lisbon.layout.fleet[depot] else n / hubs + @as(usize, @intFromBool(depot < n % hubs));
+            return if (direct) layout.fleet[depot] else n / hubs + @as(usize, @intFromBool(depot < n % hubs));
         }
 
         pub fn padsAt(self: *const Self, depot: usize) usize {
-            return if (kind == .lisbon) lisbon.layout.pads[depot] else self.pads_per_depot;
+            return if (direct) layout.pads[depot] else self.pads_per_depot;
         }
 
         pub fn init(depots: [slots]Point, homes: [stops]Point) Self {
@@ -263,20 +310,20 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 }
             }
             if (metro) for (&sim.assignments, homes) |*entry, home| {
-                entry.* = .init(home);
+                entry.* = if (direct) .init(home, &sim.depots) else .init(home);
             };
             return sim;
         }
 
         pub fn start() Self {
             var result = switch (kind) {
-                .lisbon => init(lisbon.layout.positions, scenario.decodeAddresses(@embedFile("data/lisbon/metro.bin"))),
                 .metro => init(scenario.metro_depots, scenario.metroAddresses()),
                 .stress, .thesis => blk: {
                     var locations = scenario.depots;
                     if (thesis) locations[0..2].* = scenario.campuses;
                     break :blk init(locations, scenario.addresses());
                 },
+                else => init(layout.positions, scenario.decodeAddresses(@embedFile("data/" ++ @tagName(kind) ++ "/metro.bin"))),
             };
             result.rate = if (thesis) 60.0 / 11.0 else if (metro) 3000 else n;
             result.random = std.Random.DefaultPrng.init(42);
@@ -371,7 +418,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         fn steer(field: *const Field, id: usize, drone: *const Drone, next: Point, travel: f32, distance: f32, wind: Weather, dt: f32) ?Point {
             const from = drone.pos;
             const events = drone.route.avoid_events;
-            const wall: ?Point = if (kind == .lisbon) null else if (metro) space.nearest(from, events) else space.nearest(from);
+            const wall: ?Point = if (direct) null else if (metro) space.nearest(from, events) else space.nearest(from);
             var to = field.steer(id, from, next, travel, wall) orelse return null;
             if (!thesis and wind != .calm) {
                 const length = from.distance(to);
@@ -383,7 +430,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             // Even against a 7 m/s headwind, preserve the minimum progress
             // used to anticipate temporary closures in metro.Assignment.
             if (metro and to.distance(next) > distance - 6 * dt) return null;
-            if (kind == .lisbon) return to;
+            if (direct) return to;
             // Metro's nearest-edge query already covers a short step, including
             // wind drift. The remaining leg can still cross a restriction.
             const short_clear = metro and wall == null and from.distance(to) < repulsion.influence;

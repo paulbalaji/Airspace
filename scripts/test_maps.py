@@ -1,14 +1,37 @@
+import csv
 import struct
 import unittest
 import zlib
 from pathlib import Path
 
+from policy import CITIES
+
+DATA = Path(__file__).resolve().parents[1] / 'src' / 'data'
+MAPS = [DATA / city for city in CITIES if city != 'london']
+
 
 class OfflineMapTest(unittest.TestCase):
+    def test_city_networks(self):
+        for city in MAPS:
+            with self.subTest(city=city.name):
+                homes = list(struct.iter_unpack('<hh', (city / 'metro.bin').read_bytes()))
+                self.assertEqual(len(homes), 1024)
+                self.assertEqual(len(set(homes)), len(homes))
+                self.assertTrue(all(-5500 <= x <= 9500 and abs(z) <= 4400 for x, z in homes))
+                with (city / 'depots.csv').open() as file:
+                    depots = list(csv.DictReader(file))
+                sites = [(int(d['x_m']), int(d['z_m'])) for d in depots]
+                self.assertEqual(len(sites), 20)
+                self.assertEqual(len(set(sites)), len(sites))
+                self.assertTrue(all(-7000 <= x < 11000 and abs(z) <= 5500 for x, z in sites))
+                self.assertEqual(sum(int(d['aircraft']) for d in depots), 6000)
+                self.assertEqual(sum(int(d['pads']) for d in depots), 1000)
+                self.assertTrue(all(0 < int(d['pads']) <= int(d['aircraft']) for d in depots))
+
     def test_tile_directory_matches_mesh(self):
-        data = Path(__file__).resolve().parents[1] / 'src' / 'data'
-        for mesh, bounds in ((data / 'london.bin', (-10000, -7500, 14000, 7500)),
-                             (data / 'lisbon' / 'map.bin', (-7000, -5500, 11000, 5500))):
+        maps = [(DATA / 'london.bin', (-10000, -7500, 14000, 7500))]
+        maps.extend((city / 'map.bin', (-7000, -5500, 11000, 5500)) for city in MAPS)
+        for mesh, bounds in maps:
             with self.subTest(mesh=mesh):
                 directory = mesh.with_name('tiles.bin').read_bytes()
                 self.assertTrue(directory)
@@ -22,7 +45,7 @@ class OfflineMapTest(unittest.TestCase):
                     self.assertTrue(top <= z0 <= z1 <= bottom)
                     extent = [min(extent[0], x0), min(extent[1], z0),
                               max(extent[2], x1), max(extent[3], z1)]
-                    self.assertLessEqual(height, 320)
+                    self.assertLessEqual(height, 320 if mesh.name == 'london.bin' else 1000)
                     length += n * 7 + indices * 2
                 self.assertEqual(tuple(extent), bounds)
                 stream = zlib.decompressobj()

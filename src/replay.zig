@@ -4,14 +4,13 @@
 // timeline holds the short-range snapshots within the active interval.
 const std = @import("std");
 const sim = @import("sim.zig");
-const lisbon = @import("lisbon.zig");
 const timeline = @import("timeline.zig");
 const metrics = @import("metrics.zig");
 const Io = std.Io;
 const flate = std.compress.flate;
 const heat = @import("heat_index.zig");
 const magic = "AIRSPACE";
-// London keeps its v3 wire format. Lisbon's v4 header adds the map and
+// London keeps its v3 wire format. Other cities use v4 with the map and
 // depot fingerprint because checkpoints omit fixed scenario data.
 const format_version = 4;
 pub const interval = 120 * timeline.ticks_per_second;
@@ -185,11 +184,11 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
     var file = out.file.writer(io, &buffer);
     const w = &file.interface;
     try w.writeAll(magic);
-    const version: u8 = if (Model.kind == .lisbon) format_version else 3;
+    const version: u8 = if (comptime Model.kind.isLondon()) 3 else format_version;
     try w.writeByte(version);
     try w.writeByte(@backingInt(Model.kind));
     try w.writeInt(u16, minutes, .little);
-    if (Model.kind == .lisbon) try w.writeInt(u64, lisbon.fingerprint(), .little);
+    if (comptime !Model.kind.isLondon()) try w.writeInt(u64, Model.kind.sweepId(), .little);
     const indexed_end = end - end % interval;
     if (index) |idx| try idx.writer.writeAll(heat.magic);
     var run = s.run();
@@ -261,12 +260,12 @@ pub const Source = struct {
         const kind = std.enums.fromInt(sim.Kind, header[magic.len + 1]) orelse return error.InvalidReplay;
         const minutes = std.mem.readInt(u16, header[magic.len + 2 ..][0..2], .little);
         if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
-        if ((kind == .lisbon) != (version == format_version)) return error.InvalidScenario;
+        if (kind.isLondon() == (version == format_version)) return error.InvalidScenario;
         const source = Source{ .dir = dir, .path = path, .file = file, .io = io, .version = version, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
-        if (kind == .lisbon) {
+        if (!kind.isLondon()) {
             var fingerprint: [8]u8 = undefined;
             try source.read(header_len, &fingerprint);
-            if (std.mem.readInt(u64, &fingerprint, .little) != lisbon.fingerprint()) return error.ScenarioMismatch;
+            if (std.mem.readInt(u64, &fingerprint, .little) != kind.sweepId()) return error.ScenarioMismatch;
         }
         return source;
     }
@@ -346,7 +345,7 @@ pub fn Playback(comptime Model: type) type {
         pub fn init(source: Source, arena: std.mem.Allocator, comptime charts: enum { keep, verify }) !Self {
             if (source.kind != Model.kind) return error.InvalidScenario;
             const blocks = try arena.alloc(Block, source.end / interval + 1);
-            var offset: u64 = header_len + if (Model.kind == .lisbon) @sizeOf(u64) else 0;
+            var offset: u64 = header_len + if (comptime Model.kind.isLondon()) 0 else @sizeOf(u64);
             var largest: usize = 0;
             for (blocks) |*b| {
                 b.* = try Block.index(source, &offset);
@@ -412,70 +411,73 @@ test "saved runs restore the exact tick, chart history and settings across check
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    inline for (std.enums.values(sim.Kind)) |kind| {
-        const Model = kind.model();
-        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-        defer arena.deinit();
-        const alloc = arena.allocator();
-        const name = @tagName(Model.kind);
-        const reference = try alloc.create(Model);
-        reference.* = Model.start();
-        reference.policy = .llv;
-        // One fractional penny below f32 resolution at this magnitude.
-        reference.stats[0].revenue = 1_000_000.001;
-        if (Model.thesis) reference.sharing = true else reference.weather = .storm;
-        try record(io, std.testing.allocator, tmp.dir, name, 3, reference);
-        const source = try Source.open(io, tmp.dir, name);
-        defer source.close();
-        try std.testing.expectEqual(if (kind == .lisbon) 4 else 3, source.version);
-        try std.testing.expectEqual(Model.kind, source.kind);
-        try std.testing.expectEqual(720, source.end);
-        const run = try Playback(Model).init(source, alloc, .keep);
-        const t = try alloc.create(timeline.Timeline(Model));
-        const s = &t.state;
-        s.* = Model.start();
-        try run.restore(t, 0);
-        try std.testing.expectEqual(@as(f64, 1_000_000.001), s.stats[0].revenue);
-        try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
-        for ([_]usize{ 481, 479, 0, 720, 480, 720 }) |target| {
-            while (t.position() != target) try run.seek(t, target);
-            try std.testing.expectEqual(@as(f32, @floatFromInt(target)) / 4, s.elapsed);
-            if (target % timeline.sample_ticks == 0) try std.testing.expectEqualDeep(run.samples[target / timeline.sample_ticks], metrics.samples(s));
-        }
-        try std.testing.expectEqualDeep(reference.random, s.random);
-        try std.testing.expectEqualDeep(reference.stats, s.stats);
-        for (&reference.drones, &s.drones) |*a, *b| {
-            try std.testing.expectEqual(a.pos, b.pos);
-            try std.testing.expectEqual(a.battery, b.battery);
-            try std.testing.expectEqual(a.pulse_start, b.pulse_start);
-            try std.testing.expectEqual(a.altitude, b.altitude);
-            try std.testing.expectEqual(a.state, b.state);
-        }
-        try std.testing.expectError(error.InvalidTick, run.seek(t, 721));
-
-        // The decoded interval remains usable without rereading the file.
-        run.blocks[1].hash ^= 1;
-        // An already visited chart sample needs no simulation work.
-        t.seekRecorded(200, 0);
-        try std.testing.expectEqual(680, t.position());
-        try std.testing.expectEqualDeep(run.samples[680 / timeline.sample_ticks], metrics.samples(s));
-        try run.seek(t, 719);
-        try std.testing.expectEqual(719, t.position());
-        try run.seek(t, 0);
-        try std.testing.expectEqual(0, t.position());
-        try run.seek(t, 479);
-        try std.testing.expectEqual(80, t.position());
-        try std.testing.expectError(error.CorruptReplay, run.seek(t, 480));
-    }
+    inline for (std.enums.values(sim.Kind)) |kind| try checkSavedRun(kind, io, tmp.dir);
 }
 
-test "reject a stale Lisbon map, a missing fingerprint and swapped city IDs" {
+// Keep each city's model temporaries in a separate stack frame.
+noinline fn checkSavedRun(comptime kind: sim.Kind, io: Io, dir: Io.Dir) !void {
+    const Model = kind.model();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const name = @tagName(Model.kind);
+    const reference = try alloc.create(Model);
+    reference.* = Model.start();
+    reference.policy = .llv;
+    // One fractional penny below f32 resolution at this magnitude.
+    reference.stats[0].revenue = 1_000_000.001;
+    if (Model.thesis) reference.sharing = true else reference.weather = .storm;
+    try record(io, std.testing.allocator, dir, name, 3, reference);
+    const source = try Source.open(io, dir, name);
+    defer source.close();
+    try std.testing.expectEqual(if (comptime kind.isLondon()) 3 else 4, source.version);
+    try std.testing.expectEqual(Model.kind, source.kind);
+    try std.testing.expectEqual(720, source.end);
+    const run = try Playback(Model).init(source, alloc, .keep);
+    const t = try alloc.create(timeline.Timeline(Model));
+    const s = &t.state;
+    s.* = Model.start();
+    try run.restore(t, 0);
+    try std.testing.expectEqual(@as(f64, 1_000_000.001), s.stats[0].revenue);
+    try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
+    for ([_]usize{ 481, 479, 0, 720, 480, 720 }) |target| {
+        while (t.position() != target) try run.seek(t, target);
+        try std.testing.expectEqual(@as(f32, @floatFromInt(target)) / 4, s.elapsed);
+        if (target % timeline.sample_ticks == 0) try std.testing.expectEqualDeep(run.samples[target / timeline.sample_ticks], metrics.samples(s));
+    }
+    try std.testing.expectEqualDeep(reference.random, s.random);
+    try std.testing.expectEqualDeep(reference.stats, s.stats);
+    for (&reference.drones, &s.drones) |*a, *b| {
+        try std.testing.expectEqual(a.pos, b.pos);
+        try std.testing.expectEqual(a.battery, b.battery);
+        try std.testing.expectEqual(a.pulse_start, b.pulse_start);
+        try std.testing.expectEqual(a.altitude, b.altitude);
+        try std.testing.expectEqual(a.state, b.state);
+    }
+    try std.testing.expectError(error.InvalidTick, run.seek(t, 721));
+
+    // The decoded interval remains usable without rereading the file.
+    run.blocks[1].hash ^= 1;
+    // An already visited chart sample needs no simulation work.
+    t.seekRecorded(200, 0);
+    try std.testing.expectEqual(680, t.position());
+    try std.testing.expectEqualDeep(run.samples[680 / timeline.sample_ticks], metrics.samples(s));
+    try run.seek(t, 719);
+    try std.testing.expectEqual(719, t.position());
+    try run.seek(t, 0);
+    try std.testing.expectEqual(0, t.position());
+    try run.seek(t, 479);
+    try std.testing.expectEqual(80, t.position());
+    try std.testing.expectError(error.CorruptReplay, run.seek(t, 480));
+}
+
+test "reject a stale map, a missing fingerprint and swapped city IDs" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const name = "city.airspace";
     var header = magic.* ++ [_]u8{ 4, @backingInt(sim.Kind.lisbon), 1, 0 } ++ @as([8]u8, @splat(0));
-    std.mem.writeInt(u64, header[header_len..], lisbon.fingerprint() ^ 1, .little);
+    std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.sweepId() ^ 1, .little);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
     try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
@@ -484,6 +486,10 @@ test "reject a stale Lisbon map, a missing fingerprint and swapped city IDs" {
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
     try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
     header[magic.len] = 4;
+    std.mem.writeInt(u64, header[header_len..], sim.Kind.lisbon.sweepId(), .little);
+    header[magic.len + 1] = @backingInt(sim.Kind.newyork);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
+    try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
     header[magic.len + 1] = @backingInt(sim.Kind.metro);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
     try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));

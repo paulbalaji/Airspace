@@ -3,7 +3,6 @@
 const std = @import("std");
 const replay = @import("replay.zig");
 const map = @import("heatmap.zig");
-const ids = @import("data/sweep_ids.zig");
 const Kind = @import("sim.zig").Kind;
 const Io = std.Io;
 const Hash = std.hash.Wyhash;
@@ -11,8 +10,7 @@ const Hash = std.hash.Wyhash;
 pub const magic = "AIRHEAT1";
 
 fn key(kind: Kind, tick: usize, len: usize, hash: u64) u64 {
-    const city = if (kind == .lisbon) ids.lisbon else ids.london;
-    return Hash.hash(city, std.mem.asBytes(&[_]u64{ @backingInt(kind), tick, len, hash }));
+    return Hash.hash(kind.sweepId(), std.mem.asBytes(&[_]u64{ @backingInt(kind), tick, len, hash }));
 }
 
 pub fn checksum(kind: Kind, tick: usize, len: usize, hash: u64, payload: []const u8) u64 {

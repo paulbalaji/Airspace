@@ -99,7 +99,7 @@ fn drawZone(points: []const sim.Point, exercise: bool) void {
 
 const metro = @import("metro.zig");
 fn drawZones(comptime Model: type, closed: bool) void {
-    if (Model.kind == .lisbon) return;
+    if (!Model.kind.isLondon()) return;
     // Test against the opaque city without letting translucent walls
     // write depth and hide each other. Flush before changing GPU state.
     r.rlDrawRenderBatchActive();
@@ -357,7 +357,37 @@ fn compass(view: Orbit, x: i32, y: i32) void {
     label(x - 5, y - 7, 13, white, "N");
 }
 
-fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list: *Depot, saved: bool) ?sim.Kind {
+// Display cities alphabetically without changing saved scenario IDs.
+const metro_choices = blk: {
+    @setEvalBranchQuota(5000);
+    var choices: [std.enums.values(city.Map).len]sim.Kind = undefined;
+    for (std.enums.values(city.Map), 0..) |map, i| {
+        choices[i] = if (map == .london) .metro else @field(sim.Kind, @tagName(map));
+    }
+    std.mem.sort(sim.Kind, &choices, {}, struct {
+        fn less(_: void, a: sim.Kind, b: sim.Kind) bool {
+            return std.mem.lessThan(u8, a.label(), b.label());
+        }
+    }.less);
+    break :blk choices;
+};
+
+fn scenarioPicker(x: i32, width: i32, selected: sim.Kind) ?sim.Kind {
+    label(x, 136, 13, ui.muted, "LONDON   /   ORIGINAL FLEETS");
+    const half = @divTrunc(width - 6, 2);
+    if (button(x, 160, half, "Thesis   30", selected == .thesis)) return .thesis;
+    if (button(x + half + 6, 160, half, "Stress   3,000", selected == .stress)) return .stress;
+    label(x, 220, 13, ui.muted, "METRO   /   6,000 DRONES");
+    var y: i32 = 244;
+    for (metro_choices) |kind| {
+        if (button(x, y, width, kind.label(), kind == selected)) return kind;
+        y += 40;
+    }
+    label(x, y + 12, 13, ui.gold, "Switching starts a new run");
+    return null;
+}
+
+fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list: *Depot, saved: bool, picking: *bool) ?sim.Kind {
     const left = layout.sidebar_x;
     const width = layout.sidebar_width;
     const Model = @TypeOf(s.*);
@@ -376,27 +406,23 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list:
         const n: i32 = @intCast(i);
         rect(x + n * 5, 21 - n * 3, 3, 5 + n * 3, ui.gold);
     }
-    const dispatch = if (Model.kind == .lisbon) "LISBON DISPATCH" else "LONDON DISPATCH";
+    const dispatch = if (Model.metro) "METRO   /   6,000" else "LONDON DISPATCH";
     label(x + 22, 14, 13, ui.gold, if (!hover) dispatch else if (left == 0) "DOCK RIGHT   /   D" else "DOCK LEFT   /   D");
     label(x, 33, 26, ui.white, switch (Model.kind) {
         .thesis => "Small London",
         .stress => "Fleet stress test",
-        .metro => "Metro London",
-        .lisbon => "Metro Lisbon",
+        else => Model.kind.label(),
     });
     if (saved) {
         label(x, 90, 13, ui.blue, "RECORDED RUN   /   READ ONLY");
     } else {
-        const choices = std.EnumArray(sim.Kind, [:0]const u8).init(.{
-            .thesis = "Thesis",
-            .stress = "3,000",
-            .metro = "6,000",
-            .lisbon = "Lisbon",
-        });
-        const tab = @divTrunc(inner + 4, @as(i32, choices.values.len));
-        for (choices.values, 0..) |name, i| {
-            const kind: sim.Kind = @fromBackingInt(@intCast(i));
-            if (button(x + @as(i32, @intCast(i)) * tab, 80, tab - 4, name, Model.kind == kind) and Model.kind != kind) return kind;
+        if (ui.iconButton(x, 80, inner, .next, if (picking.*) "Back to dispatch" else "Change scenario", false)) picking.* = !picking.*;
+        if (picking.*) {
+            if (scenarioPicker(x, inner, Model.kind)) |kind| {
+                picking.* = false;
+                if (kind != Model.kind) return kind;
+            }
+            return null;
         }
     }
 
@@ -523,12 +549,16 @@ pub fn main(init: std.process.Init) !void {
     var selected: sim.Kind = if (source) |file| file.kind else .thesis;
     var panels = Panels{};
     var effects = true;
-    while (true) selected = (switch (selected) {
-        inline else => |kind| try viewer(kind.model(), source, init.arena.allocator(), &effects, &panels),
-    }) orelse break;
+    while (true) {
+        var session = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer session.deinit();
+        selected = (switch (selected) {
+            inline else => |kind| try viewer(kind.model(), source, session.allocator(), &effects, &panels),
+        }) orelse break;
+    }
 }
 fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator, effects: *bool, panels: *Panels) !?sim.Kind {
-    const map: city.Map = if (Model.kind == .lisbon) .lisbon else .london;
+    const map: city.Map = comptime if (Model.kind.isLondon()) .london else @field(city.Map, @tagName(Model.kind));
     const playback = if (source) |file| try replay.Playback(Model).init(file, arena, .keep) else null;
     const saved = playback != null;
     const shader = r.LoadShaderFromMemory(@embedFile("london.vert"), @embedFile("zones.frag"));
@@ -538,15 +568,13 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     const Key = struct { window: ?usize, heat: History.Layer, cam: r.Camera3D, metres_per_pixel: f32, hidden: bool, closed: bool, river: f32 };
     var last: ?Key = null;
     var depots = Depot.init(Model);
+    var picking = false;
     const T = timeline.Timeline(Model);
     const end = if (source) |file| file.end else T.end;
     const seconds = end / timeline.ticks_per_second;
-    const Store = struct {
-        var simulated: T = undefined;
-        var realtime: Model = undefined;
-    };
-    const t = &Store.simulated;
-    const live = &Store.realtime;
+    // Release the timeline and both clocks when switching cities.
+    const t = try arena.create(T);
+    const live = try arena.create(Model);
     var markers = @import("markers.zig").Batch(live.drones.len).init();
     defer markers.deinit();
     live.* = Model.start();
@@ -641,7 +669,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         if (!paused) heat = .off;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
-        const repulsion_x = x + @as(i32, if (Model.kind == .metro) 326 else if (map == .lisbon) 261 else 18);
+        const repulsion_x = x + @as(i32, if (Model.kind == .metro) 326 else if (map != .london) 261 else 18);
         const hover_repulsion = !saved and !graphs and !hide_overlays and inside(repulsion_x, 112, 268, 28);
         const toggle = !saved and !graphs and (r.IsKeyPressed(r.KEY_P) or (hover_repulsion and click));
         const repulsion = (if (simulated) t.repulsion else realtime_repulsion) != toggle;
@@ -774,7 +802,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             if (!paused) weather_seconds += dt;
             @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
         }
-        depots.hovered = Depot.atRow(layout, depots.page, Model.hubs, mouse, mouse_y);
+        depots.hovered = if (picking) null else Depot.atRow(layout, depots.page, Model.hubs, mouse, mouse_y);
         if (!hide_overlays and heat == .off) flights(&markers, cam, s, routes, view, viewport, &depots.hovered);
         rect(x, 0, layout.map_width, 66, ui.base);
         r.DrawRectangleGradientH(x, 63, layout.map_width, 3, c(ui.pink), c(gold));
@@ -862,7 +890,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             if (s.transfers > 0) label(x + 550, 84, 15, mint, "Shared");
         }
         if (!panels.hidden) {
-            if (sidebar(s, effects, layout, h, &depots, saved)) |choice| return choice;
+            if (sidebar(s, effects, layout, h, &depots, saved, &picking)) |choice| return choice;
             if (saved and History.controls(layout.sidebar_x + 22, layout.sidebar_width - 44, &heat)) {
                 paused = true;
                 hide_overlays = false;
@@ -894,7 +922,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
 }
 
 test "offscreen viewer" {
-    try @import("viewer_test.zig").run(viewer);
+    try @import("viewer_test.zig").run(viewer, &metro_choices);
 }
 
 test "offscreen viewer selects the closest depot and clips labels inside either dock" {

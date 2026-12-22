@@ -100,14 +100,14 @@ def metres(value):
     return n * .0254 if match[2] == '"' else n
 
 
-def heights(tags, ident):
+def heights(tags, ident, limit=320):
     low = metres(tags.get('min_height', '')) or 3.2 * (metres(tags.get('building:min_level', '')) or 0)
     high = metres(tags.get('height', ''))
     if not high:
         floors = metres(tags.get('building:levels', ''))
         roof = metres(tags.get('roof:height', '')) or 3 * (metres(tags.get('roof:levels', '')) or 0)
         high = floors * 3.2 + roof if floors else low + 8 + ident % 7
-    return round(min(low, 319)), round(min(high, 320))
+    return round(min(low, limit - 1)), round(min(high, limit))
 
 
 def destinations(candidates):
@@ -149,14 +149,15 @@ def build(features, *, london):
     addresses = []
     buildings, parts, courtyards = 0, 0, 0
     features = list(features)
+    limit = 320 if london else 1000
     landmarks = LANDMARKS if london else set()
     landmark_mask = shapely.union_all([geom for _, i, _, geom in features if i in landmarks])
     shapely.prepare(landmark_mask)
     # Only trim a shell where a mapped part starts on the ground.
     bases = [geom for kind, i, tags, geom in features if kind == 'part' and
              geom.area >= 12 and tags.get('location') != 'underground' and
-             tags.get('building') != 'construction' and heights(tags, i)[0] == 0 and
-             heights(tags, i)[1] > 0 and geom.is_valid]
+             tags.get('building') != 'construction' and heights(tags, i, limit)[0] == 0 and
+             heights(tags, i, limit)[1] > 0 and geom.is_valid]
     tree = shapely.STRtree(bases)
     for kind, ident, tags, geom in features:
         # Tower Bridge's two moving leaves replace the fixed deck and road.
@@ -169,7 +170,7 @@ def build(features, *, london):
                 continue
             if tags.get('location') == 'underground' or tags.get('building') == 'construction':
                 continue
-            low, h = heights(tags, ident)
+            low, h = heights(tags, ident, limit)
             if h <= low:
                 continue
             tint = 14 if h > 100 else 4 if h > 55 else 5 + ident % 3
