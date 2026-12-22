@@ -26,8 +26,8 @@ def measure(directory):
 
 def main(root):
     assert output("zig", "version") == "0.16.0"
-    history = output("git", "rev-list", "--first-parent", "--reverse", "298ce72").splitlines()
-    points = [1, 11, 15, 16, 31, 33, 43, 72]
+    history = output("git", "rev-list", "--first-parent", "--reverse", "bd82d85").splitlines()
+    points = [1, 15, 16, 30, 31, 33, 43, 74]
     for i in points:
         rev = history[i - 1]
         print(i, rev, file=sys.stderr, flush=True)
