@@ -52,15 +52,13 @@ pub fn build(b: *std.Build) void {
             module.addCSourceFile(.{ .file = b.path("src/batch.m"), .flags = &.{"-fobjc-arc"} });
             module.linkFramework("Metal", .{});
             module.linkFramework("Foundation", .{});
-            if (std.mem.eql(u8, tool[0], "metal-bench")) {
+            const binary = b.addExecutable(.{ .name = tool[0], .root_module = module });
+            const step = b.step(tool[0], tool[2]);
+            if (std.mem.eql(u8, tool[0], "metal-sweep")) {
                 const parity = b.addTest(.{ .root_module = module, .filters = &.{"Metal sweep switches"} });
                 const verify = b.addRunArtifact(parity);
                 verify.has_side_effects = true;
                 b.step("metal-test", "Compare Metal sweeps against CPU flight and accounting state").dependOn(&verify.step);
-            }
-            const binary = b.addExecutable(.{ .name = tool[0], .root_module = module });
-            const step = b.step(tool[0], tool[2]);
-            if (std.mem.eql(u8, tool[0], "metal-sweep")) {
                 b.step("install-metal-sweep", "Install Metal sweep").dependOn(&b.addInstallArtifact(binary, .{}).step);
             }
             const measure = b.addRunArtifact(binary);
