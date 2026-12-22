@@ -5,6 +5,8 @@ import random
 from statistics import fmean, quantiles
 import sys
 
+from policy import SCENARIO, scenario
+
 METRICS = ("gbp_per_request", "drops_per_100_requests", "delivered", "mean_delivery_s", "mean_wait_s")
 
 
@@ -15,7 +17,7 @@ def compare(rows, output):
         seed = int(row["seed"])
         policy = row["policy"]
         warmup = int(row.get("warmup_minutes", 0))
-        windows.add((warmup, int(row["minutes"])))
+        windows.add((warmup, int(row["minutes"]), scenario(row)))
         seeds.add(seed)
         policies.add(policy)
         case = int(row["orders_per_min"]), row["weather"]
@@ -34,7 +36,7 @@ def compare(rows, output):
         trial[policy] = requested, values
 
     if len(windows) != 1 or len(seeds) < 2 or "fcfs" not in policies or len(policies) < 2:
-        raise ValueError("need matching windows, multiple seeds and FCFS plus another policy")
+        raise ValueError("need matching scenarios and windows, multiple seeds and FCFS plus another policy")
     for case, trials in cases.items():
         if trials.keys() != seeds:
             raise ValueError(f"missing seeds under {case}")
@@ -43,9 +45,10 @@ def compare(rows, output):
                 raise ValueError(f"unpaired policies or demand under {case}, seed {seed}")
 
     writer = csv.writer(output, lineterminator="\n")
+    warmup, minutes, location = windows.pop()
     writer.writerow(["warmup_minutes", "minutes", "orders_per_min", "weather", "policy", "seeds",
-                     "metric", "fcfs_mean", "policy_mean", "mean_difference", "lower_95", "upper_95"])
-    window = windows.pop()
+                     "metric", "fcfs_mean", "policy_mean", "mean_difference", "lower_95", "upper_95",
+                     *(SCENARIO if location else ())])
     for case, trials in sorted(cases.items()):
         for policy in sorted(policies - {"fcfs"}):
             for i, metric in enumerate(METRICS):
@@ -56,8 +59,8 @@ def compare(rows, output):
                 rng = random.Random(42)
                 means = (fmean(rng.choices(deltas, k=len(seeds))) for _ in range(10000))
                 limits = quantiles(means, n=40, method="inclusive")
-                writer.writerow([*window, *case, policy, len(seeds), metric, fmean(baseline),
-                                 fmean(candidate), fmean(deltas), limits[0], limits[-1]])
+                writer.writerow([warmup, minutes, *case, policy, len(seeds), metric, fmean(baseline),
+                                 fmean(candidate), fmean(deltas), limits[0], limits[-1], *location])
 
 
 if __name__ == "__main__":

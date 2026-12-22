@@ -23,18 +23,34 @@ class PolicyTest(unittest.TestCase):
         output = io.StringIO()
         evaluate(reversed(list(samples())), output)
         rows = list(csv.DictReader(io.StringIO(output.getvalue())))
+        self.assertNotIn("city", rows[0])
         self.assertEqual([r["seed"] for r in rows], ["12", "12", "15", "15"])
         self.assertEqual([r["fixed"] for r in rows], ["fcfs"] * 4)
         self.assertEqual([r["selected"] for r in rows], ["sjf", "fcfs"] * 2)
         self.assertEqual([r["selected_profit_gbp"] for r in rows], ["18", "10"] * 2)
 
     def test_splits_weather_and_breaks_ties_in_policy_order(self):
-        rows = list(samples())
+        rows = [dict(r, city="lisbon", scenario_fingerprint="0123456789abcdef", warmup_minutes=15)
+                for r in samples()]
         calm = [dict(r, weather="calm", profit_gbp=1) for r in rows]
         output = io.StringIO()
         evaluate(rows + calm, output)
         results = list(csv.DictReader(io.StringIO(output.getvalue())))
         self.assertEqual([r["selected"] for r in results[:4]], ["fcfs", "sjf", "fcfs", "fcfs"])
+        self.assertEqual({(r["warmup_minutes"], r["city"], r["scenario_fingerprint"]) for r in results},
+                         {("15", "lisbon", "0123456789abcdef")})
+
+    def test_rejects_invalid_metadata_and_different_holdout_scenarios(self):
+        tag = dict(city="london", scenario_fingerprint="0123456789abcdef")
+        for bad in (dict(city="london"), dict(scenario_fingerprint="0" * 16), dict(tag, city="unknown"),
+                    dict(tag, scenario_fingerprint="0" * 15), dict(tag, scenario_fingerprint="A" * 16),
+                    dict(tag, scenario_fingerprint="x" * 16), {None: ["lisbon", "0" * 16]}):
+            with self.assertRaises(ValueError):
+                evaluate(({**r, **bad} for r in samples()), io.StringIO())
+        for other in ({}, dict(tag, city="lisbon"), dict(tag, scenario_fingerprint="b" * 16)):
+            rows = [dict(r, **(tag if r["seed"] < 12 else other)) for r in samples()]
+            with self.assertRaisesRegex(ValueError, "matching scenarios"):
+                evaluate(rows, io.StringIO())
 
     def test_rejects_unpaired_runs(self):
         rows = list(samples())

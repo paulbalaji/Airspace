@@ -21,10 +21,11 @@ class ResumeTest(unittest.TestCase):
         self.output = io.BytesIO()
 
     @staticmethod
-    def rows(start, count):
-        return b"header\n" + b"".join(f"{rate},{seed},{policy}\n".encode()
-                                    for rate in [50, 300] for seed in range(start, start + count)
-                                    for policy in ["rate", "fcfs", "split"])
+    def rows(start, count, city="london", fingerprint="0123456789abcdef"):
+        header = b"orders_per_min,seed,policy,city,scenario_fingerprint\n"
+        return header + b"".join(f"{rate},{seed},{policy},{city},{fingerprint}\n".encode()
+                                 for rate in [50, 300] for seed in range(start, start + count)
+                                 for policy in ["rate", "fcfs", "split"])
 
     @patch("resume.subprocess.check_output")
     def test_final_batch_interrupt_then_resume_on_more_workers(self, run):
@@ -36,9 +37,39 @@ class ResumeTest(unittest.TestCase):
         resume(self.args, self.db, self.output)
         self.assertEqual(run.call_count, 3)
         self.assertEqual(run.call_args.args[0][5:8], ["8", "--seed-start", "101"])
+        self.assertEqual(run.call_args.args[0][-2:], ["--city", "london"])
         self.assertEqual(self.output.getvalue(), self.rows(91, 11))
         resume(self.args, self.db, io.BytesIO())
         self.assertEqual(run.call_count, 3)
+
+    @patch("resume.subprocess.check_output")
+    def test_city_and_fingerprint_must_match_saved_batches(self, run):
+        self.args.city = "lisbon"
+        run.side_effect = [self.rows(91, 10, "lisbon"), self.rows(101, 1, "lisbon", "a" * 16),
+                           self.rows(101, 1, "lisbon")]
+        with self.assertRaisesRegex(ValueError, "scenario"):
+            resume(self.args, self.db, self.output)
+        self.assertEqual(run.call_args.args[0][-2:], ["--city", "lisbon"])
+        self.args.city = "london"
+        with self.assertRaisesRegex(ValueError, "workload"):
+            resume(self.args, self.db, self.output)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(self.output.getvalue(), b"")
+        self.args.city = "lisbon"
+        resume(self.args, self.db, self.output)
+        self.assertEqual(self.output.getvalue(), self.rows(91, 11, "lisbon"))
+
+    @patch("resume.subprocess.check_output")
+    def test_rejects_wrong_missing_or_mixed_scenario_in_first_batch(self, run):
+        self.args.seeds = 1
+        rows = self.rows(91, 1)
+        for bad in (self.rows(91, 1, "lisbon"), self.rows(91, 1, fingerprint=""),
+                    rows.replace(b"0123456789abcdef", b"a" * 16, 1),
+                    b"header\n" + b"legacy\n" * 6):
+            run.return_value = bad
+            with self.assertRaises(ValueError):
+                resume(self.args, self.db, self.output)
+        self.assertEqual(self.output.getvalue(), b"")
 
     @patch("resume.subprocess.check_output")
     def test_reject_partial_output_changed_inputs_or_damaged_rows(self, run):

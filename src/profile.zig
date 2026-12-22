@@ -94,7 +94,7 @@ fn run(comptime Model: type, out: *std.Io.Writer) !void {
 }
 
 pub fn main(init: std.process.Init) !void {
-    try metal.initMetal(1, .forces);
+    try metal.initMetal(sim.Metro, 1, .forces);
     defer metal.batchDeinit();
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);

@@ -28,35 +28,34 @@ zig build sharing -Doptimize=fast > sharing.csv
 
 On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=fast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
 
-## Throughput since the first commit
+## Throughput on Apple Silicon
+
+Airspace recorded **24 hours of Metro London in 49.27 seconds** on a 15-core M5 Pro with Zig 0.17.1 in fast mode. That is **1,754× real time** including file output. The run used 6,000 drones, 6,000 orders per minute, FCFS, calm weather, repulsion and altitude checks.
+
+[Two runs per build](https://github.com/paulbalaji/airspace/issues/37#issuecomment-7956978868) averaged 50.98 seconds before [the worker changes](https://github.com/paulbalaji/airspace/compare/c589a3b...2649d84) and 49.27 seconds after. All four recordings were byte-identical. The five-depot benchmark below uses a different workload.
+
+### Throughput since the first commit
 
 ![London throughput on an M5 Pro. Both workloads start at 1×. At commit 74 the thesis report reaches 9.65× and the 6,000-drone simulation reaches 0.66×. Horizontal repulsion starts at commit 31.](docs/throughput.svg)
 
-The thesis report runs at **9.65×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
+By commit 74 the thesis report ran at **9.65×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
 
 [Adding repulsion](https://github.com/paulbalaji/airspace/pull/20) took the 6,000-drone simulation from **2.15×** at commit 30 to **0.23×** at commit 31. By [commit 74](https://github.com/paulbalaji/airspace/pull/122), after [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39), it reached **0.66×** the original speed, or **2.88×** the first version with repulsion.
 
-Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on a 15-core Apple M5 Pro with macOS 27.3 and Zig 0.16.0 ReleaseFast. The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
-
-The [historical trials](docs/throughput.csv) end at the last Zig 0.16.0 simulation revision. To [reproduce the chart](scripts/bench_history.py), use a full clone and run the older compiler only for this command.
-
-```sh
-python3 -m pip install --target .tools/v16 ziglang==0.16.0
-PATH="$PWD/.tools/v16/ziglang:$PATH" python3 scripts/bench_history.py
-```
+These [historical trials](docs/throughput.csv) cover the first 74 revisions on the original compiler. Each bar divides the first commit’s median wall time by the median at that revision. [Reproduce the chart](docs/throughput.md).
 
 ### Repulsion off and on
 
-On the M5 Pro, the [Zig 0.16.0 build](https://github.com/paulbalaji/airspace/commit/bd82d85) ran 6,000 drones at **3,023× real time with repulsion off** and **1,086× with it on**. With repulsion off, that build ran at **1.80×** the speed of the first commit (99.230 ms vs 178.570 ms for the same 300 simulated seconds).
+With Zig 0.17.1 in fast mode, the five-depot benchmark ran 6,000 drones at **3,779× real time with repulsion off** and **1,329× with it on** on the M5 Pro. Delivered counts matched the [previous trials](https://github.com/paulbalaji/airspace/blob/2649d84/docs/repulsion.csv) at all four fleet sizes.
 
 Turning repulsion off removes horizontal steering around aircraft and walls. Route planning and altitude reservations stay active. The two runs saw the same orders, but steering changed flight times, charging queues and deliveries.
 
 | Drones | Off, wall ms | On, wall ms | Off, delivered | On, delivered |
 |---:|---:|---:|---:|---:|
-| 60 | 0.975 | 1.875 | 93 | 94 |
-| 1,000 | 14.360 | 45.955 | 1,681 | 1,590 |
-| 3,000 | 50.665 | 119.720 | 4,915 | 4,397 |
-| 6,000 | 99.230 | 276.175 | 9,792 | 8,286 |
+| 60 | 0.915 | 1.755 | 93 | 94 |
+| 1,000 | 11.220 | 37.705 | 1,681 | 1,590 |
+| 3,000 | 42.780 | 101.910 | 4,915 | 4,397 |
+| 6,000 | 79.395 | 225.745 | 9,792 | 8,286 |
 
 [Six paired trials](docs/repulsion.csv) per fleet alternate which mode runs first. The table shows median wall time and deliveries during 300 simulated seconds after 150 seconds of warmup. The five-depot London benchmark uses seed 724, FCFS, calm weather and one expected order per drone per minute.
 
@@ -70,13 +69,15 @@ Use `on` (default) or `off` for a single pass. In the viewer, press **P** or cli
 
 ## Run paired Metro experiments
 
-Compare all six dispatch policies on the same Metro London orders. This example runs 432 simulations of 6,000 drones each.
+Compare all six dispatch policies on the same orders. Choose one city per study with `--city london` (default) or `--city lisbon`. This example runs 432 simulations of 6,000 drones each.
 
 ```sh
-zig build sweep -Doptimize=fast -- 10 12 600,3000,6000 calm,storm > study.csv
+zig build sweep -Doptimize=fast -- 10 12 600,3000,6000 calm,storm --city lisbon > study.csv
 ```
 
 Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional worker count after the weather limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
+
+Each row ends with `city` and `scenario_fingerprint`. The fingerprint identifies the map and depot allocation. Both analysis scripts keep these fields and reject mixed scenarios. You can still analyse an older untagged CSV on its own.
 
 Policy sweeps keep horizontal repulsion and routing but skip altitude assignments. Altitude affects separation and the avoidance rings, and neither feeds the policy metrics. Use a recording for flight replay or the separation audit to check aircraft spacing.
 
@@ -90,6 +91,8 @@ On macOS 15 or later, `metal-sweep` takes the same arguments and writes the same
 zig build metal-sweep -Doptimize=fast -- 10 5 6000 calm,storm --warmup 5 > study.csv
 zig build metal-test -Doptimize=fast --summary all
 ```
+
+At 64 worlds, the adaptive sweep ran **3.00×** as fast as CPU in London and **3.10×** in Lisbon. The [M5 Pro trials](https://github.com/paulbalaji/airspace/issues/119#issuecomment-7957249650) timed the entire command, including device selection and CSV output. Each world ran three simulated minutes at 6,000 orders per minute in calm weather. CPU and adaptive CSVs matched byte for byte.
 
 Airspace splits the rows into balanced batches of up to 64 worlds. It stays on CPU for an explicit worker limit, less than two simulated minutes including warmup, small batches or demand up to 1,500 orders/min across all scenarios.
 
@@ -116,7 +119,7 @@ Profit per request and drops per 100 requests use the requests received during t
 
 ### Resume an interrupted sweep
 
-Build once and keep this executable for the whole study. The SQLite file records the executable digest and experiment settings.
+Build once and keep this executable for the whole study. The SQLite file records the executable digest, city, scenario fingerprint and experiment settings. Pass the same `--city` to the recovery script as to the original sweep.
 
 ```sh
 mkdir -p .tools/study
@@ -363,7 +366,7 @@ The [importer](scripts/depots.py) chooses 20 of 202 mapped industrial and logist
 
 These are hypothetical sites named for nearby places. Lisbon uses direct routes with wind, collision avoidance and charging. It has no local flight restrictions modelled. London’s landmark camera keys and scheduled closures stay in London. See [map sources and assumptions](src/data/README.md).
 
-Record and replay a storm over Lisbon with the same controls as London. The `branch`, `heatmap` and `audit` commands also support Lisbon. Policy sweeps still use Metro London.
+Record and replay a storm over Lisbon with the same controls as London. The `branch`, `heatmap` and `audit` commands also support Lisbon. For [policy experiments](#run-paired-metro-experiments), pass `--city lisbon` to `sweep` or `metal-sweep`.
 
 ```sh
 zig build record -Doptimize=fast -- lisbon 15 lisbon.airspace rate 3000 storm
@@ -376,14 +379,14 @@ Switch to **3,000 drones** for five depots, 128 mapped destinations, varying pay
 
 ![Three thousand drones in the five-hub scenario with charging queues and a Westminster exclusion zone](docs/stress.png)
 
-The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These medians use the six [repulsion-on trials](#repulsion-off-and-on) on the M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
+The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These medians use the six [repulsion-on trials](#repulsion-off-and-on) on the M5 Pro with Zig 0.17.1 in fast mode. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
 
 | Fleet | Mean airborne (rounded down) | Wall time for 300 simulated seconds (ms) | Time per tick (µs) |
 | ---: | ---: | ---: | ---: |
-| 60 | 27 | 1.875 | 1.565 |
-| 1,000 | 477 | 45.955 | 38.300 |
-| 3,000 | 1,386 | 119.720 | 99.765 |
-| 6,000 | 2,777 | 276.175 | 230.145 |
+| 60 | 27 | 1.755 | 1.455 |
+| 1,000 | 477 | 37.705 | 31.420 |
+| 3,000 | 1,386 | 101.910 | 84.925 |
+| 6,000 | 2,777 | 225.745 | 188.120 |
 
 On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 1,024 moving aircraft in full Metro London and Lisbon simulations. In the five-depot stress scenario, aircraft cluster more tightly and parallel scans pay off earlier, at 768 moving aircraft. Each range reads the same snapshot of nearby traffic. A second parallel pass moves aircraft before the simulation commits arrivals, energy totals and altitude reservations in drone ID order. Results merge in drone ID order so equal threats resolve the same way as in the serial scan. Smaller loads and other platforms use the serial scan.
 

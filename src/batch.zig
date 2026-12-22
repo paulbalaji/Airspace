@@ -174,243 +174,252 @@ pub fn profileForces(drones: []const sim.Drone, reference: anytype, tracks: usiz
     return .{ .pack_us = packed_at - start, .command_us = end - packed_at, .gpu_us = gpu_us };
 }
 
-const Slot = struct {
-    // Consecutive CSV rows rotate through the four slots, so mixed
-    // workloads share dense worlds evenly. Each slot advances its own IDs.
-    worlds: []World,
-    output: []Output,
-    work: union(Mode) {
-        forces: [*]Input,
-        flight: struct {
-            updates: [*]Batch,
-            samples: [*][capacity]Sample,
-            predicted: [*]Batch,
-            following: [*][capacity]Sample,
-            fields: [*]Output,
+fn SlotFor(comptime Model: type) type {
+    return struct {
+        const Slot = @This();
+        // Consecutive CSV rows rotate through the four slots, so mixed
+        // workloads share dense worlds evenly. Each slot advances its own IDs.
+        worlds: []Model,
+        output: []Output,
+        work: union(Mode) {
+            forces: [*]Input,
+            flight: struct {
+                updates: [*]Batch,
+                samples: [*][capacity]Sample,
+                predicted: [*]Batch,
+                following: [*][capacity]Sample,
+                fields: [*]Output,
+            },
         },
-    },
-    launches: [16]World.Launches = @splat(.{}),
-    done: Atomic align(128) = .init(0),
+        launches: [16]Model.Launches = @splat(.{}),
+        done: Atomic align(128) = .init(0),
 
-    fn init(worlds: []World, index: u32, mode: Mode, check: bool) Slot {
-        const count = (worlds.len + slots - 1) / slots;
-        const output: [*]Output = @ptrCast(batchBuffer(index, 1));
-        var slot: Slot = .{ .worlds = worlds, .output = output[0..count], .work = undefined };
-        switch (mode) {
-            .forces => {
-                const inputs: [*]Input = @ptrCast(batchBuffer(index, 0));
-                for (inputs[0..count], 0..) |*input, i| {
-                    input.pack(&worlds[i * slots].drones);
+        fn init(worlds: []Model, index: u32, mode: Mode, check: bool) Slot {
+            const count = (worlds.len + slots - 1) / slots;
+            const output: [*]Output = @ptrCast(batchBuffer(index, 1));
+            var slot: Slot = .{ .worlds = worlds, .output = output[0..count], .work = undefined };
+            switch (mode) {
+                .forces => {
+                    const inputs: [*]Input = @ptrCast(batchBuffer(index, 0));
+                    for (inputs[0..count], 0..) |*input, i| {
+                        input.pack(&worlds[i * slots].drones);
+                    }
+                    slot.work = .{ .forces = inputs };
+                },
+                .flight => {
+                    const states: [*][capacity]Agent = @ptrCast(batchBuffer(index, 2));
+                    const updates: [*]Batch = @ptrCast(batchBuffer(index, 3));
+                    const samples: [*][capacity]Sample = @ptrCast(batchBuffer(index, 4));
+                    if (check) @memset(std.mem.sliceAsBytes(samples[0..count]), 0);
+                    for (updates[0..count], 0..) |*batch, i| {
+                        const s = &worlds[i * slots];
+                        batch.count = 0;
+                        batch.active = 0;
+                        batch.wind = s.weather.wind();
+                        batch.factor = s.weather.power(0);
+                        for (&s.drones, 0..) |*d, id| {
+                            if (d.state != .idle) slot.launches[i].limit = id + 1;
+                            if (d.state != .outbound and d.state != .returning) continue;
+                            states[i][id] = Agent.from(id, d);
+                            batch.include(id);
+                        }
+                    }
+                    slot.work = .{ .flight = .{
+                        .updates = updates,
+                        .samples = samples,
+                        .predicted = @ptrCast(batchSecondBuffer(index, 3)),
+                        .following = @ptrCast(batchSecondBuffer(index, 4)),
+                        .fields = @ptrCast(batchSecondBuffer(index, 1)),
+                    } };
+                },
+            }
+            return slot;
+        }
+
+        // Workers own a world through preparation. Keep the live membership
+        // untouched until the first set of samples has been applied in ID order.
+        fn prepare(self: *Slot, i: usize) void {
+            const flight = self.work.flight;
+            const current = &flight.updates[i];
+            const next = &flight.predicted[i];
+            next.count = 0;
+            next.active = current.active;
+            next.wind = current.wind;
+            next.factor = current.factor;
+            @memcpy(next.ids[0..current.active], current.ids[0..current.active]);
+            @memcpy(&next.inverse, &current.inverse);
+            self.worlds[i * slots].prepareMotion(next, &self.launches[i]);
+        }
+
+        fn finishFirst(self: *Slot, i: usize) void {
+            const flight = self.work.flight;
+            flight.updates[i].count = 0;
+            self.worlds[i * slots].finishMotion(&flight.samples[i], &flight.updates[i], &self.launches[i]);
+        }
+
+        fn checkFirst(self: *Slot) !void {
+            const flight = self.work.flight;
+            for (0..self.output.len) |i| {
+                self.finishFirst(i);
+                const planned = &flight.predicted[i];
+                const actual = &flight.updates[i];
+                if (actual.count != planned.count or actual.active != planned.active or
+                    !std.mem.eql(u16, actual.ids[0..actual.active], planned.ids[0..planned.active])) return error.MembershipMismatch;
+                for (actual.ids[0..actual.active]) |id| {
+                    if (actual.inverse[id] != planned.inverse[id]) return error.InverseMismatch;
                 }
-                slot.work = .{ .forces = inputs };
-            },
-            .flight => {
-                const states: [*][capacity]Agent = @ptrCast(batchBuffer(index, 2));
-                const updates: [*]Batch = @ptrCast(batchBuffer(index, 3));
-                const samples: [*][capacity]Sample = @ptrCast(batchBuffer(index, 4));
-                if (check) @memset(std.mem.sliceAsBytes(samples[0..count]), 0);
-                for (updates[0..count], 0..) |*batch, i| {
-                    const s = &worlds[i * slots];
-                    batch.count = 0;
-                    batch.active = 0;
-                    batch.wind = s.weather.wind();
-                    batch.factor = s.weather.power(0);
-                    for (&s.drones, 0..) |*d, id| {
-                        if (d.state != .idle) slot.launches[i].limit = id + 1;
+                for (actual.changes[0..actual.count], planned.changes[0..planned.count]) |a, b| {
+                    if (a.id != b.id or a.stage != b.stage or a.payload != b.payload or !std.meta.eql(a.dest, b.dest)) return error.RoutePlanMismatch;
+                    if (a.id & 0x10000 != 0 and (a.battery != b.battery or !std.meta.eql(a.pos, b.pos))) return error.LaunchPlanMismatch;
+                }
+            }
+        }
+
+        fn verify(self: *Slot, second: bool) !void {
+            var reference: Field = undefined;
+            for (self.output, 0..) |*row, i| {
+                const s = &self.worlds[i * slots];
+                reference.buildFor(&s.drones, null);
+                for (&s.drones, 0..) |*d, id| {
+                    if (self.work == .flight) {
+                        const sample = if (second) &self.work.flight.following[i][id] else &self.work.flight.samples[i][id];
+                        const stage = Agent.stageOf(d);
+                        if (stage == 0) {
+                            if (sample.flags != 0) return error.StaleSample;
+                            continue;
+                        }
+                        if (sample.flags >> 8 != stage) return error.StaleSample;
+                        var a = d.*;
+                        var b = d.*;
+                        const cpu_motion = Model.move(&reference, id, &a, s.weather, s.elapsed + 0.25, 0.25);
+                        const gpu_motion = sample.apply(&b, s.elapsed + 0.25);
+                        if (!std.mem.eql(u8, std.mem.asBytes(&a.pos), std.mem.asBytes(&b.pos)) or
+                            @as(u32, @bitCast(a.battery)) != @as(u32, @bitCast(b.battery)) or
+                            @as(u32, @bitCast(cpu_motion.used)) != @as(u32, @bitCast(gpu_motion.used)) or
+                            cpu_motion.arrived != gpu_motion.arrived or a.pulse_start != b.pulse_start or
+                            (a.route.index != d.route.index) != sample.advanced())
+                            return error.MotionMismatch;
+                    } else {
                         if (d.state != .outbound and d.state != .returning) continue;
-                        states[i][id] = Agent.from(id, d);
-                        batch.include(id);
+                        const next = d.route.next(d.target);
+                        if (d.pos.x == next.x and d.pos.z == next.z) continue;
                     }
+                    const expected = &reference.forces[id];
+                    const actual = if (second) &self.work.flight.fields[i].field.forces[id] else &row.field.forces[id];
+                    if (!std.mem.eql(u8, std.mem.asBytes(expected), std.mem.asBytes(actual)))
+                        return error.ForceMismatch;
                 }
-                slot.work = .{ .flight = .{
-                    .updates = updates,
-                    .samples = samples,
-                    .predicted = @ptrCast(batchSecondBuffer(index, 3)),
-                    .following = @ptrCast(batchSecondBuffer(index, 4)),
-                    .fields = @ptrCast(batchSecondBuffer(index, 1)),
-                } };
-            },
-        }
-        return slot;
-    }
-
-    // Workers own a world through preparation. Keep the live membership
-    // untouched until the first set of samples has been applied in ID order.
-    fn prepare(self: *Slot, i: usize) void {
-        const flight = self.work.flight;
-        const current = &flight.updates[i];
-        const next = &flight.predicted[i];
-        next.count = 0;
-        next.active = current.active;
-        next.wind = current.wind;
-        next.factor = current.factor;
-        @memcpy(next.ids[0..current.active], current.ids[0..current.active]);
-        @memcpy(&next.inverse, &current.inverse);
-        self.worlds[i * slots].prepareMotion(next, &self.launches[i]);
-    }
-
-    fn finishFirst(self: *Slot, i: usize) void {
-        const flight = self.work.flight;
-        flight.updates[i].count = 0;
-        self.worlds[i * slots].finishMotion(&flight.samples[i], &flight.updates[i], &self.launches[i]);
-    }
-
-    fn checkFirst(self: *Slot) !void {
-        const flight = self.work.flight;
-        for (0..self.output.len) |i| {
-            self.finishFirst(i);
-            const planned = &flight.predicted[i];
-            const actual = &flight.updates[i];
-            if (actual.count != planned.count or actual.active != planned.active or
-                !std.mem.eql(u16, actual.ids[0..actual.active], planned.ids[0..planned.active])) return error.MembershipMismatch;
-            for (actual.ids[0..actual.active]) |id| {
-                if (actual.inverse[id] != planned.inverse[id]) return error.InverseMismatch;
-            }
-            for (actual.changes[0..actual.count], planned.changes[0..planned.count]) |a, b| {
-                if (a.id != b.id or a.stage != b.stage or a.payload != b.payload or !std.meta.eql(a.dest, b.dest)) return error.RoutePlanMismatch;
-                if (a.id & 0x10000 != 0 and (a.battery != b.battery or !std.meta.eql(a.pos, b.pos))) return error.LaunchPlanMismatch;
             }
         }
-    }
-
-    fn verify(self: *Slot, second: bool) !void {
-        var reference: Field = undefined;
-        for (self.output, 0..) |*row, i| {
-            const s = &self.worlds[i * slots];
-            reference.buildFor(&s.drones, null);
-            for (&s.drones, 0..) |*d, id| {
-                if (self.work == .flight) {
-                    const sample = if (second) &self.work.flight.following[i][id] else &self.work.flight.samples[i][id];
-                    const stage = Agent.stageOf(d);
-                    if (stage == 0) {
-                        if (sample.flags != 0) return error.StaleSample;
-                        continue;
-                    }
-                    if (sample.flags >> 8 != stage) return error.StaleSample;
-                    var a = d.*;
-                    var b = d.*;
-                    const cpu_motion = World.move(&reference, id, &a, s.weather, s.elapsed + 0.25, 0.25);
-                    const gpu_motion = sample.apply(&b, s.elapsed + 0.25);
-                    if (!std.mem.eql(u8, std.mem.asBytes(&a.pos), std.mem.asBytes(&b.pos)) or
-                        @as(u32, @bitCast(a.battery)) != @as(u32, @bitCast(b.battery)) or
-                        @as(u32, @bitCast(cpu_motion.used)) != @as(u32, @bitCast(gpu_motion.used)) or
-                        cpu_motion.arrived != gpu_motion.arrived or a.pulse_start != b.pulse_start or
-                        (a.route.index != d.route.index) != sample.advanced())
-                        return error.MotionMismatch;
-                } else {
-                    if (d.state != .outbound and d.state != .returning) continue;
-                    const next = d.route.next(d.target);
-                    if (d.pos.x == next.x and d.pos.z == next.z) continue;
-                }
-                const expected = &reference.forces[id];
-                const actual = if (second) &self.work.flight.fields[i].field.forces[id] else &row.field.forces[id];
-                if (!std.mem.eql(u8, std.mem.asBytes(expected), std.mem.asBytes(actual)))
-                    return error.ForceMismatch;
-            }
-        }
-    }
-};
+    };
+}
 
 // Each slot owns disjoint worlds. The submitter releases a consecutive range
 // of tickets only after Metal signals the slot. The next generation waits
 // for every CPU write to that slot, without waiting for the other slots.
-const Pool = struct {
-    groups: [slots]Slot = undefined,
-    width: usize,
-    tasks: usize,
-    paired: bool,
-    check: bool,
-    next: Atomic align(128) = .init(0),
-    ready: Atomic align(128) = .init(0),
+fn PoolFor(comptime Model: type) type {
+    return struct {
+        const Pool = @This();
+        groups: [slots]SlotFor(Model) = undefined,
+        width: usize,
+        tasks: usize,
+        paired: bool,
+        check: bool,
+        next: Atomic align(128) = .init(0),
+        ready: Atomic align(128) = .init(0),
 
-    fn worker(self: *Pool, comptime purpose: sim.Purpose) void {
-        while (true) {
-            const ticket = self.next.fetchAdd(1, .monotonic);
-            if (ticket >= self.tasks) return;
-            if (self.ready.load(.acquire) <= ticket) waitCpu(&self.ready, ticket + 1);
-            if (self.ready.load(.acquire) == cancelled) return;
-            const slot = &self.groups[ticket / self.width % slots];
-            const i = ticket % self.width;
-            // The final row can leave the last slots one world short.
-            if (i >= slot.output.len) continue;
-            const world = &slot.worlds[i * slots];
-            switch (slot.work) {
-                .forces => |inputs| {
-                    inputs[i].count = 0;
-                    world.stepWithForces(purpose, 0.25, &slot.output[i].field, &inputs[i]);
-                },
-                .flight => |flight| {
-                    if (self.paired and !self.check) slot.finishFirst(i);
-                    flight.updates[i].count = 0;
-                    const samples = if (self.paired) flight.following else flight.samples;
-                    world.stepWithMotion(&samples[i], &flight.updates[i], &slot.launches[i].limit);
-                    if (self.paired and ticket + slots * self.width < self.tasks) slot.prepare(i);
-                },
+        fn worker(self: *Pool, comptime purpose: sim.Purpose) void {
+            while (true) {
+                const ticket = self.next.fetchAdd(1, .monotonic);
+                if (ticket >= self.tasks) return;
+                if (self.ready.load(.acquire) <= ticket) waitCpu(&self.ready, ticket + 1);
+                if (self.ready.load(.acquire) == cancelled) return;
+                const slot = &self.groups[ticket / self.width % slots];
+                const i = ticket % self.width;
+                // The final row can leave the last slots one world short.
+                if (i >= slot.output.len) continue;
+                const world = &slot.worlds[i * slots];
+                switch (slot.work) {
+                    .forces => |inputs| {
+                        inputs[i].count = 0;
+                        world.stepWithForces(purpose, 0.25, &slot.output[i].field, &inputs[i]);
+                    },
+                    .flight => |flight| {
+                        if (self.paired and !self.check) slot.finishFirst(i);
+                        flight.updates[i].count = 0;
+                        const samples = if (self.paired) flight.following else flight.samples;
+                        world.stepWithMotion(&samples[i], &flight.updates[i], &slot.launches[i].limit);
+                        if (self.paired and ticket + slots * self.width < self.tasks) slot.prepare(i);
+                    },
+                }
+                _ = slot.done.fetchAdd(1, .acq_rel);
             }
-            _ = slot.done.fetchAdd(1, .acq_rel);
         }
-    }
 
-    fn drive(self: *Pool) !void {
-        const check = self.check;
-        var sent: usize = 0;
-        var released: usize = 0;
-        const total = self.tasks / self.width;
-        while (released < total) {
-            if (released < sent) {
-                const index: u32 = @intCast(released % slots);
-                const status = batchReady(index);
-                if (status < 0) return error.MetalExecution;
-                if (status > 0) {
-                    if (check) {
-                        try self.groups[index].verify(false);
-                        if (self.paired) {
-                            try self.groups[index].checkFirst();
-                            try self.groups[index].verify(true);
-                        }
-                    }
-                    released += 1;
-                    self.ready.store(released * self.width, .release);
-                    wakeCpu(&self.ready);
-                    continue;
-                }
-            }
-            const index: u32 = @intCast(sent % slots);
-            const group = &self.groups[index];
-            if (sent < total and group.done.load(.acquire) == sent / slots * group.output.len) {
-                var width: u32 = 1;
-                for (0..group.output.len) |i| {
-                    width = @max(width, switch (group.work) {
-                        .forces => |inputs| inputs[i].count,
-                        .flight => |flight| flight.updates[i].active,
-                    });
-                }
-                if (check) {
-                    for (group.output) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
-                }
-                var second: u32 = 0;
-                if (self.paired) {
-                    const f = group.work.flight;
-                    second = 1;
-                    for (0..group.output.len) |i| {
-                        second = @max(second, f.predicted[i].active);
+        fn drive(self: *Pool) !void {
+            const check = self.check;
+            var sent: usize = 0;
+            var released: usize = 0;
+            const total = self.tasks / self.width;
+            while (released < total) {
+                if (released < sent) {
+                    const index: u32 = @intCast(released % slots);
+                    const status = batchReady(index);
+                    if (status < 0) return error.MetalExecution;
+                    if (status > 0) {
                         if (check) {
-                            @memset(std.mem.asBytes(&f.fields[i].field.forces), 0xff);
-                            @memset(std.mem.asBytes(&f.samples[i]), 0);
-                            @memset(std.mem.asBytes(&f.following[i]), 0);
+                            try self.groups[index].verify(false);
+                            if (self.paired) {
+                                try self.groups[index].checkFirst();
+                                try self.groups[index].verify(true);
+                            }
                         }
+                        released += 1;
+                        self.ready.store(released * self.width, .release);
+                        wakeCpu(&self.ready);
+                        continue;
                     }
                 }
-                if (!batchSubmit(index, width, @intCast(group.output.len), second, check)) return error.MetalSubmission;
-                sent += 1;
-            } else std.atomic.spinLoopHint();
+                const index: u32 = @intCast(sent % slots);
+                const group = &self.groups[index];
+                if (sent < total and group.done.load(.acquire) == sent / slots * group.output.len) {
+                    var width: u32 = 1;
+                    for (0..group.output.len) |i| {
+                        width = @max(width, switch (group.work) {
+                            .forces => |inputs| inputs[i].count,
+                            .flight => |flight| flight.updates[i].active,
+                        });
+                    }
+                    if (check) {
+                        for (group.output) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
+                    }
+                    var second: u32 = 0;
+                    if (self.paired) {
+                        const f = group.work.flight;
+                        second = 1;
+                        for (0..group.output.len) |i| {
+                            second = @max(second, f.predicted[i].active);
+                            if (check) {
+                                @memset(std.mem.asBytes(&f.fields[i].field.forces), 0xff);
+                                @memset(std.mem.asBytes(&f.samples[i]), 0);
+                                @memset(std.mem.asBytes(&f.following[i]), 0);
+                            }
+                        }
+                    }
+                    if (!batchSubmit(index, width, @intCast(group.output.len), second, check)) return error.MetalSubmission;
+                    sent += 1;
+                } else std.atomic.spinLoopHint();
+            }
+            if (!batchFinish()) return error.MetalExecution;
         }
-        if (!batchFinish()) return error.MetalExecution;
-    }
-};
+    };
+}
 
-pub fn initMetal(n: usize, mode: Mode) !void {
+pub fn initMetal(comptime Model: type, n: usize, mode: Mode) !void {
+    if (Model != sim.Metro and Model != sim.Lisbon) @compileError("Unsupported Metal world");
+    if (@typeInfo(@FieldType(Model, "drones")).array.len != capacity) @compileError("Check the batch.metal fleet size");
     const geometry = @import("metal_geometry.zig");
+    const restrictions = if (Model == sim.Metro) "#define RESTRICTED 1\n" else "#define RESTRICTED 0\n";
     const width = (n + slots - 1) / slots;
     // Resident flight reads agents directly and omits the CPU packing area.
     const input_bytes: usize = if (mode == .flight) @sizeOf(Input) - @sizeOf(@FieldType(Input, "raw")) else @sizeOf(Input);
@@ -424,13 +433,13 @@ pub fn initMetal(n: usize, mode: Mode) !void {
     const shader = @embedFile("batch.metal");
     const ready = switch (mode) {
         .forces => batchInit(shader, &sizes, null, 0),
-        .flight => batchInit("#define FLIGHT 1\n" ++ shader, &sizes, &geometry.data, @sizeOf(@TypeOf(geometry.data))),
+        .flight => batchInit("#define FLIGHT 1\n" ++ restrictions ++ shader, &sizes, &geometry.data, @sizeOf(@TypeOf(geometry.data))),
     };
     if (!ready) return error.MetalUnavailable;
 }
 
 // A failed command may leave partially advanced worlds. Discard them on error.
-pub fn hybrid(comptime purpose: sim.Purpose, worlds: []World, ticks: usize, workers: usize, check: bool, mode: Mode) !void {
+pub fn hybrid(comptime purpose: sim.Purpose, worlds: anytype, ticks: usize, workers: usize, check: bool, mode: Mode) !void {
     std.debug.assert(worlds.len >= slots and worlds.len <= max_worlds and workers > 0 and workers <= max_worlds);
     std.debug.assert(purpose == .sweep or mode == .forces);
     const paired = mode == .flight and ticks >= 2;
@@ -438,11 +447,13 @@ pub fn hybrid(comptime purpose: sim.Purpose, worlds: []World, ticks: usize, work
     if (paired and ticks % 2 == 1) try runPool(purpose, worlds, 1, workers, check, mode, false);
 }
 
-fn runPool(comptime purpose: sim.Purpose, worlds: []World, steps: usize, workers: usize, check: bool, mode: Mode, paired: bool) !void {
+fn runPool(comptime purpose: sim.Purpose, worlds: anytype, steps: usize, workers: usize, check: bool, mode: Mode, paired: bool) !void {
     const width = (worlds.len + slots - 1) / slots;
+    const Model = @TypeOf(worlds[0]);
+    const Pool = PoolFor(Model);
     var pool = Pool{ .width = width, .tasks = steps * slots * width, .paired = paired, .check = check };
     for (&pool.groups, 0..) |*slot, j| {
-        slot.* = Slot.init(worlds[j..], @intCast(j), mode, check);
+        slot.* = SlotFor(Model).init(worlds[j..], @intCast(j), mode, check);
         if (paired) for (0..slot.output.len) |i| slot.prepare(i);
     }
     var threads: [max_worlds]std.Thread = undefined;
@@ -470,7 +481,7 @@ fn cpu(worlds: []World, ticks: usize) !void {
     }
 }
 
-fn compare(reference: []const World, candidate: []const World) !void {
+fn compare(reference: anytype, candidate: []const @TypeOf(reference[0])) !void {
     for (reference, candidate) |*a, *b| {
         inline for (.{ "elapsed", "random", "stats", "delivered", "dropped", "queued", "requested", "until_next" }) |key| {
             if (!std.meta.eql(@field(a, key), @field(b, key))) return error.AccountingMismatch;
@@ -516,7 +527,7 @@ pub fn main(init: std.process.Init) !void {
     const reference = try alloc.alloc(World, n);
     const candidate = try alloc.alloc(World, n);
     defer batchDeinit();
-    try initMetal(n, .forces);
+    try initMetal(World, n, .forces);
     start[0] = World.start();
     start[0].rate = @floatFromInt(rate);
     for (start, 0..) |*s, i| {
@@ -551,31 +562,46 @@ pub fn main(init: std.process.Init) !void {
 }
 
 test "Metal sweep switches preserve uneven worlds across both CPU boundaries" {
+    try compareSwitches(sim.Metro);
+}
+
+test "Metal sweep switches preserve Lisbon across weather, uneven slots and an odd flight tail" {
+    try compareSwitches(sim.Lisbon);
+}
+
+fn compareSwitches(comptime Model: type) !void {
     const alloc = std.testing.allocator;
-    const actual = try alloc.alloc(World, 7);
+    const actual = try alloc.alloc(Model, 7);
     defer alloc.free(actual);
-    const expected = try alloc.alloc(World, actual.len);
+    const expected = try alloc.alloc(Model, actual.len);
     defer alloc.free(expected);
-    actual[0] = World.start();
+    actual[0] = Model.start();
     for (actual, 0..) |*s, i| {
         if (i != 0) s.* = actual[0];
         s.random = std.Random.DefaultPrng.init(42 + i);
         s.policy = sim.policies[i % sim.policies.len];
         s.weather = @fromBackingInt(@intCast(i % 3));
-        s.rate = if (i == 0) 0 else 6000;
+        s.rate = switch (i) {
+            0 => 0,
+            1 => 60,
+            else => 6000,
+        };
     }
     for (actual) |*s| for (0..96) |_| s.stepSweep(0.25, false);
-    const start = try alloc.dupe(World, actual);
+    try std.testing.expectEqual(0, actual[0].active());
+    try std.testing.expect(actual[1].active() > 0 and actual[1].active() < 100);
+    try std.testing.expect(actual[2].active() > 1000);
+    const start = try alloc.dupe(Model, actual);
     defer alloc.free(start);
     @memcpy(expected, actual);
-    for (expected) |*s| for (96..256) |_| s.stepSweep(0.25, false);
+    for (expected) |*s| for (96..257) |_| s.stepSweep(0.25, false);
     defer batchDeinit();
     for ([_]Mode{ .forces, .flight }) |mode| {
         @memcpy(actual, start);
-        try initMetal(actual.len, mode);
+        try initMetal(Model, actual.len, mode);
         try hybrid(.sweep, actual, 32, 3, true, mode);
         for (actual) |*s| for (0..16) |_| s.stepSweep(0.25, false);
-        try hybrid(.sweep, actual, 112, 3, false, mode);
+        try hybrid(.sweep, actual, 113, 3, false, mode);
         try compare(expected, actual);
     }
 }
@@ -592,7 +618,7 @@ test "Metal sweep switches the last active ID from a zero-length waypoint to an 
     drone.route.waypoints[0] = drone.pos;
 
     defer batchDeinit();
-    try initMetal(worlds.len, .flight);
+    try initMetal(World, worlds.len, .flight);
     // Advance, land at the same point, then verify no stale flags on the idle tick.
     try hybrid(.sweep, worlds, 3, 2, true, .flight);
     try std.testing.expectEqual(1, drone.route.index);
@@ -623,7 +649,7 @@ test "Metal sweep switches the last waiting drone onto a pad across idle gaps" {
     dock.count = 1;
 
     defer batchDeinit();
-    try initMetal(worlds.len, .flight);
+    try initMetal(World, worlds.len, .flight);
     try hybrid(.sweep, worlds, 2, 2, false, .flight);
     try std.testing.expectEqual(.idle, last.state);
     try std.testing.expectEqual(1, last.battery);
@@ -659,7 +685,7 @@ test "Metal sweep switches retain equal-distance turns at the wrapped bucket and
     reference.buildFor(&worlds[0].drones, null);
     try std.testing.expectEqual(@Vector(2, f32){ 24, 5 }, reference.forces[0].nearest);
     try std.testing.expect(reference.forces[0].predicted < 0);
-    try initMetal(worlds.len, .flight);
+    try initMetal(World, worlds.len, .flight);
     defer batchDeinit();
     try hybrid(.sweep, worlds, 8, 2, true, .flight);
     try std.testing.expectEqual(1, worlds[0].drones[2].route.index);
@@ -688,7 +714,7 @@ test "Metal sweep switches paired commands across full landing lists, wind equal
     const expected = try alloc.dupe(World, worlds);
     defer alloc.free(expected);
     for (expected) |*s| for (0..5) |_| s.stepSweep(0.25, false);
-    try initMetal(worlds.len, .flight);
+    try initMetal(World, worlds.len, .flight);
     defer batchDeinit();
     try hybrid(.sweep, worlds, 5, 3, true, .flight);
     try compare(expected, worlds);
