@@ -158,11 +158,12 @@ export fn WindowShouldClose() bool {
             key = r.KEY_FIVE; // Zoom to Tower Bridge with the depot list still active.
             move(850, 252);
         },
-        5 => key = r.KEY_H,
+        5, 6 => key = r.KEY_TAB, // Resize the map while Tower Bridge is selected.
+        7 => key = r.KEY_H,
         8 => if (!saved) {
             switch (kind) {
                 .thesis => move(508, 144), // City University
-                .metro => move(425, 345), // Preview a different page of the London list.
+                .metro => move(423, 379), // Preview a different page of the London list.
                 .lisbon, .stress => move(850, 252),
             }
         },
@@ -209,7 +210,7 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     const scale: i32 = if (frame < 10) 2 else 1;
     try expect(target.id != 0 and texture.id != 0);
     try std.testing.expectEqual(if (left) @as(i32, 280) else 0, layout.map_x);
-    try expect(layout.map_width == GetScreenWidth() - 280);
+    try expect(layout.map_width == GetScreenWidth() - @as(i32, if (frame == 5) 0 else 280));
     try expect(texture.width == layout.map_width * scale);
     try expect(texture.height == layout.mapHeight() * scale);
     try expect(simulated == (saved or (frame != 14 and frame != 19)));
@@ -228,8 +229,14 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
         camera = view;
     }
     try std.testing.expectEqualDeep(baseline, totals);
-    if (!saved and kind == .metro and frame == 4) {
-        try expect(view.zoom > camera.zoom and depot == 3);
+    if (!saved and kind == .metro and frame >= 4 and frame <= 6) {
+        if (frame == 4) {
+            try expect(view.zoom > camera.zoom and depot == 3);
+            camera = view;
+        } else try std.testing.expectEqualDeep(camera, view);
+    } else if (kind == .metro or lisbon) {
+        const home = Orbit.metroHome(@floatFromInt(layout.map_width), @floatFromInt(layout.mapHeight()), if (saved and frame >= 1) 117 else 75);
+        try std.testing.expectEqualDeep(home, view);
     } else try std.testing.expectEqualDeep(camera, view);
     if (saved and frame >= 8) try expect(heat);
     if (frame != 8 and frame != 10) return;
