@@ -26,6 +26,18 @@ zig build bench -Doptimize=ReleaseFast
 zig build sharing -Doptimize=ReleaseFast > sharing.csv
 ```
 
+## Run paired Metro experiments
+
+Compare all six dispatch policies on the same orders. This example runs 432 simulations of 6,000 drones each.
+
+```sh
+zig build sweep -Doptimize=ReleaseFast -- 10 12 600,3000,6000 calm,storm > study.csv
+```
+
+Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional final argument limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
+
+Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. The CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
+
 ## Record a day and replay it later
 
 Run the simulation without opening a window, then load the saved run in the viewer. Only playback needs raylib.
