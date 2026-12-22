@@ -39,7 +39,7 @@ pub const Orbit = struct {
         const remainder = self.pending_zoom * @exp(-24 * dt);
         const next = if (@abs(remainder) < 0.005) 0 else remainder;
         self.scroll(self.pending_zoom - next, self.focus[0], self.focus[1], base);
-        self.pending_zoom = if (self.zoom == 0.23 or self.zoom == 18) 0 else next;
+        self.pending_zoom = if ((self.zoom == 0.23 and next < 0) or (self.zoom == 18 and next > 0)) 0 else next;
     }
     pub fn scroll(self: *Orbit, wheel: f32, dx: f32, dy: f32, base: f32) void {
         const anchor = self.ground(dx, dy, base / self.zoom);
@@ -105,5 +105,17 @@ test "a wheel notch settles at the same cursor anchor across frame rates" {
         try std.testing.expectEqual(0, o.pending_zoom);
         try std.testing.expectApproxEqAbs(direct.zoom, o.zoom, 0.00001);
         inline for (0..3) |i| try std.testing.expectApproxEqAbs(direct.pivot[i], o.pivot[i], 0.0001);
+    }
+}
+
+test "a wake frame with zero elapsed time keeps scroll away from either limit" {
+    for ([_]f32{ 0.23, 18 }, [_]f32{ 1, -1 }) |limit, wheel| {
+        var o = Orbit{ .zoom = limit };
+        o.zoomAt(-wheel, 0, 0, 0.06, 0);
+        try std.testing.expectEqual(0, o.pending_zoom);
+        o.zoomAt(wheel, 0, 0, 0.06, 0);
+        try std.testing.expectEqual(wheel, o.pending_zoom);
+        o.zoomAt(0, 0, 0, 0.06, 1.0 / 60.0);
+        try std.testing.expect((o.zoom - limit) * wheel > 0);
     }
 }
