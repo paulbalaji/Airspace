@@ -42,7 +42,8 @@ const min_active = 200;
 const takeoff = 3 * window;
 const ticks_per_second = @import("timeline.zig").ticks_per_second;
 const minute = 60 * ticks_per_second;
-const probe = 4 * window + 1;
+const checked_ticks = 2;
+const probe = 4 * window + checked_ticks;
 comptime {
     if (probe + takeoff > minute) @compileError("Probe would cross a warmup boundary");
 }
@@ -96,7 +97,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             }
             // Check forces and motion before timing. A failed probe or command
             // aborts this invocation before any rows reach stdout.
-            try batch.hybrid(.sweep, worlds, 1, @max(1, cpus -| 2), true, .flight);
+            try batch.hybrid(.sweep, worlds, checked_ticks, @max(1, cpus -| 2), true, .flight);
             // CPU samples bracket the hybrid sample as traffic grows.
             const start = batch.now();
             try cpu(io, worlds, window, cpus);
@@ -105,7 +106,7 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             const end = batch.now();
             try cpu(io, worlds, window, cpus);
             const last = batch.now();
-            used += 3 * window + 1;
+            used += 3 * window + checked_ticks;
             const cpu_us = ((mid - start) + (last - end)) / 2;
             const gpu_us = end - mid;
             // Commit once per batch, keeping marginal results on the CPU.

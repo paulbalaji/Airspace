@@ -6,6 +6,12 @@
 
 // The submitting thread owns the queue. Workers only touch released slots.
 enum { slots = 4, forceBuffers = 2, flightBuffers = 5 };
+// Both ticks share the grid and resident agents. Forces, updates and
+// samples have distinct rows so both ticks can be verified after completion.
+static bool pairedBuffer(unsigned index) {
+    return index == 1 || index == 3 || index == 4;
+}
+
 static id<MTLCommandQueue> queue;
 static id<MTLSharedEvent> event;
 static id<MTLComputePipelineState> clear, count, scan, scatter, pairs;
@@ -97,14 +103,14 @@ bool batchInit(const char *source, const size_t *sizes, const void *map, size_t 
             for (unsigned j = 0; j < n; ++j) {
                 // With resident movement the GPU alone builds and reads the force input.
                 MTLResourceOptions storage = map && j == 0 ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
-                buffers[i][j] = [device newBufferWithLength:sizes[j] options:storage];
+                buffers[i][j] = [device newBufferWithLength:sizes[j] * (map && pairedBuffer(j) ? 2 : 1) options:storage];
                 if (!buffers[i][j]) {
                     batchDeinit();
                     return false;
                 }
             }
             // The shader never writes the host metadata tail of a force row.
-            memset(buffers[i][1].contents, 0, sizes[1]);
+            memset(buffers[i][1].contents, 0, buffers[i][1].length);
         }
         return true;
     }
@@ -114,15 +120,21 @@ void *batchBuffer(unsigned slot, unsigned index) {
     return slot < slots && index < flightBuffers ? buffers[slot][index].contents : NULL;
 }
 
+void *batchSecondBuffer(unsigned slot, unsigned index) {
+    if (!geometry || slot >= slots || !pairedBuffer(index)) return NULL;
+    id<MTLBuffer> b = buffers[slot][index];
+    return (char *)b.contents + b.length / 2;
+}
+
 static void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> p,
                      unsigned width, unsigned worlds, unsigned threads) {
     [encoder setComputePipelineState:p];
     [encoder dispatchThreads:MTLSizeMake(width, worlds, 1) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
 }
 
-bool batchSubmit(unsigned slot, unsigned width, unsigned worlds, bool verify) {
+bool batchSubmit(unsigned slot, unsigned width, unsigned worlds, unsigned second, bool verify) {
     @autoreleasepool {
-        if (slot >= slots || !width || width > 6000 || !worlds || worlds > 16 || !retire(slot)) return false;
+        if (slot >= slots || !width || width > 6000 || second > 6000 || (second && !geometry) || !worlds || worlds > 16 || !retire(slot)) return false;
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [cmd computeCommandEncoder];
         if (!encoder) return false;
@@ -132,11 +144,19 @@ bool batchSubmit(unsigned slot, unsigned width, unsigned worlds, bool verify) {
             [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
             [encoder setBytes:&verify length:sizeof(verify) atIndex:6];
         }
-        dispatch(encoder, clear, 4096, worlds, 128);
-        dispatch(encoder, count, width, worlds, 128);
-        dispatch(encoder, scan, 256, worlds, 256);
-        dispatch(encoder, scatter, width, worlds, 128);
-        dispatch(encoder, pairs, width * 2, worlds, 128);
+        for (unsigned pass = 0; pass < (second ? 2 : 1); ++pass) {
+            if (pass) {
+                for (unsigned j = 1; j < n; ++j) {
+                    if (pairedBuffer(j)) [encoder setBufferOffset:buffers[slot][j].length / 2 atIndex:j];
+                }
+                width = second;
+            }
+            dispatch(encoder, clear, 4096, worlds, 128);
+            dispatch(encoder, count, width, worlds, 128);
+            dispatch(encoder, scan, 256, worlds, 256);
+            dispatch(encoder, scatter, width, worlds, 128);
+            dispatch(encoder, pairs, width * 2, worlds, 128);
+        }
         [encoder endEncoding];
         commands[slot] = cmd;
         markers[slot] = ++sequence;

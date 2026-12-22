@@ -482,14 +482,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             self.stepInner(0.25, false, .sweep, .{}, .{ .results = results, .next = next });
         }
 
-        const StepOptions = struct {
-            repel: bool = true,
-            destinations: ?*const [stops]usize = null,
-            prefix: ?*usize = null,
-        };
-
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: Purpose, options: StepOptions, batch: anytype) void {
-            if (dt <= 0) return;
+        fn beginTick(self: *Self, dt: f32, options: StepOptions) void {
             self.elapsed += dt;
             if (self.rate > 0) {
                 // Periodic thesis demand, Poisson arrivals for the stress scenario.
@@ -512,6 +505,85 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                     self.until_next += if (thesis) 1 else -@log(1 - rng.float(f32));
                 }
             }
+        }
+
+        fn dispatchIdle(self: *Self, drone: *Drone) void {
+            const queue = &self.queues[drone.depot];
+            const origin = self.depots[drone.depot];
+            const policy: Policy = if (self.policy == .split) (if (drone.split_sjf) .sjf else .llv) else self.policy;
+            drone.order = queue.remove(policy, self.elapsed, false);
+            self.queued -= 1;
+            drone.target = drone.order.destination;
+            drone.state = .outbound;
+            drone.pulse_start = -2;
+            drone.dispatched = self.elapsed;
+            drone.payload = drone.order.payload;
+            drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, false) else plan(origin, drone.target);
+        }
+
+        fn beginReturn(self: *const Self, drone: *Drone) void {
+            drone.state = .returning;
+            drone.target = self.depots[drone.depot];
+            drone.payload = 0;
+            drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, true) else plan(drone.pos, drone.target);
+        }
+
+        pub const Launches = std.StaticBitSet(n);
+
+        // Prepare N's dispatches once. Work assigned to an idle aircraft during
+        // N can first move at N+1. Keep it idle in the N force snapshot.
+        pub fn prepareMotion(self: *Self, next: anytype, launches: *Launches) void {
+            const previous = self.elapsed;
+            defer self.elapsed = previous;
+            self.beginTick(0.25, .{});
+            launches.* = .empty;
+            for (&self.drones, 0..) |*d, i| switch (d.state) {
+                .idle => {
+                    if (self.queued == 0 or self.queues[d.depot].len == 0) continue;
+                    self.dispatchIdle(d);
+                    next.add(i, d, true);
+                    launches.set(i);
+                    d.state = .idle;
+                },
+                .outbound, .returning => {
+                    // Steering is only attempted when travel < distance.
+                    // Arrival outcomes for this tick depend solely on the
+                    // current waypoint, position and weather.
+                    const dest = d.route.next(d.target);
+                    const dx = dest.x - d.pos.x;
+                    const dz = dest.z - d.pos.z;
+                    // Pad the maximum step so borderline arrivals use the exact test.
+                    const bound = (speed + @abs(self.weather.wind())) * 0.25 + 1;
+                    if (dx * dx + dz * dz > bound * bound) continue;
+                    const distance = d.pos.distance(dest);
+                    const travel = @min(distance, self.weather.groundSpeed(d.pos, dest, distance) * 0.25);
+                    if (travel < distance) continue;
+                    var copy = d.*;
+                    if (!copy.route.advance()) {
+                        if (copy.state == .outbound) {
+                            self.beginReturn(&copy);
+                        } else copy.state = .waiting;
+                    }
+                    next.add(i, &copy, false);
+                },
+                else => {},
+            };
+        }
+
+        pub fn finishMotion(self: *Self, results: anytype, next: anytype, launches: *const Launches) void {
+            self.stepInner(0.25, false, .sweep, .{}, .{ .results = results, .next = next, .launched = launches });
+        }
+
+        const StepOptions = struct {
+            repel: bool = true,
+            destinations: ?*const [stops]usize = null,
+            prefix: ?*usize = null,
+        };
+
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, comptime purpose: Purpose, options: StepOptions, batch: anytype) void {
+            if (dt <= 0) return;
+            const staged = @TypeOf(batch) != @TypeOf(null) and @hasField(@TypeOf(batch), "launched");
+            if (staged) self.elapsed += dt else self.beginTick(dt, options);
 
             var launch: [hubs]bool = @splat(!thesis);
             if (thesis and self.elapsed >= self.next_launch) {
@@ -534,29 +606,25 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             for (&self.drones, 0..) |*drone, i| {
                 const dock = &self.docks[drone.depot];
                 const stats = &self.stats[drone.depot];
-                const origin = self.depots[drone.depot];
                 const before = drone.state;
                 switch (before) {
                     .idle => {
-                        const queue = &self.queues[drone.depot];
-                        if (queue.len == 0) {
-                            if (i >= limit and self.queued == 0) break;
-                            continue;
+                        if (staged) {
+                            if (!batch.launched.isSet(i)) continue;
+                            drone.state = .outbound;
+                        } else {
+                            const queue = &self.queues[drone.depot];
+                            if (queue.len == 0) {
+                                if (i >= limit and self.queued == 0) break;
+                                continue;
+                            }
+                            if (thesis) {
+                                if (!launch[drone.depot]) continue;
+                                launch[drone.depot] = false;
+                            }
+                            self.dispatchIdle(drone);
+                            if (options.prefix) |end| end.* = @max(limit, i + 1);
                         }
-                        if (thesis) {
-                            if (!launch[drone.depot]) continue;
-                            launch[drone.depot] = false;
-                        }
-                        const policy: Policy = if (self.policy == .split) (if (drone.split_sjf) .sjf else .llv) else self.policy;
-                        drone.order = queue.remove(policy, self.elapsed, false);
-                        self.queued -= 1;
-                        drone.target = drone.order.destination;
-                        drone.state = .outbound;
-                        if (options.prefix) |end| end.* = @max(limit, i + 1);
-                        drone.pulse_start = -2;
-                        drone.dispatched = self.elapsed;
-                        drone.payload = drone.order.payload;
-                        drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, false) else plan(origin, drone.target);
                     },
                     .charging => {
                         drone.battery = @min(1, drone.battery + dt / charge_seconds);
@@ -584,10 +652,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                                 stats.revenue += value;
                                 self.delivered += 1;
                                 if (drone.order.transferred) self.transferred_deliveries += 1;
-                                drone.state = .returning;
-                                drone.target = origin;
-                                drone.payload = 0;
-                                drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, true) else plan(drone.pos, origin);
+                                self.beginReturn(drone);
                             } else {
                                 drone.altitude = 0;
                                 if (thesis) {
