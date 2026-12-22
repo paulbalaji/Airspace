@@ -1,6 +1,6 @@
 # Historical London runs
 
-Run `python3 scripts/history.py` to rebuild `src/data/history.bin` from the [16 June small-network logs](https://github.com/paulbalaji/drone-sim/tree/e608eaa1dcac5aff96a5676bc04547bfdb15f5bf/codebase/analysis). The viewer reads the embedded results offline. These three historical runs used two controllers and different request streams. Their totals describe those runs. The Zig baseline uses two campus hubs, and the stress scenario uses five hubs.
+Run `python3 scripts/history.py` to rebuild `src/data/history.bin` from the [16 June small-network logs](https://github.com/paulbalaji/drone-sim/tree/e608eaa1dcac5aff96a5676bc04547bfdb15f5bf/codebase/analysis). The viewer embeds the results under [Original logs](history.png). The three runs used different request streams.
 
 The [small snapshot](https://github.com/paulbalaji/drone-sim/blob/e608eaa1dcac5aff96a5676bc04547bfdb15f5bf/codebase/snapshots/london_small.snapshot) places C2 at Unity (−161.865, 0.5, 1413.640) and C3 at (−110, 0.5, −1784). Its order generator shares C2’s horizontal coordinates. The [dissertation](https://github.com/paulbalaji/drone-sim/blob/e608eaa1dcac5aff96a5676bc04547bfdb15f5bf/dissertation/report.tex#L1318-L1327) locates that generator under City University, identifying C2 as City University and C3 as South Bank. The logs themselves include IDs only.
 

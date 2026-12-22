@@ -6,7 +6,7 @@ The baseline follows the [small London scene](https://github.com/paulbalaji/dron
 
 - City University (C2) and London South Bank University (C3) have 15 aircraft and 40 queue slots each. Each controller can dispatch one order every ten seconds. Aircraft fly at 10 m/s. The simulation advances in 250 ms steps.
 - Seed 42 drives a uniform destination generator over 4.8 by 3.8 km. It excludes five original polygons, assigns the nearest controller farther than 250 m and generates a request every 11 seconds. The CLI also tests three times that demand.
-- Six package classes, weight bands, four priority tiers and two time-value functions set the fee. Each priority step multiplies it by 1.5. The halvening pays half after 30 minutes. Stepwise orders lose a tenth every six minutes. Both expire after one hour.
+- Six package classes, weight bands, four priority tiers and two time-value functions set the fee. Each priority step multiplies it by 1.5. One function halves the fee after 30 minutes. The other reduces it by a tenth every six minutes. Both expire after one hour.
 - Profit subtracts electricity consumed so far from collected fees, including energy for flights in progress. The baseline uses 8,355.1 W and GBP 0.055/kWh. An eviction loses estimated remaining revenue less estimated round-trip electricity. A negative value means the trip would have cost more than the remaining fee.
 - Wait runs from arrival to dispatch. Delivery runs from arrival to drop-off. The difference measures time out for delivery. Zig averages all three over completed orders. Historical wait uses launches. Charts display zero for undefined means and the CSV leaves those cells blank.
 
@@ -33,11 +33,21 @@ LLV uses each delayed order's own fee and value function for both terms. The [Un
 
 Rate adapts the [rate-greedy rule for jobs with decaying value](https://arxiv.org/abs/1606.04136). [Highest response ratio next](https://research.dahahm.de/assets/opsys-ws23-08.pdf#page=69) tests whether ageing helps longer trips. Both scan the queue once. LLV considers pairs. These are heuristics for this workload.
 
-The [overflow experiment](../README.md#can-south-bank-help-city-university) only moves an order at eviction. A next comparison could use [cross-controller assignment](https://arxiv.org/abs/2106.04493) before either queue fills. Earliest deadline alone ties FCFS here because every fee expires after one hour. Before selecting a policy, compare multiple seeds and check rejection by distance and priority.
+## Overflow sharing
+
+In Small London, enable **Share overflow** and press **R** to restart. Shared flights appear in mint. The **Simulate** chart has its own switch. Both default to off.
+
+A campus can accept an order the other would drop if it has an idle drone, an empty queue and a destination over 250 m away. Predicted revenue must cover round-trip electricity. Transfers retain their age and can only move once. This assumes either campus stocks the package.
+
+[Five paired runs](sharing.csv) per policy used seeds 42 to 46, 359 minutes and 1,959 requests each at normal demand. Split delivered the most with sharing, averaging 1,845.2 deliveries against 1,781.2 locally. Rate earned the most, but sharing added just £2.64 per run while mean delivery time rose by 46 seconds. At triple demand neither hub could help and all 30 pairs matched.
 
 ## Fleet stress scenario
 
 Destinations come from the [OpenStreetMap sample](../src/data/README.md). Five hubs share the fleet evenly. Poisson arrivals go to the closest hub by route length around a rectangular Westminster restriction. Drones cruise at 16 m/s in still air. Breeze and storm add 3 or 7 m/s of eastbound wind projected onto the route. Power increases by 5% or 25% respectively and by 15% per kg carried. A full charge represents 16 km of still-air unloaded range. Charging is linear over 360 seconds and pads serve arrivals FIFO. Each hub gets one pad per 30 fleet aircraft, rounded up.
+
+## Metro
+
+Each of the [ten cities](../README.md#metro-cities) uses 1,024 equally likely destinations, 20 depots, 6,000 aircraft, 1,000 pads and the same GBP costs. London routes around [closures](restrictions.md). Elsewhere flights are direct. In Cape Town and Barcelona, some storm routes [exhaust the battery](https://github.com/paulbalaji/airspace/issues/205) before return. The simulation still moves those aircraft, so delivery totals can include infeasible flights.
 
 ## Reactive avoidance
 
@@ -47,6 +57,6 @@ The Zig version computes the lateral component analytically in the horizontal pl
 
 A second term predicts the closest approach over up to 32 m of flight along the current legs at equal speed. A predicted miss below 20 m prompts a turn away from the strongest conflict. Both aircraft keep right on an exact collision course. The predictor ignores wind differences and vertical spacing. The actual movement includes wind. On Metro, each accepted course change must preserve the minimum progress used to [anticipate closures](restrictions.md#metro-exercises).
 
-Cyan rings mark accepted corrections that move at least 10% of a nominal step sideways, or a layer change during a flight leg. The pulse repeats after 1.5 simulated seconds if corrections continue. The [separation audit](../README.md#check-flight-separation-on-apple-silicon) independently checks for breaches.
+Cyan rings mark accepted corrections that move at least 10% of a nominal step sideways, or a layer change during a flight leg. The pulse repeats after 1.5 simulated seconds if corrections continue. The [separation audit](throughput.md#check-flight-separation) independently checks for breaches.
 
-In all three scenarios a spatial hash reserves layers in aircraft ID order at each tick. Outbound layers start at 60 m, returning layers at 63 m, each spaced by 6 m. Aircraft within 8 m horizontally must be at least 3 m apart vertically at that instant. Changes are instantaneous. There is no ceiling or continuous collision guarantee between ticks.
+In full simulations a spatial hash reserves layers in aircraft ID order at each tick. Outbound layers start at 60 m, returning layers at 63 m, each spaced by 6 m. Aircraft within 8 m horizontally must be at least 3 m apart vertically at that instant. Changes are instantaneous. There is no ceiling or continuous collision guarantee between ticks.
