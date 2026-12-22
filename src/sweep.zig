@@ -27,9 +27,9 @@ fn pending(s: *const sim.Metro) usize {
 
 fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
     if (single) {
-        for (0..ticks) |_| s.step(0.25);
+        for (0..ticks) |_| s.stepSweep(0.25, true);
     } else {
-        for (0..ticks) |_| s.stepSerial(0.25);
+        for (0..ticks) |_| s.stepSweep(0.25, false);
     }
 }
 
@@ -242,6 +242,7 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     const deliveries = reference.delivered;
     const drops = reference.dropped;
     try std.testing.expect(start > 0 and deliveries > 0);
+    reference.stats = @splat(.{});
     for (0..120) |_| reference.step(0.25);
     var sweep = Sweep{ .initial = initial, .rows = rows[0..1], .warmup = 240, .ticks = 120 };
     sweep.worker(s, false);
@@ -251,9 +252,18 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     try std.testing.expectEqual(reference.dropped - drops, rows[0].dropped);
     try std.testing.expectEqual(reference.delivered - deliveries, s.delivered);
     try std.testing.expectEqualDeep(reference.random, s.random);
+    try std.testing.expectEqualDeep(reference.stats, s.stats);
+    try std.testing.expectEqual(metrics.summary(reference, null), rows[0].values);
+    var assigned: usize = 0;
     for (&s.drones, &reference.drones) |*d, *r| {
+        assigned += @intFromBool(r.altitude != 0);
+        try std.testing.expectEqual(0, d.altitude);
         try std.testing.expectEqual(r.state, d.state);
         try std.testing.expectEqual(r.pos, d.pos);
+        try std.testing.expectEqual(r.target, d.target);
+        try std.testing.expectEqual(r.route.index, d.route.index);
         try std.testing.expectEqual(r.battery, d.battery);
     }
+    try std.testing.expectEqual(reference.active(), assigned);
+    try std.testing.expect(assigned > 0);
 }
