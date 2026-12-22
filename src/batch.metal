@@ -16,10 +16,15 @@ struct Raw {
 struct Input {
     uint heads[16385];
     Track tracks[6000];
+#if !FLIGHT
     Raw raw[6000];
+#endif
     uint count, pad;
     Track unsorted[6000];
 };
+#if FLIGHT
+static_assert(sizeof(Input) == 449552, "Check flight input size in batch.zig");
+#endif
 
 // The Zig field reserves 16 bytes per world for metadata and alignment.
 constant uint forceStride = 6001;

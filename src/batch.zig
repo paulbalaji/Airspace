@@ -411,8 +411,10 @@ const Pool = struct {
 pub fn initMetal(n: usize, mode: Mode) !void {
     const geometry = @import("metal_geometry.zig");
     const width = (n + slots - 1) / slots;
+    // Resident flight reads agents directly and omits the CPU packing area.
+    const input_bytes: usize = if (mode == .flight) @sizeOf(Input) - @sizeOf(@FieldType(Input, "raw")) else @sizeOf(Input);
     const sizes = [_]usize{
-        @sizeOf(Input) * width,
+        input_bytes * width,
         @sizeOf(Output) * width,
         @sizeOf([capacity]Agent) * width,
         @sizeOf(Batch) * width,
