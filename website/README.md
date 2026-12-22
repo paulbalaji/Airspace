@@ -19,4 +19,4 @@ npx --yes cf@1.1.0 deploy public
 curl -fsSI https://airspace.pbio.xyz/
 ```
 
-On the live site, scrub the video, switch cities, select a chart metric with the keyboard, inspect a policy, pause the clock and check the installation link. To roll back, redeploy the previous verified revision of this folder. Keep the `airspace` project separate from the main pbio.xyz Worker.
+On the live site, pause the clip in Chromium and drag to 5 seconds. Check that the frame changes and the clock stays at 0:05. The static host serves the whole clip even for byte range requests, so the player loads it into memory for seeking. Then switch cities, select a chart metric with the keyboard, inspect a policy, pause the clock and check the installation link. To roll back, redeploy the previous verified revision of this folder. Keep the `airspace` project separate from the main pbio.xyz Worker.

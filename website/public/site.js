@@ -55,12 +55,10 @@ function finishSeek() {
 window.addEventListener('pointerup', finishSeek)
 window.addEventListener('pointercancel', finishSeek)
 
-document.querySelector('.transport').hidden = false
 toggle.addEventListener('click', () => video.paused ? play() : video.pause())
 video.addEventListener('play', updatePlayback)
 video.addEventListener('pause', updatePlayback)
 video.addEventListener('durationchange', loadDuration)
-loadDuration()
 if (video.requestVideoFrameCallback) {
   video.requestVideoFrameCallback(function frame() {
     updatePosition()
@@ -75,7 +73,21 @@ motion.addEventListener('change', () => {
     video.pause()
   }
 })
-if (!motion.matches) play()
+async function prepareVideo() {
+  // The static host ignores Range. Chromium can seek within a local copy of the 1.5 MB clip.
+  if (location.protocol !== 'file:') {
+    try {
+      const response = await fetch(video.src)
+      if (response.ok) video.src = URL.createObjectURL(await response.blob())
+    } catch {
+      // Keep the original URL for direct playback if the download fails.
+    }
+  }
+  video.preload = 'metadata'
+  document.querySelector('.transport').hidden = false
+  if (!motion.matches) play()
+}
+prepareVideo()
 
 const list = document.querySelector('#city-list')
 const cities = [...list.querySelectorAll('a')]
