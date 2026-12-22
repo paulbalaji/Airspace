@@ -65,11 +65,18 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
         var used: usize = window;
         var metal = false;
         var active: usize = 0;
-        for (worlds) |*s| active += s.active();
+        var weighted: usize = 0;
+        for (worlds) |*s| {
+            const count = s.active();
+            active += count;
+            weighted += count * count;
+        }
         if (active >= worlds.len * min_active) {
-            // While the CPU would still use the serial force path, a probe
-            // mostly measures the empty start. Give takeoff another 24 s.
-            if (active < worlds.len * @import("repulsion.zig").threshold) {
+            // Weight each world by its airborne count. Sparse neighbours
+            // should not delay a busy world. At the midpoint of the next
+            // window, steady launches would bring the fleet to 1.5x its
+            // current size. Delay only if that still looks like a small fleet.
+            if (3 * weighted < 2 * active * @import("repulsion.zig").threshold) {
                 try cpu(io, worlds, takeoff, cpus);
                 used += takeoff;
             }
