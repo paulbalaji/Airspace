@@ -102,9 +102,30 @@ const Batch = extern struct {
     wind: f32,
     factor: f32,
     active: u32,
+    front: u32,
+    center: f32,
     changes: [capacity]Agent,
     ids: [capacity]u16,
     inverse: [capacity]u16,
+
+    // The paired command predicts the next tick before the CPU has applied
+    // the first. Sample the front at each tick, including the expiry edge.
+    fn setWeather(self: *Batch, s: anytype, second: bool) void {
+        var weather = s.weather;
+        var events = s.events;
+        const elapsed = s.elapsed + @as(f32, if (second) 0.5 else 0.25);
+        if (second) events.advance(&weather, s.elapsed + 0.25);
+        self.wind = weather.wind();
+        self.factor = weather.power(0);
+        self.front = 0;
+        self.center = 0;
+        if (events.front) |f| {
+            if (elapsed < f.end()) {
+                self.front = 1;
+                self.center = f.center(elapsed);
+            }
+        }
+    }
 
     fn include(self: *Batch, id: usize) void {
         self.inverse[id] = @intCast(self.active);
@@ -130,7 +151,7 @@ const Batch = extern struct {
 };
 
 comptime {
-    if (@sizeOf(Agent) != 32 or @sizeOf(Batch) != 216016 or @offsetOf(Batch, "ids") != 192016 or @sizeOf(Sample) != 24)
+    if (@sizeOf(Agent) != 32 or @sizeOf(Batch) != 216024 or @offsetOf(Batch, "ids") != 192024 or @sizeOf(Sample) != 24)
         @compileError("Check the batch.metal flight layout");
 }
 
@@ -215,8 +236,7 @@ fn SlotFor(comptime Model: type) type {
                         const s = &worlds[i * slots];
                         batch.count = 0;
                         batch.active = 0;
-                        batch.wind = s.weather.wind();
-                        batch.factor = s.weather.power(0);
+                        batch.setWeather(s, false);
                         for (&s.drones, 0..) |*d, id| {
                             if (d.state != .idle) slot.launches[i].limit = id + 1;
                             if (d.state != .outbound and d.state != .returning) continue;
@@ -244,11 +264,12 @@ fn SlotFor(comptime Model: type) type {
             const next = &flight.predicted[i];
             next.count = 0;
             next.active = current.active;
-            next.wind = current.wind;
-            next.factor = current.factor;
+            const s = &self.worlds[i * slots];
+            current.setWeather(s, false);
+            next.setWeather(s, true);
             @memcpy(next.ids[0..current.active], current.ids[0..current.active]);
             @memcpy(&next.inverse, &current.inverse);
-            self.worlds[i * slots].prepareMotion(next, &self.launches[i]);
+            s.prepareMotion(next, &self.launches[i]);
         }
 
         fn finishFirst(self: *Slot, i: usize) void {
@@ -291,7 +312,7 @@ fn SlotFor(comptime Model: type) type {
                         if (sample.flags >> 8 != stage) return error.StaleSample;
                         var a = d.*;
                         var b = d.*;
-                        const cpu_motion = Model.move(&reference, id, &a, s.weather, s.elapsed + 0.25, 0.25);
+                        const cpu_motion = Model.move(&reference, id, &a, s.weatherAt(a.pos.x, s.elapsed + 0.25), s.elapsed + 0.25, 0.25);
                         const gpu_motion = sample.apply(&b, s.elapsed + 0.25);
                         if (!std.mem.eql(u8, std.mem.asBytes(&a.pos), std.mem.asBytes(&b.pos)) or
                             @as(u32, @bitCast(a.battery)) != @as(u32, @bitCast(b.battery)) or
@@ -483,7 +504,7 @@ fn cpu(worlds: []World, ticks: usize) !void {
 
 fn compare(reference: anytype, candidate: []const @TypeOf(reference[0])) !void {
     for (reference, candidate) |*a, *b| {
-        inline for (.{ "elapsed", "random", "stats", "delivered", "dropped", "range_drops", "grounded", "queued", "requested", "until_next" }) |key| {
+        inline for (.{ "elapsed", "weather", "events", "random", "stats", "delivered", "dropped", "range_drops", "grounded", "queued", "requested", "until_next" }) |key| {
             if (!std.meta.eql(@field(a, key), @field(b, key))) return error.AccountingMismatch;
         }
         for (&a.queues, &b.queues) |*x, *y| {
@@ -591,6 +612,11 @@ fn compareSwitches(comptime Model: type) !void {
     try std.testing.expectEqual(0, actual[0].active());
     try std.testing.expect(actual[1].active() > 0 and actual[1].active() < 100);
     try std.testing.expect(actual[2].active() > 1000);
+    // Exercise both sides of the front, including an expiry on the second
+    // staged tick and a uniform squall entering its storm phase.
+    for (actual[3..6], [_]f32{ 180, 270, 479.5 }) |*s, age|
+        s.events.front = .{ .start = s.elapsed - age, .metro = true };
+    actual[6].events.toggleStorm(&actual[6].weather, actual[6].elapsed - 29.75);
     const start = try alloc.dupe(Model, actual);
     defer alloc.free(start);
     @memcpy(expected, actual);

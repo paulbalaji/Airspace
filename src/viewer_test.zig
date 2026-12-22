@@ -156,8 +156,12 @@ export fn WindowShouldClose() bool {
         },
         1 => if (saved) {
             key = r.KEY_B;
+        } else if (kind == .stress) {
+            click(224, 122);
         },
-        2 => if (!saved and kind == .newyork) {
+        2 => if (saved or kind == .stress or kind == .thesis) {
+            key = r.KEY_F;
+        } else if (kind == .newyork) {
             click(850, 95); // Close the picker without changing cities.
         },
         3 => if (saved) {
@@ -234,6 +238,7 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, re
     try expect(graphs == (frame == 11));
     const held: usize = if (saved or frame >= 17) 0 else @as(usize, @intFromBool(kind == .metro and frame >= 8)) + @as(usize, @intFromBool(frame >= 10));
     try expect(t.state.events.holds.count() == held);
+    try expect((t.state.events.front != null) == (kind == .stress and frame == 1));
     try expect((t.state.events.squall != null) == (!saved and kind == .metro and frame >= 3 and frame < 17));
     if (!saved and frame >= 17) {
         try expect(t.position() == 0 and t.frontier == 0 and t.state.requested == 0);

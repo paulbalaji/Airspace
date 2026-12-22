@@ -49,7 +49,9 @@ Destinations come from the [OpenStreetMap sample](../src/data/README.md). Five h
 
 Each of the [ten cities](../README.md#metro-cities) uses 1,024 equally likely destinations, 20 depots, 6,000 aircraft, 1,000 pads and the same GBP costs. London routes around [closures](restrictions.md). The other nine cities use direct flights.
 
-Before launching a direct flight, the depot estimates the charge needed to fly out loaded and return empty in the current wind. If that would leave less than 10% of a full battery, the depot counts the order as dropped and tries the next one. The [storm trials](https://github.com/paulbalaji/airspace/issues/205#issuecomment-7971690352) informed this simulation margin.
+A [moving front](viewer.md#disruptions) travels east at 50 m/s. This sets the speed of the exercise. The wind experienced by an aircraft is 7 m/s inside the 3 km storm core, 3 m/s in each 1.5 km shoulder and calm elsewhere. Each step samples wind at the aircraft’s position. The previous preset resumes when the front clears the map.
+
+Before launching a direct flight, the depot estimates the charge needed to fly out loaded and return empty. It accounts for the scheduled phases of a squall or the expected time inside each part of a moving front. It cannot anticipate later edits or steering around other aircraft. If that would leave less than 10% of a full battery, the depot counts the order as dropped and tries the next one. The [storm trials](https://github.com/paulbalaji/airspace/issues/205#issuecomment-7971690352) informed this simulation margin.
 
 Steering or a change of wind can still exhaust the reserve. A drone that cannot complete its next step lands in place and stays grounded for the rest of the run. An outbound landing counts as a drop. A return landing leaves the delivery intact. The sidebar and recorder report range drops and grounded aircraft separately when either occurs.
 

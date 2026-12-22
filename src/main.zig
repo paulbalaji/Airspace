@@ -539,11 +539,12 @@ fn sidebar(s: anytype, effects: *bool, layout: Panels.Layout, height: i32, list:
         label(x, 604, 13, ui.muted, "BASELINE   /   15 PER HUB");
         label(x, 628, 15, ui.white, "10 m/s    /    40 orders per queue");
     } else {
-        if (button(x, 593, inner - 106, switch (s.weather) {
+        if (button(x, 593, inner - 106, if (s.events.front != null) "Front east" else switch (s.weather) {
             .calm => "Wind   /   Calm",
             .breeze => "Breeze  3 m/s",
             .storm => "Storm  7 m/s",
         }, false)) {
+            s.events.front = null;
             s.events.squall = null;
             s.weather = switch (s.weather) {
                 .calm => .breeze,
@@ -698,9 +699,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         if (!paused) heat = .off;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
         const repulsion_x = x + @as(i32, if (Model.kind == .metro) 326 else if (map != .london) 261 else 18);
-        const storm_x = repulsion_x + 275;
+        const repulsion_width: i32 = if (Model.thesis) 268 else 177;
+        const front_x = repulsion_x + repulsion_width + 7;
+        const storm_x = front_x + 91;
+        const hover_front = !Model.thesis and !saved and !graphs and !hide_overlays and inside(front_x, 112, 84, 28);
         const hover_storm = !Model.thesis and !saved and !graphs and !hide_overlays and inside(storm_x, 112, 84, 28);
-        const hover_repulsion = !saved and !graphs and !hide_overlays and inside(repulsion_x, 112, 268, 28);
+        const hover_repulsion = !saved and !graphs and !hide_overlays and inside(repulsion_x, 112, repulsion_width, 28);
         const toggle = !saved and !graphs and (r.IsKeyPressed(r.KEY_P) or (hover_repulsion and click));
         const repulsion = (if (simulated) t.repulsion else realtime_repulsion) != toggle;
         const restart = toggle or r.IsKeyPressed(r.KEY_R);
@@ -784,7 +788,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         else
             .{};
         var view = initial;
-        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion or hover_storm, dt);
+        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion or hover_storm or hover_front, dt);
         if (!std.meta.eql(view, initial)) manual = view;
         // Use the spare real-time model for replay heatmaps. Checkpoint
         // restores share playback's decoder after the frame's seek completes.
@@ -828,12 +832,18 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         r.DrawTexturePro(layer.texture, .{ .width = @floatFromInt(layer.texture.width), .height = @floatFromInt(-layer.texture.height) }, viewport, .{}, 0, c(0xffffff));
         const editable = !saved and !picking and !dragging and panels.drag == .none and (!simulated or t.position() == target);
-        if (!Model.thesis and editable and (r.IsKeyPressed(r.KEY_S) or (hover_storm and click)))
+        if (!Model.thesis and editable and (r.IsKeyPressed(r.KEY_F) or (hover_front and click)))
+            s.events.toggleFront(&s.weather, s.elapsed, Model.metro)
+        else if (!Model.thesis and editable and (r.IsKeyPressed(r.KEY_S) or (hover_storm and click)))
             s.events.toggleStorm(&s.weather, s.elapsed);
         if (!Model.thesis and effects.* and heat == .off) {
             // Keep rain smooth at 4 Hz and readable even at 60x.
             if (!paused) weather_seconds += dt;
-            @import("weather.zig").draw(view, viewport, s.weather, weather_seconds);
+            const weather = @import("weather.zig");
+            if (s.events.front) |front|
+                weather.drawFront(view, viewport, front, s.elapsed, weather_seconds)
+            else
+                weather.draw(view, viewport, s.weather, weather_seconds);
         }
         depots.hovered = if (picking) null else Depot.atRow(layout, depots.page, Model.hubs, mouse, mouse_y);
         if (editable and (click or r.IsKeyPressed(r.KEY_X))) {
@@ -916,10 +926,15 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 label(x + 30, 118, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
             }
             if (!saved) {
-                ui.tile(repulsion_x, 112, 268, 28, if (hover_repulsion) ui.line else ui.raised);
-                label(repulsion_x + 12, 118, 14, if (repulsion) mint else gold, if (repulsion) "P   Lateral repulsion on" else "P   Lateral repulsion off");
-                label(repulsion_x + 174, 118, 14, muted, "Restarts run");
+                ui.tile(repulsion_x, 112, repulsion_width, 28, if (hover_repulsion) ui.line else ui.raised);
+                label(repulsion_x + 12, 118, 14, if (repulsion) mint else gold, if (repulsion) "P   Repulsion on" else "P   Repulsion off");
+                label(repulsion_x + 125, 118, 14, muted, if (Model.thesis) "Restarts run" else "Reset");
                 if (!Model.thesis) {
+                    ui.tile(front_x, 112, 84, 28, if (hover_front) ui.line else ui.raised);
+                    if (s.events.front) |front| {
+                        const left: u32 = @intFromFloat(@ceil(front.end() - s.elapsed));
+                        number(front_x + 11, 118, 14, gold, "F   {d}:{d:0>2}", .{ left / 60, left % 60 });
+                    } else label(front_x + 11, 118, 14, mint, "F   Front");
                     ui.tile(storm_x, 112, 84, 28, if (hover_storm) ui.line else ui.raised);
                     if (s.events.squall) |event| {
                         const left: u32 = @intFromFloat(@ceil(event.end - s.elapsed));
