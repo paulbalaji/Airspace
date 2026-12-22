@@ -1,7 +1,8 @@
 const std = @import("std");
 const replay = @import("replay.zig");
 const sim = @import("sim.zig");
-const Index = @import("heat_index.zig").Index;
+const heat = @import("heat_index.zig");
+const Index = heat.Index;
 const Io = std.Io;
 
 // 100 m cells over each city extract (src/data/README.md). Even if all
@@ -67,26 +68,71 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     var cache: ?Index = if (full) Index.open(playback, alloc) catch null else null;
     defer if (cache) |*idx| idx.deinit();
     const blocks = (end - 1) / replay.interval - start / replay.interval + 1;
+    const workers = try makeWorkers(Model, playback, alloc, blocks, if (cache) |*idx| idx else null);
+    try runWorkers(Model, workers, start, end);
+    const grid = &workers[0].grid;
+    for (workers[1..]) |*worker| merge(grid, &worker.grid);
+    return grid;
+}
+
+fn makeWorkers(comptime Model: type, playback: replay.Playback(Model), alloc: std.mem.Allocator, blocks: usize, cache: ?*const Index) ![]Worker(Model) {
     // Use the fewest workers that can cover the window in the same number
     // of rounds. For example, 16 blocks on 15 cores need only 8 decoders.
     const rounds = std.math.divCeil(usize, blocks, std.Thread.getCpuCount() catch 1) catch unreachable;
     const count = std.math.divCeil(usize, blocks, rounds) catch unreachable;
     const workers = try alloc.alloc(Worker(Model), count);
     for (workers, 0..) |*worker, i| {
-        worker.cache = if (cache) |*idx| idx else null;
+        worker.cache = cache;
         worker.playback = playback;
         if (i != 0) worker.playback.scratch = try alloc.alloc(u8, playback.scratch.len);
         worker.grid = @splat(@splat(.{}));
         worker.failure = null;
     }
+    return workers;
+}
+
+fn runWorkers(comptime Model: type, workers: []Worker(Model), start: usize, end: usize) !void {
+    const count = workers.len;
+    const source = workers[0].playback.source;
     var group: Io.Group = .init;
     for (workers[1..], 1..) |*worker, i| group.async(source.io, Worker(Model).run, .{ worker, start, end, i, count });
     workers[0].run(start, end, 0, count);
     try group.await(source.io);
     for (workers) |*worker| if (worker.failure) |err| return err;
-    const grid = &workers[0].grid;
-    for (workers[1..]) |*worker| merge(grid, &worker.grid);
-    return grid;
+}
+
+pub fn buildIndex(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator) !void {
+    if (source.version < 3) return error.UnsupportedReplay;
+    const blocks = source.end / replay.interval;
+    if (blocks == 0) return error.InvalidDuration;
+    const name = try std.fmt.allocPrint(alloc, "{s}.heatmap", .{source.path});
+    var out = try replay.createNew(source.io, source.dir, name);
+    defer out.deinit(source.io);
+    const playback = try replay.Playback(Model).init(source, alloc);
+    const workers = try makeWorkers(Model, playback, alloc, blocks, null);
+    // Validate the final checkpoint even though it starts no complete interval.
+    try playback.restoreAt(&workers[0].state, blocks * replay.interval);
+    var buffer: [65536]u8 = undefined;
+    var file = out.file.writer(source.io, &buffer);
+    var output = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Grid));
+    defer output.deinit();
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    try file.interface.writeAll(heat.magic);
+    // One complete interval per worker. Flush each batch in tick order,
+    // reusing its grids and decoder scratch instead of buffering a day.
+    var base: usize = 0;
+    while (base < blocks) : (base += workers.len) {
+        const batch = workers[0..@min(workers.len, blocks - base)];
+        try runWorkers(Model, batch, base * replay.interval, (base + batch.len) * replay.interval);
+        for (batch, base..) |*worker, i| {
+            const b = playback.blocks[i];
+            const payload = worker.playback.restoredPayload(i);
+            const seed = heat.checksum(Model.kind, i * replay.interval, b.len, b.hash, payload);
+            try heat.flushGrid(&file.interface, &worker.grid, seed, &output, &window);
+        }
+    }
+    try file.interface.flush();
+    try out.link(source.io);
 }
 
 pub fn merge(grid: *Grid, other: *const Grid) void {
@@ -286,4 +332,49 @@ test "indexed recording refuses to overwrite a sibling file" {
     try tmp.dir.writeFile(io, .{ .sub_path = "saved.heatmap", .data = "existing" });
     try std.testing.expectError(error.PathAlreadyExists, replay.recordIndexed(io, std.testing.allocator, tmp.dir, "saved", 2, &state));
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "saved", .{}));
+}
+
+test "offline indexing reproduces record-time bytes and never replaces a sidecar" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var state = sim.Thesis.start();
+    state.rate = 60;
+    try replay.recordIndexed(io, alloc, tmp.dir, "day", 7, &state);
+    const source = try replay.Source.open(io, tmp.dir, "day");
+    defer source.close();
+    const expected = try tmp.dir.readFileAlloc(io, "day.heatmap", alloc, .limited(1024 * 1024));
+    try tmp.dir.deleteFile(io, "day.heatmap");
+    try buildIndex(sim.Thesis, source, alloc);
+    try std.testing.expectError(error.PathAlreadyExists, buildIndex(sim.Thesis, source, alloc));
+    const actual = try tmp.dir.readFileAlloc(io, "day.heatmap", alloc, .limited(1024 * 1024));
+    try std.testing.expectEqualSlices(u8, expected, actual);
+}
+
+test "offline indexing rejects corrupt checkpoints including the unused last one" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var state = sim.Thesis.start();
+    try replay.record(io, alloc, tmp.dir, "day", 6, &state);
+    const source = try replay.Source.open(io, tmp.dir, "day");
+    defer source.close();
+    const playback = try replay.Playback(sim.Thesis).init(source, alloc);
+    const file = try tmp.dir.openFile(io, "day", .{ .mode = .write_only });
+    defer file.close(io);
+    for (playback.blocks) |block| {
+        var bad: [8]u8 = undefined;
+        std.mem.writeInt(u64, &bad, block.hash ^ 1, .little);
+        try file.writePositionalAll(io, &bad, block.offset - bad.len);
+        try std.testing.expectError(error.CorruptReplay, buildIndex(sim.Thesis, source, alloc));
+        try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "day.heatmap", .{}));
+        std.mem.writeInt(u64, &bad, block.hash, .little);
+        try file.writePositionalAll(io, &bad, block.offset - bad.len);
+    }
 }

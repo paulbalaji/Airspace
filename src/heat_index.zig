@@ -19,18 +19,33 @@ pub fn checksum(kind: Kind, tick: usize, len: usize, hash: u64, payload: []const
     return Hash.hash(key(kind, tick, len, hash), payload);
 }
 
+pub fn main(init: std.process.Init) !void {
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
+    const path = args.next() orelse {
+        std.debug.print("usage: zig build heatmap-index -- FILE\n", .{});
+        return error.MissingPath;
+    };
+    if (args.next() != null) return error.UnexpectedArgument;
+    const source = try replay.Source.open(init.io, .cwd(), path);
+    defer source.close();
+    switch (source.kind) {
+        inline else => |kind| try map.buildIndex(kind.model(), source, init.arena.allocator()),
+    }
+}
+
 pub const Builder = struct {
     writer: *Io.Writer,
     grid: map.Grid = @splat(@splat(.{})),
     seed: u64 = undefined,
-
-    pub fn flush(self: *Builder, output: *Io.Writer.Allocating, window: []u8) !void {
-        const bytes = std.mem.asBytes(&self.grid);
-        const payload = try replay.compress(bytes, output, window);
-        try replay.block(self.writer, bytes.len, payload, Hash.hash(self.seed, bytes));
-        self.grid = @splat(@splat(.{}));
-    }
 };
+
+pub fn flushGrid(writer: *Io.Writer, grid: *map.Grid, seed: u64, output: *Io.Writer.Allocating, window: []u8) !void {
+    const bytes = std.mem.asBytes(grid);
+    const payload = try replay.compress(bytes, output, window);
+    try replay.block(writer, bytes.len, payload, Hash.hash(seed, bytes));
+    grid.* = @splat(@splat(.{}));
+}
 
 pub const Index = struct {
     source: replay.Source,

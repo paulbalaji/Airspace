@@ -236,7 +236,15 @@ zig build record -Doptimize=fast -- metro 1440 indexed.airspace fcfs 6000 calm -
 zig build heatmap -Doptimize=fast -- indexed.airspace 0 345600 > day.csv
 ```
 
-The recorder writes a separate `indexed.airspace.heatmap` file. Keep it beside the recording or delete it to reclaim space. The viewer and exporter verify each complete two-minute interval against its starting checkpoint and replay any partial intervals tick by tick. Missing, stale or damaged summaries fall back to ordinary replay. The recording format stays the same.
+For an existing London v3 or Lisbon v4 recording, build the same index without changing the original file.
+
+```sh
+zig build heatmap-index -Doptimize=fast -- day.airspace
+```
+
+Both commands create a separate `.heatmap` file beside the recording and refuse to overwrite it. For example, `day.airspace` uses `day.airspace.heatmap`. You can delete the index to reclaim space. The viewer and exporter verify each complete two-minute interval against its starting checkpoint and replay any partial intervals tick by tick. Missing, stale or damaged summaries fall back to ordinary replay. The recording format stays the same.
+
+On a 15-core M5 Pro, building the index for an existing 24-hour London run at 6,000 orders/min took 7.76 seconds. Exporting the full day then took 20 ms instead of 6.55 seconds. [The extra pass paid off](https://github.com/paulbalaji/airspace/issues/171) after two full-day exports at 6,000 orders/min or four at 60 orders/min in both cities. Short queries save less time.
 
 The exporter splits the window at checkpoints and runs independent intervals on available CPU cores. Each worker keeps its own replay state and cell counts. Longer exports can use more memory. The viewer samples up to 32 uncached ticks per frame. A five-minute map takes 38 updates without the index and 8 or 23 with it, depending on the start tick. [See the replay benchmarks](https://github.com/paulbalaji/airspace/issues/144).
 
