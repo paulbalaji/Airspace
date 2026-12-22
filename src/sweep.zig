@@ -14,9 +14,27 @@ const Row = struct {
     requested: u32 = 0,
     dropped: u32 = 0,
     values: metrics.Sample = undefined,
+    balanced: bool = false,
+    pending_start: usize = 0,
+    pending_end: usize = 0,
 };
 
+fn pending(s: *const sim.Metro) usize {
+    var orders = s.queued;
+    for (&s.drones) |*d| orders += @intFromBool(d.state == .outbound);
+    return orders;
+}
+
+fn advance(s: *sim.Metro, ticks: usize, single: bool) void {
+    if (single) {
+        for (0..ticks) |_| s.step(0.25);
+    } else {
+        for (0..ticks) |_| s.stepSerial(0.25);
+    }
+}
+
 const Sweep = struct {
+    warmup: usize = 0,
     rows: []Row,
     ticks: usize,
     initial: *const sim.Metro,
@@ -32,11 +50,19 @@ const Sweep = struct {
             s.policy = row.policy;
             s.rate = @floatFromInt(row.rate);
             s.weather = row.weather;
-            if (single) {
-                for (0..self.ticks) |_| s.step(0.25);
-            } else {
-                for (0..self.ticks) |_| s.stepSerial(0.25);
+            if (self.warmup > 0) {
+                advance(s, self.warmup, single);
+                row.pending_start = pending(s);
+                // Reset observation counters only. Orders keep their original
+                // timestamps and all aircraft, charges and queues stay live.
+                s.stats = @splat(.{});
+                s.delivered = 0;
+                s.requested = 0;
+                s.dropped = 0;
             }
+            advance(s, self.ticks, single);
+            row.pending_end = pending(s);
+            row.balanced = row.pending_start + s.requested == row.pending_end + s.delivered + s.dropped;
             row.requested = s.requested;
             row.dropped = s.dropped;
             row.values = metrics.metrics(s, null);
@@ -48,11 +74,30 @@ const Sweep = struct {
         for (models[1..]) |*s| group.async(io, worker, .{ self, s, false });
         self.worker(&models[0], models.len == 1);
         try group.await(io);
+        for (self.rows) |r| if (!r.balanced) return error.UnaccountedRequest;
     }
 };
 
-fn jobs(alloc: std.mem.Allocator, seeds: u16, rates: []const u8, weather: []const u8) ![]Row {
-    if (seeds == 0) return error.InvalidSeeds;
+const Options = struct {
+    seed_start: u64 = 42,
+    warmup: u16 = 0,
+    policies: []const sim.Policy = sim.policies,
+};
+
+fn parsePolicies(text: []const u8, buf: *[sim.policies.len]sim.Policy) ![]const sim.Policy {
+    var parts = std.mem.splitScalar(u8, text, ',');
+    var count: usize = 0;
+    while (parts.next()) |name| {
+        const policy = std.meta.stringToEnum(sim.Policy, name) orelse return error.InvalidPolicy;
+        if (std.mem.indexOfScalar(sim.Policy, buf[0..count], policy) != null) return error.DuplicatePolicy;
+        buf[count] = policy;
+        count += 1;
+    }
+    return buf[0..count];
+}
+
+fn jobs(alloc: std.mem.Allocator, seeds: u16, rates: []const u8, weather: []const u8, options: Options) ![]Row {
+    if (seeds == 0 or options.seed_start > std.math.maxInt(u64) - @as(u64, seeds - 1)) return error.InvalidSeeds;
     var rows: std.ArrayList(Row) = .empty;
     errdefer rows.deinit(alloc);
     var seen = std.StaticBitSet(7501).initEmpty();
@@ -68,8 +113,8 @@ fn jobs(alloc: std.mem.Allocator, seeds: u16, rates: []const u8, weather: []cons
             const wind = std.meta.stringToEnum(sim.Weather, name) orelse return error.InvalidWeather;
             if (winds.contains(wind)) return error.DuplicateScenario;
             winds.insert(wind);
-            for (42..42 + @as(usize, seeds)) |seed| {
-                for (sim.policies) |policy| try rows.append(alloc, .{ .seed = seed, .rate = rate, .weather = wind, .policy = policy });
+            for (0..seeds) |offset| {
+                for (options.policies) |policy| try rows.append(alloc, .{ .seed = options.seed_start + offset, .rate = rate, .weather = wind, .policy = policy });
             }
         }
     }
@@ -80,7 +125,7 @@ pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const minutes = try std.fmt.parseInt(u16, args.next() orelse {
-        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers]\n", .{});
+        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
         return error.MissingDuration;
     }, 10);
     if (minutes == 0 or minutes > replay.max_minutes) return error.InvalidDuration;
@@ -88,36 +133,56 @@ pub fn main(init: std.process.Init) !void {
     const rates = args.next() orelse return error.MissingRate;
     const weather = args.next() orelse return error.MissingWeather;
     const cpus = std.Thread.getCpuCount() catch 1;
-    const limit = if (args.next()) |v| try std.fmt.parseInt(usize, v, 10) else cpus;
-    if (limit == 0) return error.InvalidWorkers;
-    if (args.next() != null) return error.UnexpectedArgument;
-
+    var limit = cpus;
+    var options: Options = .{};
+    var selected: [sim.policies.len]sim.Policy = undefined;
+    var arg = args.next();
+    if (arg != null and !std.mem.startsWith(u8, arg.?, "--")) {
+        limit = try std.fmt.parseInt(usize, arg.?, 10);
+        if (limit == 0) return error.InvalidWorkers;
+        arg = args.next();
+    }
+    while (arg) |flag| : (arg = args.next()) {
+        const value = args.next() orelse return error.MissingOptionValue;
+        if (std.mem.eql(u8, flag, "--seed-start")) {
+            options.seed_start = try std.fmt.parseInt(u64, value, 10);
+        } else if (std.mem.eql(u8, flag, "--warmup")) {
+            options.warmup = try std.fmt.parseInt(u16, value, 10);
+            if (options.warmup > replay.max_minutes - minutes) return error.InvalidDuration;
+        } else if (std.mem.eql(u8, flag, "--policies")) {
+            options.policies = try parsePolicies(value, &selected);
+        } else return error.UnexpectedArgument;
+    }
     const alloc = init.arena.allocator();
-    const rows = try jobs(alloc, seeds, rates, weather);
+    const rows = try jobs(alloc, seeds, rates, weather, options);
     const models = try alloc.alloc(sim.Metro, @min(rows.len, cpus, limit));
     const initial = try alloc.create(sim.Metro);
     initial.* = sim.Metro.london();
-    var sweep = Sweep{ .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
+    var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .initial = initial, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
     try sweep.run(init.io, models);
 
     var buffer: [8192]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
-    try out.writeAll("minutes,seed,orders_per_min,weather,policy,requested,dropped,queued,airborne,delivered,profit_gbp,mean_wait_s,mean_delivery_s\n");
+    try out.writeAll("minutes,seed,orders_per_min,weather,policy,requested,dropped,queued,airborne,delivered,profit_gbp,mean_wait_s,mean_delivery_s");
+    if (options.warmup > 0) try out.writeAll(",warmup_minutes,pending_start,pending_end");
+    try out.writeByte('\n');
     for (rows) |r| {
         const v = r.values;
-        try out.print("{d},{d},{d},{s},{s},{d},{d},{d},{d},{d},{d},{d},{d}\n", .{ minutes, r.seed, r.rate, @tagName(r.weather), @tagName(r.policy), r.requested, r.dropped, v[0], v[1], v[4], v[2], v[7], v[8] });
+        try out.print("{d},{d},{d},{s},{s},{d},{d},{d},{d},{d},{d},{d},{d}", .{ minutes, r.seed, r.rate, @tagName(r.weather), @tagName(r.policy), r.requested, r.dropped, v[0], v[1], v[4], v[2], v[7], v[8] });
+        if (options.warmup > 0) try out.print(",{d},{d},{d}", .{ options.warmup, r.pending_start, r.pending_end });
+        try out.writeByte('\n');
     }
     try out.flush();
 }
 
 test "reject empty or repeated experiments" {
     const alloc = std.testing.allocator;
-    try std.testing.expectError(error.InvalidSeeds, jobs(alloc, 0, "1", "calm"));
-    try std.testing.expectError(error.InvalidRate, jobs(alloc, 1, "7501", "calm"));
-    try std.testing.expectError(error.InvalidWeather, jobs(alloc, 1, "0", "fog"));
-    try std.testing.expectError(error.DuplicateScenario, jobs(alloc, 1, "1,01", "calm"));
-    try std.testing.expectError(error.DuplicateScenario, jobs(alloc, 1, "1", "storm,storm"));
+    try std.testing.expectError(error.InvalidSeeds, jobs(alloc, 0, "1", "calm", .{}));
+    try std.testing.expectError(error.InvalidRate, jobs(alloc, 1, "7501", "calm", .{}));
+    try std.testing.expectError(error.InvalidWeather, jobs(alloc, 1, "0", "fog", .{}));
+    try std.testing.expectError(error.DuplicateScenario, jobs(alloc, 1, "1,01", "calm", .{}));
+    try std.testing.expectError(error.DuplicateScenario, jobs(alloc, 1, "1", "storm,storm", .{}));
 }
 
 test "paired workers match individual runs and account for every request" {
@@ -127,7 +192,7 @@ test "paired workers match individual runs and account for every request" {
     const initial = try alloc.create(sim.Metro);
     initial.* = sim.Metro.london();
     const models = try alloc.alloc(sim.Metro, 2);
-    const rows = try jobs(alloc, 2, "6000", "breeze");
+    const rows = try jobs(alloc, 2, "6000", "breeze", .{});
     var one = Sweep{ .rows = rows, .initial = initial, .ticks = 60 };
     var two = one;
     two.rows = try alloc.dupe(Row, rows);
@@ -145,4 +210,50 @@ test "paired workers match individual runs and account for every request" {
     var outbound: usize = 0;
     for (&s.drones) |*d| outbound += @intFromBool(d.state == .outbound);
     try std.testing.expectEqual(s.requested, s.delivered + s.dropped + s.queued + outbound);
+}
+
+test "warmup preserves outstanding orders and the original flight trajectory" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var selected: [sim.policies.len]sim.Policy = undefined;
+    try std.testing.expectError(error.InvalidPolicy, parsePolicies("", &selected));
+    try std.testing.expectError(error.DuplicatePolicy, parsePolicies("rate,rate", &selected));
+    try std.testing.expectError(error.InvalidSeeds, jobs(alloc, 2, "6000", "calm", .{ .seed_start = std.math.maxInt(u64) }));
+    const rows = try jobs(alloc, 1, "6000", "storm", .{
+        .seed_start = 1000,
+        .policies = try parsePolicies("rate,fcfs", &selected),
+    });
+    try std.testing.expectEqual(sim.Policy.rate, rows[0].policy);
+    try std.testing.expectEqual(sim.Policy.fcfs, rows[1].policy);
+    try std.testing.expectEqual(2, rows.len);
+    const initial = try alloc.create(sim.Metro);
+    initial.* = sim.Metro.london();
+    const s = try alloc.create(sim.Metro);
+    const reference = try alloc.create(sim.Metro);
+    reference.* = initial.*;
+    reference.random = std.Random.DefaultPrng.init(1000);
+    reference.weather = .storm;
+    reference.rate = 6000;
+    reference.policy = .rate;
+    for (0..240) |_| reference.step(0.25);
+    const start = pending(reference);
+    const requests = reference.requested;
+    const deliveries = reference.delivered;
+    const drops = reference.dropped;
+    try std.testing.expect(start > 0 and deliveries > 0);
+    for (0..120) |_| reference.step(0.25);
+    var sweep = Sweep{ .initial = initial, .rows = rows[0..1], .warmup = 240, .ticks = 120 };
+    sweep.worker(s, false);
+    try std.testing.expectEqual(start, rows[0].pending_start);
+    try std.testing.expectEqual(pending(reference), rows[0].pending_end);
+    try std.testing.expectEqual(reference.requested - requests, rows[0].requested);
+    try std.testing.expectEqual(reference.dropped - drops, rows[0].dropped);
+    try std.testing.expectEqual(reference.delivered - deliveries, s.delivered);
+    try std.testing.expectEqualDeep(reference.random, s.random);
+    for (&s.drones, &reference.drones) |*d, *r| {
+        try std.testing.expectEqual(r.state, d.state);
+        try std.testing.expectEqual(r.pos, d.pos);
+        try std.testing.expectEqual(r.battery, d.battery);
+    }
 }
