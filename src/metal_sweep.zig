@@ -39,9 +39,11 @@ fn run(io: std.Io, worlds: []World, ticks: usize, cpus: usize, metal: bool) !voi
 const window = 32;
 const min_active = 200;
 const takeoff = 3 * window;
-const minute = 60 * @import("timeline.zig").ticks_per_second;
+const ticks_per_second = @import("timeline.zig").ticks_per_second;
+const minute = 60 * ticks_per_second;
+const probe = 4 * window + 1;
 comptime {
-    if (4 * window + takeoff + 1 > minute) @compileError("Probe would cross a warmup boundary");
+    if (probe + takeoff > minute) @compileError("Probe would cross a warmup boundary");
 }
 
 pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocator, cpus: usize) !bool {
@@ -72,14 +74,21 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             weighted += count * count;
         }
         if (active >= worlds.len * min_active) {
-            // Weight each world by its airborne count. Sparse neighbours
-            // should not delay a busy world. At the midpoint of the next
-            // window, steady launches would bring the fleet to 1.5x its
-            // current size. Delay only if that still looks like a small fleet.
-            if (3 * weighted < 2 * active * @import("repulsion.zig").threshold) {
-                try cpu(io, worlds, takeoff, cpus);
-                used += takeoff;
+            // With steady launches, the next two windows have 1.5x and
+            // 2.5x the current fleet at their midpoints. Weight by aircraft
+            // so quiet neighbours don't delay a busy world.
+            const target = 2 * active * @import("repulsion.zig").threshold;
+            if (3 * weighted < target) {
+                // Only extend takeoff if the entire probe fits before the
+                // warmup reset and leaves at least half the run to benefit.
+                const extended = probe + 2 * takeoff;
+                const fits = study.warmup == 0 or study.warmup >= extended;
+                const long = study.warmup + study.ticks >= 2 * extended;
+                const delay: usize = if (5 * weighted < target and fits and long) 2 * takeoff else takeoff;
+                try cpu(io, worlds, delay, cpus);
+                used += delay;
             }
+            const probe_seconds = used / ticks_per_second;
             if (!ready) {
                 try batch.initMetal(size);
                 ready = true;
@@ -100,8 +109,8 @@ pub fn accelerate(study: *const sweep.Sweep, io: std.Io, alloc: std.mem.Allocato
             const gpu_us = end - mid;
             // Commit once per batch, keeping marginal results on the CPU.
             metal = gpu_us < cpu_us * 0.9;
-            std.debug.print("{d} worlds, {d} airborne per world at 8 s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
-                worlds.len, active / worlds.len, window, cpu_us, gpu_us, if (metal) "Metal" else "CPU",
+            std.debug.print("{d} worlds, {d} airborne per world at 8 s, probe at {d} s, {d} ticks in {d:.0} µs CPU / {d:.0} µs hybrid, continuing on {s}\n", .{
+                worlds.len, active / worlds.len, probe_seconds, window, cpu_us, gpu_us, if (metal) "Metal" else "CPU",
             });
         }
         if (study.warmup != 0) {

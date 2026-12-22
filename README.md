@@ -40,7 +40,7 @@ Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integ
 
 Policy sweeps keep horizontal repulsion and routing but skip altitude assignments. Altitude affects separation and the avoidance rings, and neither feeds the policy metrics. Use a recording for flight replay or the separation audit to check aircraft spacing.
 
-Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. By default the CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
+Each run starts with full batteries and empty queues. When CPU workers have multiple runs to claim, they start with the highest demand. CSV rows follow the supplied demand, weather, seed and policy order. By default the CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
 
 ### Accelerate a sweep on Apple Silicon
 
@@ -53,7 +53,7 @@ zig build metal-test -Doptimize=ReleaseFast --summary all
 
 Airspace splits the rows into balanced batches of up to 64 worlds. It stays on CPU for an explicit worker limit, less than two simulated minutes including warmup, small batches or demand up to 1,500 orders/min across all scenarios.
 
-Airspace checks traffic after eight simulated seconds. Below 200 airborne drones per world on average, it stays on CPU. When launches are still building up it allows another 24 seconds before comparing devices. Busier worlds carry more weight in that decision. Eligible batches check one tick of Metal forces against Zig, then time three consecutive eight-second windows on CPU, hybrid and CPU. Every tick counts toward the run. The hybrid computes horizontal repulsion on Metal while the CPU handles dispatch, movement and charging. It continues on Metal only if the hybrid window takes over 10% less time than the CPU average. Each probe reports its decision on stderr. A failed force check or Metal command aborts before CSV output.
+Airspace checks traffic after eight simulated seconds. Below 200 airborne drones per world on average, it stays on CPU. When launches are still building up, it allows another 24 seconds before comparing devices. Slower launches get 48 seconds if the probe fits before any warmup reset and leaves at least half the run. Busier worlds carry more weight in that decision. Eligible batches check one tick of Metal forces against Zig, then time three consecutive eight-second windows on CPU, hybrid and CPU. Every tick counts toward the run. The hybrid computes horizontal repulsion on Metal while the CPU handles dispatch, movement and charging. It continues on Metal only if the hybrid window takes over 10% less time than the CPU average. Each probe reports its decision on stderr. A failed force check or Metal command aborts before CSV output.
 
 The speedup depends on workload and hardware. A batch keeps one model per world in memory and uses a CPU thread to poll Metal. Use `sweep` for lower memory use. To resume an accelerated study, run `zig build metal-sweep -Doptimize=ReleaseFast` without arguments and pass `zig-out/bin/metal-sweep` to [the recovery script](#resume-an-interrupted-sweep). Omit the worker count to allow Metal.
 
