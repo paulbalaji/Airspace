@@ -101,6 +101,8 @@ test {
     _ = @import("timeline.zig");
     _ = @import("replay.zig");
     _ = @import("sweep.zig");
+    _ = @import("branch.zig");
+    _ = @import("heatmap.zig");
     _ = @import("orbit.zig");
     _ = @import("thames.zig");
     _ = @import("restricted.zig");
