@@ -491,6 +491,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
     }
     charts.beginSession();
     var simulated = true;
+    var realtime_repulsion = true;
     var dragging = false;
     var target = t.position();
     const home: Orbit = if (Model.metro) .{ .pivot = .{ 20, 0, 0 }, .zoom = 0.35, .yaw = 0.04 } else .{};
@@ -572,20 +573,25 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         if (!paused) heat = .off;
         if (r.IsKeyPressed(r.KEY_L)) routes = !routes;
-        if (r.IsKeyPressed(r.KEY_R)) {
+        const repulsion_x = x + @as(i32, if (Model.kind == .metro) 326 else if (map == .lisbon) 261 else 18);
+        const hover_repulsion = !saved and !graphs and !hide_overlays and inside(repulsion_x, 120, 268, 28);
+        const toggle = !saved and !graphs and (r.IsKeyPressed(r.KEY_P) or (hover_repulsion and click));
+        const repulsion = (if (simulated) t.repulsion else realtime_repulsion) != toggle;
+        const restart = toggle or r.IsKeyPressed(r.KEY_R);
+        if (restart) {
             const settings = timeline.Settings.read(s);
+            charts.reset();
             if (simulated) {
-                charts.reset();
-                if (!saved) t.reset(settings);
+                if (!saved) t.resetWithRepulsion(settings, repulsion);
                 target = 0;
             } else {
                 live.* = Model.start();
                 settings.apply(live);
-                charts.reset();
+                realtime_repulsion = repulsion;
             }
             acc = 0;
         }
-        if (simulated and !graphs) {
+        if (simulated and !graphs and !restart) {
             if (click and inside(track_start - 8, track_y - 16, track_end - track_start + 16, 32)) dragging = true;
             if (dragging) {
                 const fraction = @as(f32, @floatFromInt(std.math.clamp(mouse, track_start, track_end) - track_start)) / @as(f32, @floatFromInt(track_end - track_start));
@@ -601,7 +607,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 acc = 0;
             }
         } else dragging = false;
-        if (!paused and (!simulated or target == t.position())) acc += dt * (if (simulated) speeds[speed] else 1);
+        if (!restart and !paused and (!simulated or target == t.position())) acc += dt * (if (simulated) speeds[speed] else 1);
         if (simulated) {
             if (!paused and t.position() == end and target == end) {
                 target = 0;
@@ -621,7 +627,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         } else {
             charts.record(s);
             while (acc >= 0.25) : (acc -= 0.25) {
-                s.step(0.25);
+                s.stepWithRepulsion(0.25, realtime_repulsion);
                 charts.record(s);
             }
         }
@@ -646,7 +652,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         // Keep one pixel under each horizontal HUD edge to preserve framing.
         const map_height = layout.mapHeight();
         const viewport = r.Rectangle{ .x = @floatFromInt(x), .y = 65, .width = @floatFromInt(layout.map_width), .height = @floatFromInt(map_height) };
-        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none, dt);
+        const cam = mapCamera(map, &view, viewport, dragging or panels.drag != .none or hover_repulsion, dt);
         // A saved replay never uses the real-time clock. Advance that spare
         // model without touching the playhead, chart history or file decoder.
         const ready = heat != .off and !dragging and target == t.position() and
@@ -769,7 +775,12 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
                 ui.tile(x + 18, 120, 301, 28, ui.base);
                 label(x + 30, 126, 14, if (closed) gold else muted, if (closed) "Exercise   /   2 temporary NFZs active" else if (s.elapsed < 120) "Next closure   /   02:00 to 05:00" else if (s.elapsed < 540) "Next closure   /   09:00 to 12:00" else "Exercise complete");
             }
-            label(x + avoiding_offset + 12, 92, 15, white, "Avoiding");
+            if (!saved) {
+                ui.tile(repulsion_x, 120, 268, 28, if (hover_repulsion) ui.line else ui.raised);
+                label(repulsion_x + 12, 126, 14, if (repulsion) mint else gold, if (repulsion) "P   Lateral repulsion on" else "P   Lateral repulsion off");
+                label(repulsion_x + 174, 126, 14, muted, "Restarts run");
+            }
+            label(x + avoiding_offset + 12, 92, 15, white, if (repulsion) "Avoiding" else "Altitude");
             if (s.transfers > 0) label(x + 464, 92, 15, mint, "Shared");
         }
         if (!panels.hidden) {
@@ -788,6 +799,7 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             view,
             t,
             simulated,
+            repulsion,
             graphs,
             layer.texture,
             ready and history.peak.airborne > 0,

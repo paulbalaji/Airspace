@@ -34,11 +34,30 @@ On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -
 
 The thesis report runs at **2.07×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
 
-The single 6,000-drone simulation runs at **0.44×** its original speed. Aircraft began steering away from nearby traffic at [commit 31](https://github.com/paulbalaji/airspace/pull/20). Since then, [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39) helped bring throughput to **1.74×** that first version with repulsion.
+[Commit 31](https://github.com/paulbalaji/airspace/pull/20) introduced horizontal repulsion. Throughput for 6,000 drones fell to **0.25×** the original speed. By [commit 72](https://github.com/paulbalaji/airspace/pull/118), after [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39), it reached **0.44×** the original speed, or **1.74×** the first version with repulsion.
 
 Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on one GitHub-hosted Mac (virtual M1, three CPUs, Zig 0.16.0 ReleaseFast). The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
 
 [Raw trials](docs/throughput.csv) · [Run the benchmark](scripts/bench_history.py) with `python3 scripts/bench_history.py` from a full clone.
+
+### Repulsion off and on
+
+With 6,000 drones, the same build ran at **1,147× real time with repulsion off** and **328× with it on**. Turning it off removes horizontal steering around aircraft and walls. Route planning and altitude reservations stay active. The two runs saw the same orders, but steering changed flight times, charging queues and deliveries.
+
+| Drones | Off, wall ms | On, wall ms | Off, delivered | On, delivered |
+|---:|---:|---:|---:|---:|
+| 60 | 1.130 | 2.170 | 93 | 94 |
+| 1,000 | 31.205 | 101.525 | 1,681 | 1,590 |
+| 3,000 | 120.415 | 383.515 | 4,915 | 4,397 |
+| 6,000 | 261.475 | 915.955 | 9,792 | 8,286 |
+
+[Six paired trials](docs/repulsion.csv) per fleet on a separate virtual M1 with three CPUs, Zig 0.16.0 ReleaseFast. Each pair alternates which mode runs first. The table shows median wall time and deliveries during 300 simulated seconds after 150 seconds of warmup. The five-depot London benchmark uses seed 724, FCFS, calm weather and one expected order per drone per minute.
+
+```sh
+zig build bench -Doptimize=ReleaseFast -- --repulsion both
+```
+
+Use `on` (default) or `off` for a single pass. In the viewer, press **P** or click **Lateral repulsion** to restart the active clock with the same seed and current settings. Each clock remembers its own mode. Saved replays stay read-only.
 
 ## Run paired Metro experiments
 
@@ -208,6 +227,7 @@ zig build audit -Doptimize=ReleaseFast -- auto lisbon
 | Control | Action |
 | --- | --- |
 | M | Hide or restore map overlays |
+| P | Toggle horizontal repulsion and restart the selected clock with the same seed |
 | W | Toggle weather effects in the 3,000 and 6,000 drone views |
 | B | Cycle through density, pulses, queues and flights in a saved replay |
 | 1 to 6 | Visit the London Eye, Shard, Gherkin, St Paul’s, Tower Bridge and Elizabeth Tower |

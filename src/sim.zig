@@ -890,7 +890,18 @@ test "opposing aircraft steer in the model, pulse, and return to their routes" {
     for ([_]f32{ -1, 1 }, 0..) |side, id| {
         s.drones[id] = .{ .depot = id, .state = .outbound, .pos = p(side * 28, 0), .target = p(-side * 120, 0) };
     }
+    var straight = s;
+    var separated = false;
     for (0..30) |_| {
+        straight.stepWithRepulsion(0.25, false);
+        const left = straight.drones[0];
+        const right = straight.drones[1];
+        try std.testing.expectEqual(0, left.pos.z);
+        try std.testing.expectEqual(0, right.pos.z);
+        if (left.pos.distance(right.pos) < traffic.separation) {
+            try std.testing.expect(left.altitude != right.altitude);
+            separated = true;
+        }
         s.step(0.25);
         const a = s.drones[0];
         const b = s.drones[1];
@@ -901,8 +912,22 @@ test "opposing aircraft steer in the model, pulse, and return to their routes" {
             try std.testing.expect(a.pulse_start > 0 and b.pulse_start > 0);
         }
     }
+    try std.testing.expect(separated);
     try std.testing.expect(s.drones[0].pos.x > 70 and @abs(s.drones[0].pos.z) < 5);
     try std.testing.expect(s.elapsed - s.drones[0].pulse_start > Drone.pulse_duration);
+}
+
+test "switching horizontal steering preserves the incoming order stream" {
+    var on = Sim.start();
+    var off = on;
+    for (0..1200) |_| {
+        on.step(0.25);
+        off.stepWithRepulsion(0.25, false);
+        try std.testing.expectEqual(on.requested, off.requested);
+        try std.testing.expectEqual(on.until_next, off.until_next);
+        try std.testing.expectEqualDeep(on.random, off.random);
+    }
+    try std.testing.expect(on.requested > 0);
 }
 
 test "Metro checks both the rejoin and a long turn past a temporary closure" {

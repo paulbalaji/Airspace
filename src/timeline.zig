@@ -56,6 +56,8 @@ pub fn Timeline(comptime Model: type) type {
         }
 
         state: Model,
+        // Fixed for a whole run, including every replayed tick after a seek.
+        repulsion: bool,
         // In a saved run this timeline covers the current disk interval.
         origin: usize,
         tick: usize,
@@ -68,14 +70,19 @@ pub fn Timeline(comptime Model: type) type {
         samples: [end / sample_ticks + 1][Model.hubs + 1]metrics.Sample,
 
         pub fn reset(self: *Self, settings: Settings) void {
+            self.resetWithRepulsion(settings, true);
+        }
+        pub fn resetWithRepulsion(self: *Self, settings: Settings, enabled: bool) void {
             self.state = Model.start();
             settings.apply(&self.state);
             self.begin(0);
+            self.repulsion = enabled;
         }
         pub fn position(self: *const Self) usize {
             return self.origin + self.tick;
         }
         pub fn begin(self: *Self, origin: usize) void {
+            self.repulsion = true;
             self.origin = origin;
             self.tick = 0;
             self.frontier = 0;
@@ -122,7 +129,7 @@ pub fn Timeline(comptime Model: type) type {
             }
             const stop = @min(target, self.tick + budget);
             while (self.tick < stop) {
-                self.state.step(0.25);
+                self.state.stepWithRepulsion(0.25, self.repulsion);
                 self.tick += 1;
                 if (self.tick <= self.frontier) {
                     self.controls[self.tick].apply(&self.state);
@@ -181,6 +188,30 @@ test "seeking restores state, edits and samples and replaces only the edited fut
     try std.testing.expectEqual(1, t.samples[180][0][4]);
     t.seek(0);
     try std.testing.expectEqual(0, t.state.elapsed);
+}
+
+test "repulsion stays off through a rewind and resets for a new run" {
+    const Fleet = sim.Fleet(60);
+    const t = try std.testing.allocator.create(Timeline(Fleet));
+    defer std.testing.allocator.destroy(t);
+    var reference = Fleet.start();
+    reference.rate = 300;
+    const settings = Settings.read(&reference);
+    t.resetWithRepulsion(settings, false);
+    t.seek(400);
+    t.seek(75);
+    t.seek(217);
+    for (0..217) |_| reference.stepWithRepulsion(0.25, false);
+    try std.testing.expectEqualDeep(reference.random, t.state.random);
+    for (&reference.drones, &t.state.drones) |*a, *b| try std.testing.expectEqual(a.pos, b.pos);
+    t.reset(settings);
+    try std.testing.expect(t.repulsion);
+    t.seek(217);
+    try std.testing.expectEqual(reference.requested, t.state.requested);
+    for (&reference.drones, &t.state.drones) |*a, *b| {
+        if (!std.meta.eql(a.pos, b.pos)) return;
+    }
+    return error.ExpectedRepulsion;
 }
 
 test "stress replay preserves weather changes and charging queues" {

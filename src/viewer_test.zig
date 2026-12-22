@@ -77,7 +77,7 @@ pub fn run(viewer: anytype) !void {
 
 // Only the smoke test links these replacements for window and input functions.
 // The same raylib renderer draws both the map cache and the final frame.
-const frames: usize = 17;
+const frames: usize = 22;
 var target: r.RenderTexture2D = .{};
 var saved = false;
 var lisbon = false;
@@ -154,7 +154,15 @@ export fn WindowShouldClose() bool {
         14 => click(500, 30), // real time, unavailable during replay
         15 => click(610, 30), // simulated
         16 => key = r.KEY_D,
-        17 => click(if (lisbon) 1810 else 1870, 94), // London Metro or Lisbon
+        17 => key = r.KEY_P, // Restart without lateral repulsion, unless replaying.
+        18 => if (!saved) {
+            key = r.KEY_R;
+        },
+        19, 20 => key = r.KEY_T, // The real-time clock keeps its own mode.
+        21 => if (!saved) {
+            click(if (lisbon) 300 else 60, 134); // Enable lateral repulsion again.
+        },
+        frames => click(if (lisbon) 1810 else 1870, 94), // London Metro or Lisbon
         else => {},
     }
     return false;
@@ -167,7 +175,7 @@ fn click(mx: i32, my: i32) void {
 
 var baseline: metrics.Summary = undefined;
 var camera: Orbit = undefined;
-pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, graphs: bool, texture: r.Texture, heat: bool) !void {
+pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, repulsion: bool, graphs: bool, texture: r.Texture, heat: bool) !void {
     r.rlDrawRenderBatchActive();
     try expect(gl.glGetError() == gl.GL_NO_ERROR);
     checks += 1;
@@ -178,8 +186,13 @@ pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, gr
     try expect(layout.map_width == GetScreenWidth() - 280);
     try expect(texture.width == layout.map_width * scale);
     try expect(texture.height == layout.mapHeight() * scale);
-    try expect(simulated == (saved or frame != 14));
+    try expect(simulated == (saved or (frame != 14 and frame != 19)));
+    try expect(repulsion == (saved or !simulated or frame < 17 or frame >= 21));
     try expect(graphs == (frame == 11));
+    if (!saved and frame >= 17) {
+        try expect(t.position() == 0 and t.frontier == 0 and t.state.requested == 0);
+        return;
+    }
     const tick: usize = if (saved) 40 else if (lisbon) 600 else 4800;
     try std.testing.expectEqual(tick, t.position());
     const totals = metrics.summary(&t.state, null);
