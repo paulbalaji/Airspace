@@ -6,9 +6,15 @@
 
 // The submitting thread owns the queue. Workers only touch released slots.
 enum { slots = 4, forceBuffers = 2, flightBuffers = 5 };
+// Both ticks share the grid and resident agents. Forces, updates and
+// samples have distinct rows so both ticks can be verified after completion.
+static bool pairedBuffer(unsigned index) {
+    return index == 1 || index == 3 || index == 4;
+}
+
 static id<MTLCommandQueue> queue;
 static id<MTLSharedEvent> event;
-static id<MTLComputePipelineState> clear, count, scan, scatter, pairs, movement;
+static id<MTLComputePipelineState> clear, count, scan, scatter, pairs;
 static id<MTLBuffer> buffers[slots][flightBuffers], geometry;
 static id<MTLCommandBuffer> commands[slots];
 static uint64_t sequence, markers[slots];
@@ -46,7 +52,7 @@ void batchDeinit(void) {
         for (unsigned j = 0; j < flightBuffers; ++j) buffers[i][j] = nil;
         markers[i] = 0;
     }
-    clear = count = scan = scatter = pairs = movement = nil;
+    clear = count = scan = scatter = pairs = nil;
     geometry = nil;
     queue = nil;
     event = nil;
@@ -84,13 +90,12 @@ bool batchInit(const char *source, const size_t *sizes, const void *map, size_t 
         scatter = kernel(lib, @"scatter", 128);
         pairs = kernel(lib, @"checkPairs", 128);
         if (map) {
-            movement = kernel(lib, @"movement", 128);
             geometry = [device newBufferWithBytes:map length:mapBytes options:MTLResourceStorageModeShared];
         }
         queue = [device newCommandQueue];
         event = [device newSharedEvent];
         if (!clear || !count || !scan || !scatter || !pairs || !queue || !event ||
-            (map && (!movement || !geometry))) {
+            (map && !geometry)) {
             batchDeinit();
             return false;
         }
@@ -98,14 +103,14 @@ bool batchInit(const char *source, const size_t *sizes, const void *map, size_t 
             for (unsigned j = 0; j < n; ++j) {
                 // With resident movement the GPU alone builds and reads the force input.
                 MTLResourceOptions storage = map && j == 0 ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
-                buffers[i][j] = [device newBufferWithLength:sizes[j] options:storage];
+                buffers[i][j] = [device newBufferWithLength:sizes[j] * (map && pairedBuffer(j) ? 2 : 1) options:storage];
                 if (!buffers[i][j]) {
                     batchDeinit();
                     return false;
                 }
             }
             // The shader never writes the host metadata tail of a force row.
-            memset(buffers[i][1].contents, 0, sizes[1]);
+            memset(buffers[i][1].contents, 0, buffers[i][1].length);
         }
         return true;
     }
@@ -115,27 +120,43 @@ void *batchBuffer(unsigned slot, unsigned index) {
     return slot < slots && index < flightBuffers ? buffers[slot][index].contents : NULL;
 }
 
+void *batchSecondBuffer(unsigned slot, unsigned index) {
+    if (!geometry || slot >= slots || !pairedBuffer(index)) return NULL;
+    id<MTLBuffer> b = buffers[slot][index];
+    return (char *)b.contents + b.length / 2;
+}
+
 static void dispatch(id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> p,
                      unsigned width, unsigned worlds, unsigned threads) {
     [encoder setComputePipelineState:p];
     [encoder dispatchThreads:MTLSizeMake(width, worlds, 1) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
 }
 
-bool batchSubmit(unsigned slot, unsigned width, unsigned worlds) {
+bool batchSubmit(unsigned slot, unsigned width, unsigned worlds, unsigned second, bool verify) {
     @autoreleasepool {
-        if (slot >= slots || !width || width > 6000 || !worlds || worlds > 16 || !retire(slot)) return false;
+        if (slot >= slots || !width || width > 6000 || second > 6000 || (second && !geometry) || !worlds || worlds > 16 || !retire(slot)) return false;
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [cmd computeCommandEncoder];
         if (!encoder) return false;
-        const unsigned n = movement ? flightBuffers : forceBuffers;
+        const unsigned n = geometry ? flightBuffers : forceBuffers;
         for (unsigned i = 0; i < n; ++i) [encoder setBuffer:buffers[slot][i] offset:0 atIndex:i];
-        if (movement) [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
-        dispatch(encoder, clear, 4096, worlds, 128);
-        dispatch(encoder, count, width, worlds, 128);
-        dispatch(encoder, scan, 256, worlds, 256);
-        dispatch(encoder, scatter, width, worlds, 128);
-        dispatch(encoder, pairs, width * 2, worlds, 128);
-        if (movement) dispatch(encoder, movement, width, worlds, 128);
+        if (geometry) {
+            [encoder setBuffer:geometry offset:0 atIndex:flightBuffers];
+            [encoder setBytes:&verify length:sizeof(verify) atIndex:6];
+        }
+        for (unsigned pass = 0; pass < (second ? 2 : 1); ++pass) {
+            if (pass) {
+                for (unsigned j = 1; j < n; ++j) {
+                    if (pairedBuffer(j)) [encoder setBufferOffset:buffers[slot][j].length / 2 atIndex:j];
+                }
+                width = second;
+            }
+            dispatch(encoder, clear, 4096, worlds, 128);
+            dispatch(encoder, count, width, worlds, 128);
+            dispatch(encoder, scan, 256, worlds, 256);
+            dispatch(encoder, scatter, width, worlds, 128);
+            dispatch(encoder, pairs, width * 2, worlds, 128);
+        }
         [encoder endEncoding];
         commands[slot] = cmd;
         markers[slot] = ++sequence;

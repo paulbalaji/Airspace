@@ -137,7 +137,8 @@ comptime {
 extern fn batchInit(source: [*:0]const u8, sizes: *const [5]usize, map: ?*const anyopaque, map_bytes: usize) bool;
 pub extern fn batchDeinit() void;
 extern fn batchBuffer(slot: u32, index: u32) [*]align(16) u8;
-extern fn batchSubmit(slot: u32, width: u32, worlds: u32) bool;
+extern fn batchSecondBuffer(slot: u32, index: u32) [*]align(16) u8;
+extern fn batchSubmit(slot: u32, width: u32, worlds: u32, second: u32, verify: bool) bool;
 extern fn batchReady(slot: u32) c_int;
 extern fn batchFinish() bool;
 extern fn waitCpu(address: *Atomic, minimum: usize) void;
@@ -161,7 +162,7 @@ pub fn profileForces(drones: []const sim.Drone, reference: anytype, tracks: usiz
     input.pack(drones);
     const packed_at = now();
     if (input.count != tracks) return error.TrackCountMismatch;
-    if (!batchSubmit(0, @max(input.count, 1), 1)) return error.SubmitFailed;
+    if (!batchSubmit(0, @max(input.count, 1), 1, 0, true)) return error.SubmitFailed;
     const gpu_us = batchProfileFinish();
     const end = now();
     if (gpu_us <= 0) return error.MetalTimingUnavailable;
@@ -180,8 +181,15 @@ const Slot = struct {
     output: []Output,
     work: union(Mode) {
         forces: [*]Input,
-        flight: struct { updates: [*]Batch, samples: [*][capacity]Sample },
+        flight: struct {
+            updates: [*]Batch,
+            samples: [*][capacity]Sample,
+            predicted: [*]Batch,
+            following: [*][capacity]Sample,
+            fields: [*]Output,
+        },
     },
+    launches: [16]World.Launches = undefined,
     done: Atomic align(128) = .init(0),
 
     fn init(worlds: []World, index: u32, mode: Mode, check: bool) Slot {
@@ -213,20 +221,65 @@ const Slot = struct {
                         batch.include(id);
                     }
                 }
-                slot.work = .{ .flight = .{ .updates = updates, .samples = samples } };
+                slot.work = .{ .flight = .{
+                    .updates = updates,
+                    .samples = samples,
+                    .predicted = @ptrCast(batchSecondBuffer(index, 3)),
+                    .following = @ptrCast(batchSecondBuffer(index, 4)),
+                    .fields = @ptrCast(batchSecondBuffer(index, 1)),
+                } };
             },
         }
         return slot;
     }
 
-    fn verify(self: *Slot) !void {
+    // Workers own a world through preparation. Keep the live membership
+    // untouched until the first set of samples has been applied in ID order.
+    fn prepare(self: *Slot, i: usize) void {
+        const flight = self.work.flight;
+        const current = &flight.updates[i];
+        const next = &flight.predicted[i];
+        next.count = 0;
+        next.active = current.active;
+        next.wind = current.wind;
+        next.factor = current.factor;
+        @memcpy(next.ids[0..current.active], current.ids[0..current.active]);
+        @memcpy(&next.inverse, &current.inverse);
+        self.worlds[i * slots].prepareMotion(next, &self.launches[i]);
+    }
+
+    fn finishFirst(self: *Slot, i: usize) void {
+        const flight = self.work.flight;
+        flight.updates[i].count = 0;
+        self.worlds[i * slots].finishMotion(&flight.samples[i], &flight.updates[i], &self.launches[i]);
+    }
+
+    fn checkFirst(self: *Slot) !void {
+        const flight = self.work.flight;
+        for (0..self.output.len) |i| {
+            self.finishFirst(i);
+            const planned = &flight.predicted[i];
+            const actual = &flight.updates[i];
+            if (actual.count != planned.count or actual.active != planned.active or
+                !std.mem.eql(u16, actual.ids[0..actual.active], planned.ids[0..planned.active])) return error.MembershipMismatch;
+            for (actual.ids[0..actual.active]) |id| {
+                if (actual.inverse[id] != planned.inverse[id]) return error.InverseMismatch;
+            }
+            for (actual.changes[0..actual.count], planned.changes[0..planned.count]) |a, b| {
+                if (a.id != b.id or a.stage != b.stage or a.payload != b.payload or !std.meta.eql(a.dest, b.dest)) return error.RoutePlanMismatch;
+                if (a.id & 0x10000 != 0 and (a.battery != b.battery or !std.meta.eql(a.pos, b.pos))) return error.LaunchPlanMismatch;
+            }
+        }
+    }
+
+    fn verify(self: *Slot, second: bool) !void {
         var reference: Field = undefined;
         for (self.output, 0..) |*row, i| {
             const s = &self.worlds[i * slots];
             reference.buildFor(&s.drones, false);
             for (&s.drones, 0..) |*d, id| {
                 if (self.work == .flight) {
-                    const sample = &self.work.flight.samples[i][id];
+                    const sample = if (second) &self.work.flight.following[i][id] else &self.work.flight.samples[i][id];
                     const stage = Agent.stageOf(d);
                     if (stage == 0) {
                         if (sample.flags != 0) return error.StaleSample;
@@ -249,7 +302,7 @@ const Slot = struct {
                     if (d.pos.x == next.x and d.pos.z == next.z) continue;
                 }
                 const expected = &reference.forces[id];
-                const actual = &row.field.forces[id];
+                const actual = if (second) &self.work.flight.fields[i].field.forces[id] else &row.field.forces[id];
                 if (!std.mem.eql(u8, std.mem.asBytes(expected), std.mem.asBytes(actual)))
                     return error.ForceMismatch;
             }
@@ -264,6 +317,8 @@ const Pool = struct {
     groups: [slots]Slot = undefined,
     width: usize,
     tasks: usize,
+    paired: bool,
+    check: bool,
     next: Atomic align(128) = .init(0),
     ready: Atomic align(128) = .init(0),
 
@@ -284,15 +339,19 @@ const Pool = struct {
                     world.stepWithForces(purpose, 0.25, &slot.output[i].field, &inputs[i]);
                 },
                 .flight => |flight| {
+                    if (self.paired and !self.check) slot.finishFirst(i);
                     flight.updates[i].count = 0;
-                    world.stepWithMotion(&flight.samples[i], &flight.updates[i]);
+                    const samples = if (self.paired) flight.following else flight.samples;
+                    world.stepWithMotion(&samples[i], &flight.updates[i]);
+                    if (self.paired and ticket + slots * self.width < self.tasks) slot.prepare(i);
                 },
             }
             _ = slot.done.fetchAdd(1, .acq_rel);
         }
     }
 
-    fn drive(self: *Pool, check: bool) !void {
+    fn drive(self: *Pool) !void {
+        const check = self.check;
         var sent: usize = 0;
         var released: usize = 0;
         const total = self.tasks / self.width;
@@ -302,7 +361,13 @@ const Pool = struct {
                 const status = batchReady(index);
                 if (status < 0) return error.MetalExecution;
                 if (status > 0) {
-                    if (check) try self.groups[index].verify();
+                    if (check) {
+                        try self.groups[index].verify(false);
+                        if (self.paired) {
+                            try self.groups[index].checkFirst();
+                            try self.groups[index].verify(true);
+                        }
+                    }
                     released += 1;
                     self.ready.store(released * self.width, .release);
                     wakeCpu(&self.ready);
@@ -322,7 +387,20 @@ const Pool = struct {
                 if (check) {
                     for (group.output) |*row| @memset(std.mem.asBytes(&row.field.forces), 0xff);
                 }
-                if (!batchSubmit(index, width, @intCast(group.output.len))) return error.MetalSubmission;
+                var second: u32 = 0;
+                if (self.paired) {
+                    const f = group.work.flight;
+                    second = 1;
+                    for (0..group.output.len) |i| {
+                        second = @max(second, f.predicted[i].active);
+                        if (check) {
+                            @memset(std.mem.asBytes(&f.fields[i].field.forces), 0xff);
+                            @memset(std.mem.asBytes(&f.samples[i]), 0);
+                            @memset(std.mem.asBytes(&f.following[i]), 0);
+                        }
+                    }
+                }
+                if (!batchSubmit(index, width, @intCast(group.output.len), second, check)) return error.MetalSubmission;
                 sent += 1;
             } else std.atomic.spinLoopHint();
         }
@@ -348,12 +426,22 @@ pub fn initMetal(n: usize, mode: Mode) !void {
     if (!ready) return error.MetalUnavailable;
 }
 
+// A failed command may leave partially advanced worlds. Discard them on error.
 pub fn hybrid(comptime purpose: sim.Purpose, worlds: []World, ticks: usize, workers: usize, check: bool, mode: Mode) !void {
     std.debug.assert(worlds.len >= slots and worlds.len <= max_worlds and workers > 0 and workers <= max_worlds);
     std.debug.assert(purpose == .sweep or mode == .forces);
+    const paired = mode == .flight and ticks >= 2;
+    try runPool(purpose, worlds, if (paired) ticks / 2 else ticks, workers, check, mode, paired);
+    if (paired and ticks % 2 == 1) try runPool(purpose, worlds, 1, workers, check, mode, false);
+}
+
+fn runPool(comptime purpose: sim.Purpose, worlds: []World, steps: usize, workers: usize, check: bool, mode: Mode, paired: bool) !void {
     const width = (worlds.len + slots - 1) / slots;
-    var pool = Pool{ .width = width, .tasks = ticks * slots * width };
-    for (&pool.groups, 0..) |*slot, j| slot.* = Slot.init(worlds[j..], @intCast(j), mode, check);
+    var pool = Pool{ .width = width, .tasks = steps * slots * width, .paired = paired, .check = check };
+    for (&pool.groups, 0..) |*slot, j| {
+        slot.* = Slot.init(worlds[j..], @intCast(j), mode, check);
+        if (paired) for (0..slot.output.len) |i| slot.prepare(i);
+    }
     var threads: [max_worlds]std.Thread = undefined;
     var count: usize = 0;
     defer for (threads[0..count]) |thread| thread.join();
@@ -362,7 +450,7 @@ pub fn hybrid(comptime purpose: sim.Purpose, worlds: []World, ticks: usize, work
         wakeCpu(&pool.ready);
     }
     while (count < workers) : (count += 1) threads[count] = try std.Thread.spawn(.{}, Pool.worker, .{ &pool, purpose });
-    try pool.drive(check);
+    try pool.drive();
 }
 
 fn serial(s: *World, ticks: usize) void {
@@ -381,7 +469,7 @@ fn cpu(worlds: []World, ticks: usize) !void {
 
 fn compare(reference: []const World, candidate: []const World) !void {
     for (reference, candidate) |*a, *b| {
-        inline for (.{ "random", "stats", "delivered", "dropped", "queued", "requested", "until_next" }) |key| {
+        inline for (.{ "elapsed", "random", "stats", "delivered", "dropped", "queued", "requested", "until_next" }) |key| {
             if (!std.meta.eql(@field(a, key), @field(b, key))) return error.AccountingMismatch;
         }
         for (&a.queues, &b.queues) |*x, *y| {
@@ -507,4 +595,69 @@ test "Metal sweep switches the last active ID from a zero-length waypoint to an 
     try std.testing.expectEqual(1, drone.route.index);
     try std.testing.expectEqual(.idle, drone.state);
     try std.testing.expectEqual(1, drone.battery);
+}
+
+test "Metal sweep switches retain equal-distance turns at the wrapped bucket and an arriving neighbour" {
+    const worlds = try std.testing.allocator.alloc(World, slots + 1);
+    defer std.testing.allocator.free(worlds);
+    worlds[0] = World.start();
+    worlds[0].rate = 0;
+    for (worlds[1..]) |*s| s.* = worlds[0];
+    const ids = [_]usize{ 0, 8, capacity - 1, 2 };
+    for (worlds[0..4], 0..) |*s, i| {
+        s.weather = @fromBackingInt(@intCast(i % 3));
+        for (ids, 0..) |id, j| {
+            const d = &s.drones[id];
+            d.state = .returning;
+            d.pos = .{ .x = if (j == 0) 0 else 24, .z = switch (j) {
+                1 => 4,
+                2 => -6,
+                else => -1,
+            } };
+            d.target = .{ .x = if (j == 0) 100 else -100, .z = d.pos.z };
+            if (j == 3) {
+                d.route.len = 1;
+                d.route.waypoints[0] = d.pos;
+            }
+        }
+    }
+    var reference: Field = undefined;
+    reference.buildFor(&worlds[0].drones, false);
+    try std.testing.expectEqual(@Vector(2, f32){ 24, 5 }, reference.forces[0].nearest);
+    try std.testing.expect(reference.forces[0].predicted < 0);
+    try initMetal(worlds.len, .flight);
+    defer batchDeinit();
+    try hybrid(.sweep, worlds, 8, 2, true, .flight);
+    try std.testing.expectEqual(1, worlds[0].drones[2].route.index);
+}
+
+test "Metal sweep switches paired commands across full landing lists, wind equality and same-block relaunch" {
+    const alloc = std.testing.allocator;
+    const worlds = try alloc.alloc(World, slots + 1);
+    defer alloc.free(worlds);
+    worlds[0] = World.start();
+    for (worlds[1..]) |*s| s.* = worlds[0];
+    for (worlds, 0..) |*s, i| {
+        s.weather = .storm;
+        s.rate = if (i == 0) 7500 else 0;
+        for (&s.drones, 0..) |*d, j| {
+            d.state = .returning;
+            d.battery = if (i == 0) 1 else 0.5;
+            if (i == 2) d.pos.x += if (j % 2 == 0) @as(f32, -5.75) else 2.25;
+            if (i == 3) d.pos.x -= 5.751;
+            if (i == 4) {
+                d.route.len = 1;
+                d.route.waypoints[0] = d.pos;
+            }
+        }
+    }
+    const expected = try alloc.dupe(World, worlds);
+    defer alloc.free(expected);
+    for (expected) |*s| for (0..5) |_| s.stepSweep(0.25, false);
+    try initMetal(worlds.len, .flight);
+    defer batchDeinit();
+    try hybrid(.sweep, worlds, 5, 3, true, .flight);
+    try compare(expected, worlds);
+    try std.testing.expect(worlds[0].active() > 0);
+    for (worlds[1..]) |*s| try std.testing.expectEqual(5000, s.waiting());
 }
