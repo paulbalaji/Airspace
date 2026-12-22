@@ -109,8 +109,8 @@ bool batchInit(const char *source, const size_t *sizes, const void *map, size_t 
                     return false;
                 }
             }
-            // The shader never writes the host metadata tail of a force row.
-            memset(buffers[i][1].contents, 0, buffers[i][1].length);
+            // Only CPU movement reads the metadata after the force array.
+            if (!map) memset(buffers[i][1].contents, 0, buffers[i][1].length);
         }
         return true;
     }
