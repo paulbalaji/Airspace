@@ -8,27 +8,7 @@ const ticks_per_second = @import("timeline.zig").ticks_per_second;
 
 const City = enum { london, lisbon };
 
-fn fingerprint(initial: anytype) u64 {
-    const Model = @TypeOf(initial.*);
-    if (Model == sim.Lisbon) return @import("lisbon.zig").fingerprint();
-
-    var hash = std.hash.Wyhash.init(0);
-    hash.update(@embedFile("data/metro.bin"));
-    hash.update(@embedFile("data/london.bin"));
-    hash.update(@embedFile("data/tiles.bin"));
-    const metro = @import("metro.zig");
-    for (@import("restricted.zig").zones ++ metro.events) |zone| {
-        std.hash.autoHash(&hash, zone.len);
-        for (zone) |point| hash.update(std.mem.asBytes(&point));
-    }
-    hash.update(std.mem.asBytes(&metro.windows));
-    for (initial.depots[0..Model.hubs], 0..) |point, i| {
-        hash.update(std.mem.asBytes(&point));
-        std.hash.autoHash(&hash, Model.fleetAt(i));
-        std.hash.autoHash(&hash, initial.padsAt(i));
-    }
-    return hash.final();
-}
+const ids = @import("data/sweep_ids.zig");
 
 const Row = struct {
     seed: u64,
@@ -230,7 +210,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
                 if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
                 try sweep.run(init.io, initial, models);
             }
-            break :blk fingerprint(initial);
+            break :blk @field(ids, @tagName(c));
         },
     };
 
@@ -248,6 +228,11 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
         try out.print(",{s},{x:0>16}\n", .{ @tagName(city), identity });
     }
     try out.flush();
+}
+
+test "sweep fingerprints match city inputs" {
+    try std.testing.expectEqual(try @import("sweep_ids.zig").london(std.testing.allocator), ids.london);
+    try std.testing.expectEqual(@import("lisbon.zig").fingerprint(), ids.lisbon);
 }
 
 test "reject empty or repeated experiments" {
