@@ -264,7 +264,7 @@ pub fn Playback(comptime Model: type) type {
             // Reuse the viewer's short-range snapshots for reverse stepping.
             const index = target / interval;
             if (index * interval != t.origin) try self.restore(t, index);
-            t.seekBounded(target - t.origin, 80);
+            t.seekRecorded(target - t.origin, 80);
         }
     };
 }
@@ -311,12 +311,16 @@ test "saved runs restore the exact tick, chart history and settings across check
 
         // The decoded interval remains usable without rereading the file.
         run.blocks[1].hash ^= 1;
-        try run.seek(t, 719);
-        try std.testing.expectEqual(680, t.position()); // 80 ticks after the 600 checkpoint
+        // An already visited chart sample needs no simulation work.
+        t.seekRecorded(200, 0);
+        try std.testing.expectEqual(680, t.position());
+        try std.testing.expectEqualDeep(run.samples[680 / timeline.sample_ticks], metrics.samples(s));
         try run.seek(t, 719);
         try std.testing.expectEqual(719, t.position());
         try run.seek(t, 0);
         try std.testing.expectEqual(0, t.position());
+        try run.seek(t, 479);
+        try std.testing.expectEqual(80, t.position());
         try std.testing.expectError(error.CorruptReplay, run.seek(t, 480));
     }
 }

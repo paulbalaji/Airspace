@@ -27,7 +27,7 @@ pub const sample_ticks = 10 * ticks_per_second;
 pub fn Timeline(comptime Model: type) type {
     return struct {
         const Self = @This();
-        const interval = 30 * ticks_per_second;
+        const interactive_spacing = 30 * ticks_per_second;
         pub const seconds = if (Model.thesis) (@import("history.zig").minutes - 1) * 60 else 15 * 60;
         pub const end = seconds * ticks_per_second;
         // Scenario geometry and route assignments stay fixed for a run.
@@ -60,7 +60,7 @@ pub fn Timeline(comptime Model: type) type {
         origin: usize,
         tick: usize,
         frontier: usize,
-        checkpoints: [end / interval + 1]Checkpoint,
+        checkpoints: [end / interactive_spacing + 1]Checkpoint,
         // Retain the preceding chart sample and a closer point for fine
         // backward steps. Extending the frontier skips both copies.
         recent: [2]struct { tick: usize, state: Checkpoint },
@@ -98,7 +98,15 @@ pub fn Timeline(comptime Model: type) type {
             self.seekBounded(target, end);
         }
         pub fn seekBounded(self: *Self, target: usize, budget: usize) void {
-            std.debug.assert(target <= end);
+            self.advance(target, budget, interactive_spacing);
+        }
+        // A recorded run only needs to span one two-minute disk interval.
+        // Use the existing slots for five-second checkpoints, including every chart sample.
+        pub fn seekRecorded(self: *Self, target: usize, budget: usize) void {
+            self.advance(target, budget, sample_ticks / 2);
+        }
+        fn advance(self: *Self, target: usize, budget: usize, comptime interval: usize) void {
+            std.debug.assert(target <= end and target / interval < self.checkpoints.len);
             const base = @min(target, self.frontier) / interval;
             if (target < self.tick or base * interval > self.tick) {
                 var source = &self.checkpoints[base];
