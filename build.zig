@@ -8,6 +8,7 @@ pub fn build(b: *std.Build) void {
     app.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
     app.addRPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
     app.linkSystemLibrary("raylib", .{});
+    app.linkSystemLibrary("z", .{});
     const exe = b.addExecutable(.{ .name = "airspace", .root_module = app });
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);
