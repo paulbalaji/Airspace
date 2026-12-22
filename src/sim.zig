@@ -390,7 +390,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         }
 
         pub const Motion = struct { used: f32, arrived: bool };
-        pub fn move(field: *const Field, i: usize, drone: *Drone, weather: Weather, elapsed: f32, dt: f32) Motion {
+        pub fn move(field: ?*const Field, i: usize, drone: *Drone, weather: Weather, elapsed: f32, dt: f32) Motion {
             const next = drone.route.next(drone.target);
             const distance = drone.pos.distance(next);
             const velocity: f32 = if (thesis) 10 else weather.groundSpeed(drone.pos, next, distance);
@@ -400,7 +400,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             drone.battery = @max(0, drone.battery - used);
 
             if (travel < distance) {
-                if (steer(field, i, drone, next, travel, distance, weather, dt)) |to| {
+                const turn = if (field) |f| steer(f, i, drone, next, travel, distance, weather, dt) else null;
+                if (turn) |to| {
                     // Signal when at least a tenth of the requested step
                     // goes across the planned leg.
                     const side = (next.x - drone.pos.x) * (to.z - drone.pos.z) - (next.z - drone.pos.z) * (to.x - drone.pos.x);
@@ -421,7 +422,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         const Flights = struct {
             const lanes = repulsion.lanes;
             model: *Self,
-            field: *const Field,
+            field: ?*const Field,
             dt: f32,
             results: [n]Motion = undefined,
             fn run(context: *anyopaque, lane: usize) callconv(.c) void {
@@ -436,7 +437,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
-            self.stepInner(dt, true, .full, .{}, null);
+            self.stepWithRepulsion(dt, true);
+        }
+
+        /// Disable horizontal steering only. Flight plans and altitude reservations still apply.
+        pub fn stepWithRepulsion(self: *Self, dt: f32, enabled: bool) void {
+            self.stepInner(dt, true, .full, .{ .repel = enabled }, null);
         }
 
         // Across independent worlds the caller already occupies the worker pool.
@@ -477,6 +483,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         }
 
         const StepOptions = struct {
+            repel: bool = true,
             destinations: ?*const [stops]usize = null,
             prefix: ?*usize = null,
         };
@@ -516,10 +523,11 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const resident = external and @hasField(@TypeOf(batch), "results");
             var local: Field = undefined;
             const limit = if (options.prefix) |end| end.* else n;
-            if (!external) local.buildFor(self.drones[0..limit], parallel);
-            const field = if (external and !resident) batch.field else &local;
+            if (!external and options.repel) local.buildFor(self.drones[0..limit], parallel);
+            const field: ?*const Field = if (external and !resident) batch.field else if (options.repel) &local else null;
             var flights = Flights{ .model = self, .field = field, .dt = dt };
-            const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and field.parallel;
+            const distribute = parallel and @import("builtin").os.tag == .macos and n >= repulsion.threshold and
+                (if (field) |f| f.parallel else self.active() >= repulsion.threshold);
             if (distribute) repulsion.dispatch(&flights, Flights.run);
             var grid: traffic.Grid(n) = undefined;
             if (purpose == .full) grid.reset();

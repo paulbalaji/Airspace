@@ -37,7 +37,9 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| demand.addArgs(args);
     b.step("demand", "Export five-minute Metro demand and congestion by depot").dependOn(&demand.step);
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
-    b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
+    const scaling = b.addRunArtifact(bench);
+    if (b.args) |args| scaling.addArgs(args);
+    b.step("bench", "Measure headless fleet scaling").dependOn(&scaling.step);
     if (target.result.os.tag == .macos) {
         inline for (.{
             .{ "metal-bench", "src/batch.zig", "Compare CPU and pipelined Metal flight simulations" },
