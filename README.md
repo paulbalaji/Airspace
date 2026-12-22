@@ -39,7 +39,7 @@ Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes 
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
-The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Short rewinds within that interval reuse the viewer’s in-memory snapshots. The example above took 65 seconds and wrote 136 MiB on an M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
+The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 65 seconds and wrote 136 MiB on an M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
 
 ## Check flight separation on Apple Silicon
 
