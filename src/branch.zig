@@ -6,15 +6,16 @@ const Io = std.Io;
 
 fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize) !struct { recorded: sim.Policy, states: []Model } {
     try source.checkWindow(start, horizon);
-    const run = try replay.Playback(Model).init(source, alloc);
+    const playback = try replay.Playback(Model).init(source, alloc);
     const states = try alloc.alloc(Model, sim.policies.len);
-    try run.restoreAt(&states[0], start);
+    try playback.restoreAt(&states[0], start);
     const recorded = states[0].policy;
     // Clone the RNG, backlog and flights before any worker can advance.
     for (states[1..]) |*s| s.* = states[0];
     const Worker = struct {
         fn advance(s: *Model, ticks: usize) void {
-            for (0..ticks) |_| s.stepSerial(0.25);
+            var run = s.run();
+            for (0..ticks) |_| run.step(false);
         }
     };
     var group: Io.Group = .init;

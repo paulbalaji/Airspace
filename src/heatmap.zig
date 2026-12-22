@@ -90,9 +90,10 @@ pub fn advance(grid: *Grid, state: anytype, ticks: usize) !void {
 }
 
 fn sample(grid: *Grid, state: anytype, ticks: usize, comptime parallel: bool) !void {
+    var run = state.run();
     for (0..ticks) |_| {
-        if (parallel) state.step(0.25) else state.stepSerial(0.25);
-        for (&state.drones) |*drone| {
+        run.step(parallel);
+        for (state.drones[0..run.limit]) |*drone| {
             if (drone.state != .outbound and drone.state != .returning) continue;
             const point = try cell(grid, drone.pos);
             point.airborne += 1;

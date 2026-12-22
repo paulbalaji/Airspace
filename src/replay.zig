@@ -159,8 +159,9 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     try w.writeByte(@backingInt(Model.kind));
     try w.writeInt(u16, minutes, .little);
     if (Model.kind == .lisbon) try w.writeInt(u64, lisbon.fingerprint(), .little);
+    var run = s.run();
     for (0..end + 1) |tick| {
-        if (tick != 0) s.step(0.25);
+        if (tick != 0) run.step(true);
         if (tick % interval == 0) {
             buf.clearRetainingCapacity();
             try checkpoint(&buf.writer, s, version);
@@ -312,7 +313,8 @@ pub fn Playback(comptime Model: type) type {
             if (tick > self.source.end) return error.InvalidTick;
             s.* = Model.start();
             try self.decode(s, tick / interval);
-            for (0..tick % interval) |_| s.step(0.25);
+            var run = s.run();
+            for (0..tick % interval) |_| run.step(true);
         }
 
         pub fn restore(self: Self, t: *T, index: usize) !void {
