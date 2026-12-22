@@ -216,7 +216,7 @@ test "spatial hash matches pairwise separation on a dense fleet" {
             positions[id] = p(64 * rng.float(f32) - 32, 64 * rng.float(f32) - 32);
             const returning = id % 2 == 0;
             const base: f32 = if (returning) 63 else 60;
-            var occupied = [_]bool{false} ** count;
+            var occupied: [count]bool = @splat(false);
             for (0..id) |other| {
                 if (id % 2 != other % 2 or positions[id].distance(positions[other]) >= separation) continue;
                 occupied[@intFromFloat((altitudes[other] - base) / 6)] = true;

@@ -8,25 +8,25 @@ Select **3,000**, press **7** and click **Wind** twice for the storm. The bridge
 
 ## Run locally
 
-Tested on Apple Silicon with Zig 0.16.0 and raylib 6.2. The maps and historical results work offline.
+Tested on Apple Silicon with Zig 0.17.1 and raylib 6.2. The maps and historical results work offline.
 
 ```sh
 brew install raylib
-python3 -m pip install --target .tools/v16 ziglang==0.16.0
-export PATH="$PWD/.tools/v16/ziglang:$PATH"
-zig build run -Doptimize=ReleaseFast -Draylib="$(brew --prefix raylib)"
+python3 -m pip install --target .tools/v17 ziglang==0.17.1
+export PATH="$PWD/.tools/v17/ziglang:$PATH"
+zig build run -Doptimize=fast -Draylib="$(brew --prefix raylib)"
 ```
 
-With Zig 0.16.0 already on PATH, skip the Python and export steps. The following headless commands only need Zig.
+With Zig 0.17.1 already on PATH, skip the Python and export steps. The following headless commands only need Zig.
 
 ```sh
 zig build test --summary all
-zig build compare -Doptimize=ReleaseFast > results.csv
-zig build bench -Doptimize=ReleaseFast
-zig build sharing -Doptimize=ReleaseFast > sharing.csv
+zig build compare -Doptimize=fast > results.csv
+zig build bench -Doptimize=fast
+zig build sharing -Doptimize=fast > sharing.csv
 ```
 
-On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=ReleaseFast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
+On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=fast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and replay heatmaps in London and Lisbon at 1050 × 730 and 1920 × 1080. Inspect the eight PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
 
 ## Throughput since the first commit
 
@@ -38,11 +38,16 @@ The thesis report runs at **9.65×** its [original speed](https://github.com/pau
 
 Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on a 15-core Apple M5 Pro with macOS 27.3 and Zig 0.16.0 ReleaseFast. The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
 
-[Raw trials](docs/throughput.csv) · [Run the benchmark](scripts/bench_history.py) with `python3 scripts/bench_history.py` from a full clone.
+The [historical trials](docs/throughput.csv) end at the last Zig 0.16.0 simulation revision. To [reproduce the chart](scripts/bench_history.py), use a full clone and run the older compiler only for this command.
+
+```sh
+python3 -m pip install --target .tools/v16 ziglang==0.16.0
+PATH="$PWD/.tools/v16/ziglang:$PATH" python3 scripts/bench_history.py
+```
 
 ### Repulsion off and on
 
-At 6,000 drones, the M5 Pro ran at **3,023× real time with repulsion off** and **1,086× with it on**. With repulsion off, the latest build ran at **1.80×** the speed of the first commit (99.230 ms vs 178.570 ms for the same 300 simulated seconds).
+On the M5 Pro, the [Zig 0.16.0 build](https://github.com/paulbalaji/airspace/commit/bd82d85) ran 6,000 drones at **3,023× real time with repulsion off** and **1,086× with it on**. With repulsion off, that build ran at **1.80×** the speed of the first commit (99.230 ms vs 178.570 ms for the same 300 simulated seconds).
 
 Turning repulsion off removes horizontal steering around aircraft and walls. Route planning and altitude reservations stay active. The two runs saw the same orders, but steering changed flight times, charging queues and deliveries.
 
@@ -56,7 +61,7 @@ Turning repulsion off removes horizontal steering around aircraft and walls. Rou
 [Six paired trials](docs/repulsion.csv) per fleet alternate which mode runs first. The table shows median wall time and deliveries during 300 simulated seconds after 150 seconds of warmup. The five-depot London benchmark uses seed 724, FCFS, calm weather and one expected order per drone per minute.
 
 ```sh
-zig build bench -Doptimize=ReleaseFast -- --repulsion both
+zig build bench -Doptimize=fast -- --repulsion both
 ```
 
 Use `on` (default) or `off` for a single pass. In the viewer, press **P** or click **Lateral repulsion** to restart the active clock with the same seed and current settings. Each clock remembers its own mode. Saved replays stay read-only.
@@ -68,7 +73,7 @@ Use `on` (default) or `off` for a single pass. In the viewer, press **P** or cli
 Compare all six dispatch policies on the same Metro London orders. This example runs 432 simulations of 6,000 drones each.
 
 ```sh
-zig build sweep -Doptimize=ReleaseFast -- 10 12 600,3000,6000 calm,storm > study.csv
+zig build sweep -Doptimize=fast -- 10 12 600,3000,6000 calm,storm > study.csv
 ```
 
 Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integer orders per minute (0 to 7,500), and weather (`calm`, `breeze`, `storm`). An optional worker count after the weather limits simultaneous runs. The default uses up to one run per CPU core. Pass `1` to run one simulation at a time with parallel movement on supported Macs.
@@ -82,20 +87,20 @@ Each run starts with full batteries and empty queues. When CPU workers have mult
 On macOS 15 or later, `metal-sweep` takes the same arguments and writes the same CSV as `sweep`. This example runs 60 worlds across all six policies.
 
 ```sh
-zig build metal-sweep -Doptimize=ReleaseFast -- 10 5 6000 calm,storm --warmup 5 > study.csv
-zig build metal-test -Doptimize=ReleaseFast --summary all
+zig build metal-sweep -Doptimize=fast -- 10 5 6000 calm,storm --warmup 5 > study.csv
+zig build metal-test -Doptimize=fast --summary all
 ```
 
 Airspace splits the rows into balanced batches of up to 64 worlds. It stays on CPU for an explicit worker limit, less than two simulated minutes including warmup, small batches or demand up to 1,500 orders/min across all scenarios.
 
 Airspace checks traffic after eight simulated seconds. Below 200 airborne drones per world on average, it stays on CPU. When launches are still building up, it allows another 24 seconds before comparing devices. Slower launches get 48 seconds if the probe fits before any warmup reset and leaves at least half the run. Busier worlds carry more weight in that decision. Eligible batches check one tick of Metal forces and movement against Zig, then time three consecutive eight-second windows on CPU, hybrid and CPU. Every tick counts toward the run. Metal computes repulsion, steering, position and battery use for airborne drones. The CPU assigns orders, updates route legs and handles charging and accounting. It sends changes at launch, waypoints and arrival. It continues on Metal only if the hybrid window takes over 10% less time than the CPU average. Each probe reports its decision on stderr. A failed comparison or Metal command aborts before CSV output.
 
-The speedup depends on workload and hardware. A batch keeps one model per world in memory and uses a CPU thread to poll Metal. Use `sweep` for lower memory use. To resume an accelerated study, run `zig build metal-sweep -Doptimize=ReleaseFast` without arguments and pass `zig-out/bin/metal-sweep` to [the recovery script](#resume-an-interrupted-sweep). Omit the worker count to allow Metal.
+The speedup depends on workload and hardware. A batch keeps one model per world in memory and uses a CPU thread to poll Metal. Use `sweep` for lower memory use. To resume an accelerated study, run `zig build install-metal-sweep -Doptimize=fast` and pass `zig-out/bin/metal-sweep` to [the recovery script](#resume-an-interrupted-sweep). Omit the worker count to allow Metal.
 
 ### Compare policies on matched seeds
 
 ```sh
-zig build sweep -Doptimize=ReleaseFast -- 10 30 900,1500,2400 calm --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
+zig build sweep -Doptimize=fast -- 10 30 900,1500,2400 calm --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
 python3 scripts/paired.py < window.csv > paired.csv
 ```
 
@@ -113,7 +118,7 @@ Build once and keep this executable for the whole study. The SQLite file records
 
 ```sh
 mkdir -p .tools/study
-zig build-exe src/sweep.zig -OReleaseFast -femit-bin=.tools/study/sweep
+zig build-exe src/sweep.zig -Ofast -femit-bin=.tools/study/sweep
 python3 scripts/resume.py .tools/study/sweep .tools/study/run.sqlite 10 30 900,1500,2400 calm 8 --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
 ```
 
@@ -128,7 +133,7 @@ Each output row compares both choices on one unseen seed under the same demand a
 ### Export demand by neighbourhood
 
 ```sh
-zig build demand -Doptimize=ReleaseFast -- 7000 30 > windows.csv
+zig build demand -Doptimize=fast -- 7000 30 > windows.csv
 python3 scripts/forecast.py < windows.csv > forecasts.csv
 ```
 
@@ -152,7 +157,7 @@ The example above trained on seeds 7000 through 7014 and scored 7015 through 702
 
 ### Measure throughput across Macs
 
-On macOS with Zig 0.16.0, run `python3 scripts/scale.py > scale.csv` from a clean checkout. It builds once, warms up, then times four alternating sweeps per worker count. Each sweep simulates one hour across 30 two-minute Metro runs (seeds 42 to 46, all six policies, calm, 6,000 orders/min). One worker runs one simulation at a time with internal parallelism. Larger counts run independent simulations.
+On macOS with Zig 0.17.1, run `python3 scripts/scale.py > scale.csv` from a clean checkout. It builds once, warms up, then times four alternating sweeps per worker count. Each sweep simulates one hour across 30 two-minute Metro runs (seeds 42 to 46, all six policies, calm, 6,000 orders/min). One worker runs one simulation at a time with internal parallelism. Larger counts run independent simulations.
 
 Run `python3 scripts/scale.py --compare pro.csv studio.csv` on either Mac. Use the same clean commit and keep power and thermal conditions comparable. The comparison checks both files for complete trials, matching revisions, Zig versions and identical sweep output hashes. Rerun older benchmarks that only recorded a short commit ID.
 
@@ -160,7 +165,7 @@ The fastest row compares each host’s lowest median wall time. The other rows c
 
 ### Compare CPU and Metal on independent worlds
 
-On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=ReleaseFast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.
+On Apple Silicon with macOS 15 or later, run `zig build metal-bench -Doptimize=fast -- 64 6000`. The arguments are the number of Metro worlds (4 to 64, default 32) and orders per minute per world (0 to 7,500, default 6,000). Try `64 600` for lighter traffic.
 
 The CPU runs one thread per world. The hybrid run splits worlds into four groups. Metal computes horizontal repulsion for one group while CPU workers advance others, including dispatch, movement, altitude and charging. Each world has 6,000 drones, calm weather and FCFS dispatch. Seeds start at 42.
 
@@ -173,8 +178,8 @@ On an M5 Pro the hybrid ran 1.32× as fast at 32 worlds and 1.60× at 64 worlds 
 Run the simulation without opening a window, then load the saved run in the viewer. Only playback needs raylib.
 
 ```sh
-zig build record -Doptimize=ReleaseFast -- metro 1440 day.airspace fcfs 6000
-zig build run -Doptimize=ReleaseFast -- --replay day.airspace
+zig build record -Doptimize=fast -- metro 1440 day.airspace fcfs 6000
+zig build run -Doptimize=fast -- --replay day.airspace
 ```
 
 Choose `thesis`, `stress`, `metro` (London) or `lisbon`, followed by the duration in whole minutes (1 to 1,440) and a new filename. The optional arguments are the dispatch policy (`fcfs`, `sjf`, `llv`, `split`, `rate` or `hrrn`), orders per minute (0 to 7,500) and wind (`calm`, `breeze` or `storm`). Defaults are FCFS, the scenario's usual demand and calm wind. Thesis runs always use calm wind. The recorder leaves existing files untouched.
@@ -188,7 +193,7 @@ The recorder compresses each two-minute checkpoint independently and samples cha
 Branch at noon and compare the next five minutes under all six dispatch policies. Both arguments after the filename are counts of 250 ms ticks. The second gives the duration, which must fit within the recording.
 
 ```sh
-zig build branch -Doptimize=ReleaseFast -- day.airspace 172800 1200 > futures.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 1200 > futures.csv
 ```
 
 Each branch starts with the same flights, queues and random state. Only the dispatch policy changes. The CSV reports cumulative results at the end of the window for the network and each depot. Deltas subtract the recorded policy’s result from each alternative. The source file stays unchanged.
@@ -202,22 +207,22 @@ In a saved replay, select **Density**, **Pulses** or **Queues** to pause and map
 Export five minutes from noon using the same start tick and duration as `branch`.
 
 ```sh
-zig build heatmap -Doptimize=ReleaseFast -- day.airspace 172800 1200 > cells.csv
+zig build heatmap -Doptimize=fast -- day.airspace 172800 1200 > cells.csv
 ```
 
 Each row gives the centre of a nonempty 100 m square in [local map coordinates](src/data/README.md). Every 250 ms after the start through the last tick, each airborne drone contributes 0.25 drone-seconds to its cell and each queued order contributes 0.25 order-seconds at its depot. Divide by the window length in seconds for mean occupancy. Avoidance counts each pulse once where it starts. A pulse can signal a turn or altitude change and does not establish a separation breach.
 
 ## Check flight separation on Apple Silicon
 
-With the macOS SDK installed, run `zig build audit -Doptimize=ReleaseFast`. It replays 15 minutes of Metro and checks every airborne pair at every 250 ms tick, independently of the spatial hash. A breach prints the tick and both aircraft IDs and fails the command. This checks simulated positions at tick boundaries. It cannot detect a crossing between ticks.
+With the macOS SDK installed, run `zig build audit -Doptimize=fast`. It replays 15 minutes of Metro and checks every airborne pair at every 250 ms tick, independently of the spatial hash. A breach prints the tick and both aircraft IDs and fails the command. This checks simulated positions at tick boundaries. It cannot detect a crossing between ticks.
 
 The default `auto` mode checks sparse ticks on the CPU. Starting at 128 airborne drones it batches up to 32 ticks for Metal while Zig advances the simulation in the other buffer. The CPU keeps ownership of dispatch, movement and altitude choices. If Metal is unavailable at startup, auto uses the CPU. Force either path or select a smaller scenario with the two positional arguments.
 
 ```sh
-zig build audit -Doptimize=ReleaseFast -- auto thesis
-zig build audit -Doptimize=ReleaseFast -- metal stress
-zig build audit -Doptimize=ReleaseFast -- cpu metro
-zig build audit -Doptimize=ReleaseFast -- auto lisbon
+zig build audit -Doptimize=fast -- auto thesis
+zig build audit -Doptimize=fast -- metal stress
+zig build audit -Doptimize=fast -- cpu metro
+zig build audit -Doptimize=fast -- auto lisbon
 ```
 
 ## Explore the network
@@ -258,7 +263,7 @@ zig build audit -Doptimize=ReleaseFast -- auto lisbon
 
 The wind holds at 7 m/s throughout both clips. Press **W** or click **Weather FX** to toggle the [rain and mist](docs/storm.png). Wind still affects speed and battery use. Effects start enabled, run at normal speed during fast playback, freeze on pause and stay off heatmaps.
 
-To try it, select **3,000** or **6,000** and click **Wind** twice to go from calm through a breeze to a storm. Press **7** for the river view. To record a storm for later playback, run `zig build record -Doptimize=ReleaseFast -- metro 15 storm.airspace fcfs 3000 storm`.
+To try it, select **3,000** or **6,000** and click **Wind** twice to go from calm through a breeze to a storm. Press **7** for the river view. To record a storm for later playback, run `zig build record -Doptimize=fast -- metro 15 storm.airspace fcfs 3000 storm`.
 
 ### London landmarks
 
@@ -345,8 +350,8 @@ These are hypothetical sites named for nearby places. Lisbon uses direct routes 
 Record and replay a storm over Lisbon with the same controls as London. The `branch`, `heatmap` and `audit` commands also support Lisbon. Policy sweeps still use Metro London.
 
 ```sh
-zig build record -Doptimize=ReleaseFast -- lisbon 15 lisbon.airspace rate 3000 storm
-zig build run -Doptimize=ReleaseFast -- --replay lisbon.airspace
+zig build record -Doptimize=fast -- lisbon 15 lisbon.airspace rate 3000 storm
+zig build run -Doptimize=fast -- --replay lisbon.airspace
 ```
 
 ## Stress test

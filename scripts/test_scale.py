@@ -6,7 +6,7 @@ from scale import compare, worker_counts
 
 
 def measurements(cores):
-    return [dict(revision="a" * 40, zig="0.16.0", macos="27.3", chip="fixture",
+    return [dict(revision="a" * 40, zig="0.17.1", macos="27.3", chip="fixture",
                  cores=cores, memory_bytes=1024, sha256="b" * 64,
                  trial=trial, workers=n, wall_s=30 / n, peak_rss_bytes=100 + trial)
             for trial in range(1, 5) for n in worker_counts(cores)]

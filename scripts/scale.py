@@ -23,8 +23,8 @@ def worker_counts(cores):
 
 def main():
     zig = read("zig", "version")
-    if zig != "0.16.0":
-        sys.exit("Use Zig 0.16.0 to compare results across hosts")
+    if zig != "0.17.1":
+        sys.exit("Use Zig 0.17.1 to compare results across hosts")
     cores = int(read("sysctl", "-n", "hw.logicalcpu"))
     revision = read("git", "rev-parse", "HEAD")
     if read("git", "status", "--porcelain", "--", "src", "scripts/scale.py"):
@@ -37,7 +37,7 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "sweep"
-        subprocess.run(["zig", "build-exe", "src/sweep.zig", "-OReleaseFast",
+        subprocess.run(["zig", "build-exe", "src/sweep.zig", "-Ofast",
                         f"-femit-bin={exe}"], check=True)
         workload = [exe, "2", "5", "6000", "calm"]
         reference = subprocess.check_output([*workload, str(counts[-1])])
@@ -74,9 +74,9 @@ def curve(rows):
     if len(hosts) != 1:
         raise ValueError("expected one host, revision and digest per file")
     revision, zig, digest, macos, chip, cores, memory = hosts.pop()
-    if not (re.fullmatch("[0-9a-f]{40}", revision) and zig == "0.16.0"
+    if not (re.fullmatch("[0-9a-f]{40}", revision) and zig == "0.17.1"
             and re.fullmatch("[0-9a-f]{64}", digest) and cores > 0 and memory > 0 and chip and macos):
-        raise ValueError("need full clean revision, Zig 0.16.0, output digest and host details")
+        raise ValueError("need full clean revision, Zig 0.17.1, output digest and host details")
     samples = {n: {} for n in worker_counts(cores)}
     for row in rows:
         n, trial = int(row["workers"]), int(row["trial"])

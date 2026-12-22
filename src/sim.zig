@@ -513,7 +513,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 }
             }
 
-            var launch = [_]bool{!thesis} ** hubs;
+            var launch: [hubs]bool = @splat(!thesis);
             if (thesis and self.elapsed >= self.next_launch) {
                 launch = @splat(true);
                 self.next_launch += 10;

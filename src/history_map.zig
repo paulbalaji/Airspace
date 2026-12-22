@@ -54,9 +54,9 @@ pub fn update(self: *History, at: anytype, scratch: anytype, start: usize, end: 
     if (self.done < duration) return false;
     self.peak = .{};
     for (&self.grid) |*row| for (row) |cell| {
-        inline for (std.meta.fields(map.Cell)) |field| {
-            const peak = &@field(self.peak, field.name);
-            peak.* = @max(peak.*, @field(cell, field.name));
+        inline for (@typeInfo(map.Cell).@"struct".field_names) |field| {
+            const peak = &@field(self.peak, field);
+            peak.* = @max(peak.*, @field(cell, field));
         }
     };
     return true;
@@ -85,7 +85,7 @@ pub fn controls(x: i32, width: i32, layer: *Layer) bool {
     const col = @divTrunc(width + 7, 3);
     ui.label(x, 599, 13, ui.muted, "NEXT 5 MIN   /   B");
     for ([_][:0]const u8{ "Density", "Pulses", "Queues" }, 0..) |name, i| {
-        const choice: Layer = @enumFromInt(i + 1);
+        const choice: Layer = @fromBackingInt(@intCast(i + 1));
         if (ui.button(x + @as(i32, @intCast(i)) * col, 621, col - 7, name, layer.* == choice)) {
             layer.* = if (layer.* == choice) .off else choice;
             return true;

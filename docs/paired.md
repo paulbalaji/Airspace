@@ -22,11 +22,11 @@ The denominator counts requests received during the measured window. Some delive
 
 ## Reproduce
 
-Use Zig 0.16.0. The pilot used seeds 100 to 103 and FCFS only. Select the highest tested load with mean drops at or below 1 per 100 requests, the load closest to 10, and the lowest at or above 25. The selected loads had 0.695, 10.327 and 30.020 drops per 100 respectively.
+The published results used Zig 0.16.0. The commands below target Zig 0.17.1. The pilot used seeds 100 to 103 and FCFS only. Select the highest tested load with mean drops at or below 1 per 100 requests, the load closest to 10, and the lowest at or above 25. The selected loads had 0.695, 10.327 and 30.020 drops per 100 respectively.
 
 ```sh
-zig build sweep -Doptimize=ReleaseFast -- 10 4 300,600,900,1200,1500,1800,2100,2400,3000 calm --seed-start 100 --warmup 15 --policies fcfs > pilot.csv
-zig build sweep -Doptimize=ReleaseFast -- 10 30 900,1500,2400 calm --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
+zig build sweep -Doptimize=fast -- 10 4 300,600,900,1200,1500,1800,2100,2400,3000 calm --seed-start 100 --warmup 15 --policies fcfs > pilot.csv
+zig build sweep -Doptimize=fast -- 10 30 900,1500,2400 calm --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
 python3 scripts/paired.py < window.csv > paired.csv
 ```
 

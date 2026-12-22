@@ -29,11 +29,11 @@ fn transfer(stream: anytype, ptr: anytype) !void {
     const reading = @TypeOf(stream) == *Io.Reader;
     const T = @TypeOf(ptr.*);
     switch (@typeInfo(T)) {
-        .@"struct" => inline for (std.meta.fields(T)) |field| try transfer(stream, &@field(ptr, field.name)),
+        .@"struct" => inline for (@typeInfo(T).@"struct".field_names) |field| try transfer(stream, &@field(ptr, field)),
         .array => for (ptr) |*v| try transfer(stream, v),
         .@"enum" => if (reading) {
             ptr.* = std.enums.fromInt(T, try stream.takeByte()) orelse return error.InvalidReplay;
-        } else try stream.writeByte(@intFromEnum(ptr.*)),
+        } else try stream.writeByte(@backingInt(ptr.*)),
         .bool => if (reading) {
             ptr.* = switch (try stream.takeByte()) {
                 0 => false,
@@ -45,7 +45,7 @@ fn transfer(stream: anytype, ptr: anytype) !void {
             ptr.* = try stream.takeInt(T, .little);
         } else try stream.writeInt(T, ptr.*, .little),
         .float => {
-            const Bits = std.meta.Int(.unsigned, @bitSizeOf(T));
+            const Bits = @Int(.unsigned, @bitSizeOf(T));
             if (reading) {
                 ptr.* = @bitCast(try stream.takeInt(Bits, .little));
                 if (!std.math.isFinite(ptr.*) or @abs(ptr.*) > 1e10) return error.InvalidReplay;
@@ -58,14 +58,14 @@ fn transfer(stream: anytype, ptr: anytype) !void {
 fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     const Model = @TypeOf(s.*);
     const Field = std.meta.FieldEnum(Model);
-    inline for (std.meta.fields(timeline.Timeline(Model).Checkpoint)) |field| {
-        switch (@field(Field, field.name)) {
+    inline for (@typeInfo(timeline.Timeline(Model).Checkpoint).@"struct".field_names) |field| {
+        switch (@field(Field, field)) {
             // Versions 1 and 2 stored the five accumulators as f32.
             .stats => if (version < 3) {
                 for (&s.stats) |*stats| {
-                    inline for (std.meta.fields(sim.Stats)) |f| {
-                        const value = &@field(stats, f.name);
-                        if (f.type == f64) {
+                    inline for (@typeInfo(sim.Stats).@"struct".field_names) |f| {
+                        const value = &@field(stats, f);
+                        if (@TypeOf(value.*) == f64) {
                             var old: f32 = if (@TypeOf(stream) == *Io.Reader) undefined else @floatCast(value.*);
                             try transfer(stream, &old);
                             if (@TypeOf(stream) == *Io.Reader) value.* = old;
@@ -114,7 +114,7 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                     if (id.* >= s.drones.len or s.drones[id.*].depot != hub) return error.InvalidReplay;
                 }
             },
-            else => try transfer(stream, &@field(s, field.name)),
+            else => try transfer(stream, &@field(s, field)),
         }
     }
     for (&s.docks, 0..) |*dock, hub| {
@@ -156,7 +156,7 @@ pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, m
     try w.writeAll(magic);
     const version: u8 = if (Model.kind == .lisbon) format_version else 3;
     try w.writeByte(version);
-    try w.writeByte(@intFromEnum(Model.kind));
+    try w.writeByte(@backingInt(Model.kind));
     try w.writeInt(u16, minutes, .little);
     if (Model.kind == .lisbon) try w.writeInt(u64, lisbon.fingerprint(), .little);
     for (0..end + 1) |tick| {
@@ -397,7 +397,7 @@ test "reject a stale Lisbon map, a missing fingerprint and swapped city IDs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const name = "city.airspace";
-    var header = magic.* ++ [_]u8{ 4, @intFromEnum(sim.Kind.lisbon), 1, 0 } ++ [_]u8{0} ** 8;
+    var header = magic.* ++ [_]u8{ 4, @backingInt(sim.Kind.lisbon), 1, 0 } ++ @as([8]u8, @splat(0));
     std.mem.writeInt(u64, header[header_len..], lisbon.fingerprint() ^ 1, .little);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
     try std.testing.expectError(error.ScenarioMismatch, Source.open(io, tmp.dir, name));
@@ -407,7 +407,7 @@ test "reject a stale Lisbon map, a missing fingerprint and swapped city IDs" {
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = header[0..header_len] });
     try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
     header[magic.len] = 4;
-    header[magic.len + 1] = @intFromEnum(sim.Kind.metro);
+    header[magic.len + 1] = @backingInt(sim.Kind.metro);
     try tmp.dir.writeFile(io, .{ .sub_path = name, .data = &header });
     try std.testing.expectError(error.InvalidScenario, Source.open(io, tmp.dir, name));
 }
@@ -511,14 +511,14 @@ test "versions 1 and 2 widen checkpoint statistics and preserve chart samples" {
     // Pin the original wire layout independently of the reader.
     const legacy = [_]u32{ 5, 2, 0x3fa00000, 0x424a0000, 0x414c0000, 0x40600000, 0x3e000000 };
     try std.testing.expect(std.mem.indexOf(u8, state.written(), std.mem.asBytes(&legacy)) != null);
-    const rows = [_]row(sim.Thesis){metrics.samples(&s)} ** (ticks_per_minute / timeline.sample_ticks + 1);
+    const rows: [ticks_per_minute / timeline.sample_ticks + 1]row(sim.Thesis) = @splat(metrics.samples(&s));
 
     for ([_]u8{ 1, 2 }) |version| {
         var file = Io.Writer.Allocating.init(alloc);
         const w = &file.writer;
         try w.writeAll(magic);
         try w.writeByte(version);
-        try w.writeByte(@intFromEnum(sim.Thesis.kind));
+        try w.writeByte(@backingInt(sim.Thesis.kind));
         try w.writeInt(u16, 1, .little);
         for ([_][]const u8{ state.written(), std.mem.sliceAsBytes(&rows) }) |bytes| {
             if (version == 2) try w.writeInt(u32, @intCast(bytes.len), .little);

@@ -32,7 +32,7 @@ var hub: usize = 0;
 var mode: Mode = .live;
 var page: usize = 0;
 var minute: usize = 0;
-var shown = [_]bool{true} ** 6;
+var shown: [6]bool = @splat(true);
 var next_sample: f32 = 0;
 var last_sample: ?usize = null;
 
@@ -48,7 +48,7 @@ fn startReplay(sharing: bool) void {
     for (&sims, 0..) |*s, i| {
         replays[i].count = 0;
         s.* = sim.Thesis.start();
-        s.policy = @enumFromInt(i);
+        s.policy = @fromBackingInt(@intCast(i));
         s.sharing = sharing;
         replays[i].push(metrics.metrics(s, null));
     }
@@ -142,7 +142,7 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
         r.DrawCircleV(marker, 3, ink);
         const value = line.data[selected][idx];
         var buf: [40]u8 = undefined;
-        const text = if (idx == 0 or idx == 1 or idx == 4) std.fmt.bufPrintZ(&buf, "{d:.0}", .{value}) catch unreachable else std.fmt.bufPrintZ(&buf, "{d:.2}", .{value}) catch unreachable;
+        const text = if (idx == 0 or idx == 1 or idx == 4) std.fmt.bufPrintSentinel(&buf, "{d:.0}", .{value}, 0) catch unreachable else std.fmt.bufPrintSentinel(&buf, "{d:.2}", .{value}, 0) catch unreachable;
         if (single) {
             var size: i32 = if (compact) 19 else 24;
             if (compact and ui.textWidth(size, text) + ui.textWidth(13, title) + 6 > right - l) size = 14;
@@ -162,7 +162,7 @@ fn plot(x: i32, y: i32, w: i32, h: i32, idx: usize, lines: []const Series, compa
     } else {
         ui.number(l, bottom + 10, 13, muted, "{d:.1} min", .{if (single) f(selected) / 6 else f(selected)});
         var buf: [80]u8 = undefined;
-        const range = std.fmt.bufPrintZ(&buf, "Range  {d:.1} to {d:.1}", .{ low, high }) catch unreachable;
+        const range = std.fmt.bufPrintSentinel(&buf, "Range  {d:.1} to {d:.1}", .{ low, high }, 0) catch unreachable;
         ui.label(right - ui.textWidth(13, range), bottom + 10, 13, muted, range);
     }
 }
@@ -188,8 +188,8 @@ pub fn draw(s: anytype, w: i32, h: i32, saved: bool) bool {
     ui.rect(0, 0, w, h, ui.base);
     ui.label(24, 22, 25, white, "Network results");
     inline for ([_][:0]const u8{ "Live", "Original logs", "Simulate" }, 0..) |name, i| {
-        if (ui.button(260 + 130 * i, 18, 122, if (i == 0 and saved) "Saved run" else name, @intFromEnum(mode) == i)) {
-            mode = @enumFromInt(i);
+        if (ui.button(260 + 130 * i, 18, 122, if (i == 0 and saved) "Saved run" else name, @backingInt(mode) == i)) {
+            mode = @fromBackingInt(@intCast(i));
             shown = @splat(true);
         }
     }
@@ -209,7 +209,7 @@ pub fn draw(s: anytype, w: i32, h: i32, saved: bool) bool {
     };
     switch (mode) {
         .live => {
-            ui.number(24, 76, 16, muted, "Current policy   {s}   /   10 s samples   /   last {d:.1} min", .{ sim.labels[@intFromEnum(s.policy)], f(lines[0].count - 1) / 6 });
+            ui.number(24, 76, 16, muted, "Current policy   {s}   /   10 s samples   /   last {d:.1} min", .{ sim.labels[@backingInt(s.policy)], f(lines[0].count - 1) / 6 });
             const names = @TypeOf(s.*).names;
             if (ui.button(w - 267, 65, 243, if (hub == 0) "All hubs" else names[hub - 1], true)) hub = (hub + 1) % (names.len + 1);
         },

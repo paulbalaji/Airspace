@@ -126,14 +126,14 @@ fn jobs(alloc: std.mem.Allocator, seeds: u16, rates: []const u8, weather: []cons
     if (seeds == 0 or options.seed_start > std.math.maxInt(u64) - @as(u64, seeds - 1)) return error.InvalidSeeds;
     var rows: std.ArrayList(Row) = .empty;
     errdefer rows.deinit(alloc);
-    var seen = std.StaticBitSet(7501).initEmpty();
+    var seen = std.StaticBitSet(7501).empty;
     var demands = std.mem.splitScalar(u8, rates, ',');
     while (demands.next()) |text| {
         const rate = try std.fmt.parseInt(u16, text, 10);
         if (rate > 7500) return error.InvalidRate;
         if (seen.isSet(rate)) return error.DuplicateScenario;
         seen.set(rate);
-        var winds = std.EnumSet(sim.Weather).initEmpty();
+        var winds = std.EnumSet(sim.Weather).empty;
         var conditions = std.mem.splitScalar(u8, weather, ',');
         while (conditions.next()) |name| {
             const wind = std.meta.stringToEnum(sim.Weather, name) orelse return error.InvalidWeather;

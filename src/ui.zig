@@ -40,7 +40,7 @@ pub fn caption(x: i32, y: i32, size: i32, tint: r.Color, s: [:0]const u8) void {
 }
 pub fn number(x: i32, y: i32, size: i32, tint: u32, comptime fmt: []const u8, args: anytype) void {
     var buf: [100]u8 = undefined;
-    label(x, y, size, tint, std.fmt.bufPrintZ(&buf, fmt, args) catch unreachable);
+    label(x, y, size, tint, std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch unreachable);
 }
 pub fn rect(x: i32, y: i32, w: i32, h: i32, tint: u32) void {
     r.DrawRectangle(x, y, w, h, c(tint));
