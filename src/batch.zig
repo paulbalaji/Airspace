@@ -189,7 +189,7 @@ const Slot = struct {
             fields: [*]Output,
         },
     },
-    launches: [16]World.Launches = undefined,
+    launches: [16]World.Launches = @splat(.{}),
     done: Atomic align(128) = .init(0),
 
     fn init(worlds: []World, index: u32, mode: Mode, check: bool) Slot {
@@ -216,6 +216,7 @@ const Slot = struct {
                     batch.wind = s.weather.wind();
                     batch.factor = s.weather.power(0);
                     for (&s.drones, 0..) |*d, id| {
+                        if (d.state != .idle) slot.launches[i].limit = id + 1;
                         if (d.state != .outbound and d.state != .returning) continue;
                         states[i][id] = Agent.from(id, d);
                         batch.include(id);
@@ -342,7 +343,7 @@ const Pool = struct {
                     if (self.paired and !self.check) slot.finishFirst(i);
                     flight.updates[i].count = 0;
                     const samples = if (self.paired) flight.following else flight.samples;
-                    world.stepWithMotion(&samples[i], &flight.updates[i]);
+                    world.stepWithMotion(&samples[i], &flight.updates[i], &slot.launches[i].limit);
                     if (self.paired and ticket + slots * self.width < self.tasks) slot.prepare(i);
                 },
             }
@@ -597,6 +598,37 @@ test "Metal sweep switches the last active ID from a zero-length waypoint to an 
     try std.testing.expectEqual(1, drone.route.index);
     try std.testing.expectEqual(.idle, drone.state);
     try std.testing.expectEqual(1, drone.battery);
+}
+
+test "Metal sweep switches the last waiting drone onto a pad across idle gaps" {
+    const worlds = try std.testing.allocator.alloc(World, slots);
+    defer std.testing.allocator.free(worlds);
+    worlds[0] = World.start();
+    worlds[0].rate = 0;
+    worlds[0].pads_per_depot = 1;
+    for (worlds[1..]) |*s| s.* = worlds[0];
+
+    // No aircraft are flying. The first tick frees a pad and the second
+    // must charge its replacement, even across a gap of idle IDs.
+    const s = &worlds[0];
+    const last = &s.drones[capacity - 1];
+    const first = &s.drones[last.depot];
+    const dock = &s.docks[last.depot];
+    first.state = .charging;
+    first.battery = 0.9999;
+    dock.busy = 1;
+    last.state = .waiting;
+    last.battery = 0.9999;
+    dock.line[0] = capacity - 1;
+    dock.count = 1;
+
+    defer batchDeinit();
+    try initMetal(worlds.len, .flight);
+    try hybrid(.sweep, worlds, 2, 2, false, .flight);
+    try std.testing.expectEqual(.idle, last.state);
+    try std.testing.expectEqual(1, last.battery);
+    try std.testing.expectEqual(0, dock.busy);
+    try std.testing.expectEqual(0, dock.count);
 }
 
 test "Metal sweep switches retain equal-distance turns at the wrapped bucket and an arriving neighbour" {

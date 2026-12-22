@@ -478,8 +478,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         // Resident flight changes legs only at launches, waypoints and arrivals.
         // Keep the CPU in charge of the route, queue and accounting transitions.
-        pub fn stepWithMotion(self: *Self, results: anytype, next: anytype) void {
-            self.stepInner(0.25, false, .sweep, .{}, .{ .results = results, .next = next });
+        pub fn stepWithMotion(self: *Self, results: anytype, next: anytype, limit: *usize) void {
+            self.stepInner(0.25, false, .sweep, .{ .prefix = limit }, .{ .results = results, .next = next });
         }
 
         fn beginTick(self: *Self, dt: f32, options: StepOptions) void {
@@ -528,7 +528,12 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             drone.route = if (metro) self.assignments[drone.order.stop].leg(self.elapsed, true) else plan(drone.pos, drone.target);
         }
 
-        pub const Launches = std.StaticBitSet(n);
+        // Only launches can extend the non-idle prefix during a Metal run.
+        // Include charging and waiting aircraft when seeding it at handoff.
+        pub const Launches = struct {
+            limit: usize = 0,
+            ids: std.StaticBitSet(n) = undefined,
+        };
 
         // Prepare N's dispatches once. Work assigned to an idle aircraft during
         // N can first move at N+1. Keep it idle in the N force snapshot.
@@ -536,13 +541,18 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const previous = self.elapsed;
             defer self.elapsed = previous;
             self.beginTick(0.25, .{});
-            launches.* = .empty;
+            launches.ids = .empty;
             for (&self.drones, 0..) |*d, i| switch (d.state) {
                 .idle => {
-                    if (self.queued == 0 or self.queues[d.depot].len == 0) continue;
+                    if (self.queued == 0) {
+                        if (i >= launches.limit) break;
+                        continue;
+                    }
+                    if (self.queues[d.depot].len == 0) continue;
                     self.dispatchIdle(d);
                     next.add(i, d, true);
-                    launches.set(i);
+                    launches.ids.set(i);
+                    launches.limit = @max(launches.limit, i + 1);
                     d.state = .idle;
                 },
                 .outbound, .returning => {
@@ -570,8 +580,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             };
         }
 
-        pub fn finishMotion(self: *Self, results: anytype, next: anytype, launches: *const Launches) void {
-            self.stepInner(0.25, false, .sweep, .{}, .{ .results = results, .next = next, .launched = launches });
+        pub fn finishMotion(self: *Self, results: anytype, next: anytype, launches: *Launches) void {
+            self.stepInner(0.25, false, .sweep, .{ .prefix = &launches.limit }, .{ .results = results, .next = next, .launched = &launches.ids });
         }
 
         const StepOptions = struct {
@@ -610,6 +620,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 switch (before) {
                     .idle => {
                         if (staged) {
+                            if (i >= limit) break;
                             if (!batch.launched.isSet(i)) continue;
                             drone.state = .outbound;
                         } else {
