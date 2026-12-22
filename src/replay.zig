@@ -13,7 +13,7 @@ const magic = "AIRSPACE";
 // London keeps its v3 wire format. Lisbon's v4 header adds the map and
 // depot fingerprint because checkpoints omit fixed scenario data.
 const format_version = 4;
-const interval = 120 * timeline.ticks_per_second;
+pub const interval = 120 * timeline.ticks_per_second;
 pub const max_minutes = 24 * 60;
 const ticks_per_minute = 60 * timeline.ticks_per_second;
 const header_len = magic.len + 4;
