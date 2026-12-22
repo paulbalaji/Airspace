@@ -10,7 +10,9 @@ const Hash = std.hash.Wyhash;
 pub const magic = "AIRHEAT1";
 
 fn key(kind: Kind, tick: usize, len: usize, hash: u64) u64 {
-    return Hash.hash(kind.sweepId(), std.mem.asBytes(&[_]u64{ @backingInt(kind), tick, len, hash }));
+    // V4 sidecars use the original map ID. The checkpoint length and hash
+    // distinguish the new battery counters even with identical map data.
+    return Hash.hash(kind.mapId(), std.mem.asBytes(&[_]u64{ @backingInt(kind), tick, len, hash }));
 }
 
 pub fn checksum(kind: Kind, tick: usize, len: usize, hash: u64, payload: []const u8) u64 {

@@ -483,7 +483,7 @@ fn cpu(worlds: []World, ticks: usize) !void {
 
 fn compare(reference: anytype, candidate: []const @TypeOf(reference[0])) !void {
     for (reference, candidate) |*a, *b| {
-        inline for (.{ "elapsed", "random", "stats", "delivered", "dropped", "queued", "requested", "until_next" }) |key| {
+        inline for (.{ "elapsed", "random", "stats", "delivered", "dropped", "range_drops", "grounded", "queued", "requested", "until_next" }) |key| {
             if (!std.meta.eql(@field(a, key), @field(b, key))) return error.AccountingMismatch;
         }
         for (&a.queues, &b.queues) |*x, *y| {
@@ -720,4 +720,24 @@ test "Metal sweep switches paired commands across full landing lists, wind equal
     try compare(expected, worlds);
     try std.testing.expect(worlds[0].active() > 0);
     for (worlds[1..]) |*s| try std.testing.expectEqual(5000, s.waiting());
+}
+
+test "Metal sweep switches remove a grounded drone from the second tick" {
+    const worlds = try std.testing.allocator.alloc(sim.Lisbon, slots);
+    defer std.testing.allocator.free(worlds);
+    worlds[0] = sim.Lisbon.start();
+    worlds[0].rate = 0;
+    const d = &worlds[0].drones[0];
+    d.pos.x += 120;
+    d.battery = 0.0001;
+    d.state = .returning;
+    for (worlds[1..]) |*s| s.* = worlds[0];
+    const start = d.pos;
+    defer batchDeinit();
+    try initMetal(sim.Lisbon, worlds.len, .flight);
+    try hybrid(.sweep, worlds, 3, 2, true, .flight);
+    try std.testing.expectEqual(1, worlds[0].grounded);
+    try std.testing.expectEqual(.grounded, d.state);
+    try std.testing.expectEqual(start, d.pos);
+    try std.testing.expectEqual(0, d.battery);
 }

@@ -70,7 +70,7 @@ Use `thesis`, `stress` or a Metro [city ID](../src/data/README.md). London uses 
 
 Pass 1 to 1,440 whole minutes and a new filename. Optional arguments, in order, are [policy](model.md#queue-policies) (`fcfs`, `sjf`, `llv`, `split`, `rate`, `hrrn`), orders/min (0 to 7,500) and wind (`calm`, `breeze`, `storm`). Defaults are FCFS, scenario demand and calm wind. Thesis only accepts calm.
 
-[Saved replays](replay.png) open paused with read-only settings. Drag the timeline or use the arrow keys to seek. Press **R** to rewind. Checkpoints are two minutes apart. The viewer caches five-second snapshots for short rewinds. London recordings use v3. The viewer preserves the original rounding of v1 and v2 files. Other cities use v4 and must match the [map fingerprint](../src/data/README.md#sweep-fingerprints).
+[Saved replays](replay.png) open paused with read-only settings. Drag the timeline or use the arrow keys to seek. Press **R** to rewind. Checkpoints are two minutes apart. The viewer caches five-second snapshots for short rewinds. London recordings use v3. The viewer preserves the original rounding of v1 and v2 files. Other cities use v5 with [battery limits](model.md#metro). Older v4 files and their heatmap indexes still work with the original flight rules. Both versions check the [map fingerprint](../src/data/README.md#sweep-fingerprints).
 
 ## Compare alternate futures
 
@@ -88,7 +88,7 @@ Each branch inherits the flights, queues and random state at noon. The CSV gives
 
 ![Mean airborne drones per 100 m cell in Metro London from noon to 12:05](congestion.png)
 
-Export the same noon window as the branch above. For repeated queries, index a v3 or v4 recording once.
+Export the same noon window as the branch above. For repeated queries, index a recording once (v3 or newer).
 
 ```sh
 zig build heatmap -Doptimize=fast -- day.airspace 172800 1200 > cells.csv

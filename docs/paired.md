@@ -19,6 +19,8 @@ For the held-out comparison, supply all six policies and at least two seeds. Usi
 
 ## Resume an interrupted sweep
 
+Outside London, start a fresh database for runs made with the new [battery limits](model.md#metro). Their fingerprints differ from earlier runs.
+
 Keep the binary and database together. Repeat only the Python command after an interruption. Change the worker count (8 here) freely. A different binary, city, fingerprint or experiment needs a new database.
 
 ```sh
