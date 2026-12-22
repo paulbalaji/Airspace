@@ -39,14 +39,28 @@ fn Worker(comptime Model: type) type {
             };
         }
 
+        // Only the first worker can start partway through an interval.
+        // Its grid is still empty, so a failed subtraction can be discarded.
+        fn suffix(self: *@This(), cache: *const Index, block: usize, skipped: usize) !void {
+            try cache.add(block, &self.grid);
+            try self.playback.restoreAt(&self.state, block);
+            var prefix: Grid = @splat(@splat(.{}));
+            try advance(&prefix, &self.state, skipped);
+            if (!subtract(&self.grid, &prefix)) return error.InvalidIndex;
+        }
+
         fn collectBlocks(self: *@This(), start: usize, end: usize, index: usize, workers: usize) !void {
             var block = (start / replay.interval + index) * replay.interval;
             while (block < end) : (block += workers * replay.interval) {
                 const first = @max(start, block);
                 const last = @min(end, block + replay.interval);
-                if (last - first == replay.interval) {
-                    if (self.cache) |cache| {
+                if (self.cache) |cache| {
+                    if (last - first == replay.interval) {
                         if (cache.add(first, &self.grid)) |_| continue else |_| {}
+                    } else if (first > block and first - block <= replay.interval / 2 and end > block + replay.interval) {
+                        if (self.suffix(cache, block, first - block)) |_| continue else |_| {
+                            self.grid = @splat(@splat(.{}));
+                        }
                     }
                 }
                 try self.playback.restoreAt(&self.state, first);
@@ -64,10 +78,11 @@ fn collect(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     try source.checkWindow(start, horizon);
     const playback = try replay.Playback(Model).init(source, alloc);
     const end = start + horizon;
-    const full = (start + replay.interval - 1) / replay.interval < end / replay.interval;
-    var cache: ?Index = if (full) Index.open(playback, alloc) catch null else null;
-    defer if (cache) |*idx| idx.deinit();
     const blocks = (end - 1) / replay.interval - start / replay.interval + 1;
+    const full = (start + replay.interval - 1) / replay.interval < end / replay.interval;
+    const suffix = blocks > 1 and start % replay.interval <= replay.interval / 2;
+    var cache: ?Index = if (full or suffix) Index.open(playback, alloc) catch null else null;
+    defer if (cache) |*idx| idx.deinit();
     const workers = try makeWorkers(Model, playback, alloc, blocks, if (cache) |*idx| idx else null);
     try runWorkers(Model, workers, start, end);
     const grid = &workers[0].grid;
@@ -133,6 +148,17 @@ pub fn buildIndex(comptime Model: type, source: replay.Source, alloc: std.mem.Al
     }
     try file.interface.flush();
     try out.link(source.io);
+}
+
+// Discard the entire first interval on failure.
+pub fn subtract(grid: *Grid, prefix: *const Grid) bool {
+    for (grid, prefix) |*dst, *src| for (dst, src) |*a, *b| {
+        if (a.airborne < b.airborne or a.pulses < b.pulses or a.queued < b.queued) return false;
+        a.airborne -= b.airborne;
+        a.pulses -= b.pulses;
+        a.queued -= b.queued;
+    };
+    return true;
 }
 
 pub fn merge(grid: *Grid, other: *const Grid) void {
@@ -263,21 +289,27 @@ test "heatmap export matches every cell across partial and exact checkpoint boun
     const alloc = arena.allocator();
     var state = sim.Thesis.start();
     state.rate = 60;
-    try replay.record(io, std.testing.allocator, tmp.dir, "blocks", 11, &state);
+    var plain_state = state;
+    try replay.record(io, std.testing.allocator, tmp.dir, "plain", 11, &plain_state);
+    const plain = try replay.Source.open(io, tmp.dir, "plain");
+    defer plain.close();
+    try replay.recordIndexed(io, std.testing.allocator, tmp.dir, "blocks", 11, &state);
     const source = try replay.Source.open(io, tmp.dir, "blocks");
     defer source.close();
 
     const k = replay.interval;
     const expected = try alloc.create(Grid);
-    for ([_][2]usize{ .{ k - 1, 2 }, .{ k, k }, .{ k + 1, 3 * k - 1 }, .{ 7, source.end - 7 } }) |window| {
+    for ([_][2]usize{ .{ k - 1, 2 }, .{ k, k }, .{ k + 1, 3 * k - 1 }, .{ k / 2, k + 1 }, .{ k / 2 + 1, k }, .{ 7, source.end - 7 } }) |window| {
         const start, const ticks = window;
         state = sim.Thesis.start();
         state.rate = 60;
         for (0..start) |_| state.step(0.25);
         expected.* = @splat(@splat(.{}));
         try advance(expected, &state, ticks);
-        const actual = try collect(sim.Thesis, source, alloc, start, ticks);
-        try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(actual));
+        for ([_]replay.Source{ plain, source }) |input| {
+            const actual = try collect(sim.Thesis, input, alloc, start, ticks);
+            try std.testing.expectEqualSlices(u8, std.mem.asBytes(expected), std.mem.asBytes(actual));
+        }
     }
 }
 
@@ -376,5 +408,15 @@ test "offline indexing rejects corrupt checkpoints including the unused last one
         try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "day.heatmap", .{}));
         std.mem.writeInt(u64, &bad, block.hash, .little);
         try file.writePositionalAll(io, &bad, block.offset - bad.len);
+    }
+}
+
+test "subtracting a prefix rejects underflow in any heatmap counter" {
+    var grid: Grid = @splat(@splat(.{}));
+    var prefix: Grid = @splat(@splat(.{}));
+    inline for (@typeInfo(Cell).@"struct".field_names) |field| {
+        @field(prefix[1][1], field) = 1;
+        try std.testing.expect(!subtract(&grid, &prefix));
+        @field(prefix[1][1], field) = 0;
     }
 }
