@@ -3,7 +3,7 @@ import io
 from itertools import product
 import unittest
 
-from forecast import DEPOTS, POLICIES, SCENARIOS, WINDOWS, evaluate, neighbours
+from forecast import DEPOTS, POLICIES, SCENARIOS, WINDOWS, evaluate, neighbours, samples
 
 
 def windows():
@@ -25,9 +25,16 @@ class ForecastTest(unittest.TestCase):
             self.assertEqual(float(r["clock_median_mae"]), 3 if r["seed"] == "20" else 7)
 
     def test_matches_past_arrivals_even_when_the_peak_moves(self):
-        training = {seed: [3, 5, 10, 8, seed] for seed in range(5)}
+        training = samples({seed: [3, 5, 10, 8, seed] for seed in range(5)})
         self.assertEqual(neighbours(training, [99, 3, 5, 10, 8]), [(s, 4) for s in range(5)])
         self.assertEqual(neighbours(training, [3]), [(s, 1) for s in range(5)])
+
+    def test_equal_distance_keeps_lower_seed_on_either_side(self):
+        training = samples({s: [9 if s < 2 else 11, 0] for s in range(8)})
+        self.assertEqual(neighbours(training, [10]), [(s, 1) for s in range(5)])
+        # The same squared distance (18) can round differently as a float.
+        training = samples({s: [0, 3, 3, 0] if s < 2 else [1, 1, 4, 0] for s in range(8)})
+        self.assertEqual(neighbours(training, [0, 0, 0]), [(s, 3) for s in range(5)])
 
     def test_rejects_incomplete_and_unpaired_exports_before_writing(self):
         rows = list(windows())
