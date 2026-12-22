@@ -759,6 +759,15 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         rect(x + @divTrunc(layout.map_width, 2) - 24, layout.divider, 48, 3, if (edge == .charts) mint else ui.muted);
         if (!saved and simulated) t.edited();
+        if (@import("builtin").is_test) try @import("viewer_test.zig").check(
+            layout,
+            view,
+            t,
+            simulated,
+            graphs,
+            layer.texture,
+            ready and history.peak.airborne > 0,
+        );
         // Buttons edit state after the map draws. Present the next frame before
         // sleeping, and let camera easing, replay seeks and heatmaps finish.
         wait = paused and !graphs and !dragging and !click and
@@ -767,4 +776,8 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
             (heat == .off or ready or target == end);
     }
     return null;
+}
+
+test "offscreen viewer" {
+    try @import("viewer_test.zig").run(viewer);
 }

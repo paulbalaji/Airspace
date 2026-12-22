@@ -1,0 +1,198 @@
+const std = @import("std");
+const r = @import("ray.zig").r;
+const sim = @import("sim.zig");
+const replay = @import("replay.zig");
+const metrics = @import("metrics.zig");
+const Orbit = @import("orbit.zig").Orbit;
+const Panels = @import("panels.zig");
+const expect = std.testing.expect;
+const gl = @cImport({
+    @cInclude("OpenGL/OpenGL.h");
+    @cInclude("OpenGL/gl3.h");
+    @cInclude("dlfcn.h");
+});
+
+fn lookup(name: [*:0]const u8) callconv(.c) ?*anyopaque {
+    return gl.dlsym(gl.RTLD_DEFAULT, name);
+}
+
+pub fn run(viewer: anytype) !void {
+    const attrs = [_]gl.CGLPixelFormatAttribute{ gl.kCGLPFAOpenGLProfile, gl.kCGLOGLPVersion_3_2_Core, gl.kCGLPFAAccelerated, gl.kCGLPFAAllowOfflineRenderers, 0 };
+    var fmt: gl.CGLPixelFormatObj = null;
+    var count: c_int = 0;
+    if (gl.CGLChoosePixelFormat(&attrs, &fmt, &count) != 0) return error.BadPixelFormat;
+    defer if (fmt != null) gl.CGLReleasePixelFormat(fmt);
+    if (fmt == null or count == 0) {
+        std.debug.print("SKIP: no accelerated CGL renderer available\n", .{});
+        return error.SkipZigTest;
+    }
+    var ctx: gl.CGLContextObj = null;
+    if (gl.CGLCreateContext(fmt, null, &ctx) != 0) return error.ContextCreationFailed;
+    defer gl.CGLReleaseContext(ctx);
+    if (gl.CGLSetCurrentContext(ctx) != 0) return error.ContextActivationFailed;
+    defer _ = gl.CGLSetCurrentContext(null);
+    r.SetTraceLogLevel(r.LOG_WARNING);
+    r.rlLoadExtensions(@ptrCast(@constCast(&lookup)));
+    r.rlglInit(1050, 730);
+    defer r.rlglClose();
+    // rlgl clears the default framebuffer once. CGL has none without a window.
+    const first = gl.glGetError();
+    try expect(first == gl.GL_NO_ERROR or first == gl.GL_INVALID_FRAMEBUFFER_OPERATION);
+    r.SetShapesTexture(.{ .id = r.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = r.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }, .{ .width = 1, .height = 1 });
+    defer r.UnloadRenderTexture(target);
+    defer @import("city.zig").deinit();
+    @import("ui.zig").init();
+    @import("charts.zig").init();
+
+    var effects = true;
+    var panels = Panels{};
+    const io = std.testing.io;
+    try std.Io.Dir.cwd().createDirPath(io, "zig-out/viewer");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    try expect(try viewer(sim.Thesis, null, alloc, &effects, &panels) == null);
+    try expect(frame == frames and checks == frames - 1);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const model = try alloc.create(sim.Metro);
+    model.* = sim.Metro.london();
+    try replay.record(io, alloc, tmp.dir, "test.airspace", 1, model);
+    const file = try replay.Source.open(io, tmp.dir, "test.airspace");
+    defer file.close();
+    saved = true;
+    frame = 0;
+    checks = 0;
+    panels = .{};
+    try expect(try viewer(sim.Metro, file, alloc, &effects, &panels) == null);
+    try expect(frame == frames and checks == frames - 1);
+    try expect(gl.glGetError() == gl.GL_NO_ERROR);
+}
+
+// Only the smoke test links these replacements for window and input functions.
+// The same raylib renderer draws both the map cache and the final frame.
+const frames = 17;
+var target: r.RenderTexture2D = .{};
+var saved = false;
+var frame: usize = 0;
+var checks: usize = 0; // The full-screen chart bypasses map drawing for one frame.
+var key: c_int = 0;
+var x: c_int = -1;
+var y: c_int = -1;
+
+export fn GetScreenWidth() c_int {
+    return target.texture.width;
+}
+export fn GetScreenHeight() c_int {
+    return target.texture.height;
+}
+export fn GetMouseX() c_int {
+    return x;
+}
+export fn GetMouseY() c_int {
+    return y;
+}
+export fn GetMousePosition() r.Vector2 {
+    return .{ .x = @floatFromInt(x), .y = @floatFromInt(y) };
+}
+export fn IsMouseButtonPressed(button: c_int) bool {
+    return button == 0 and x >= 0;
+}
+export fn IsKeyPressed(k: c_int) bool {
+    return key == k;
+}
+export fn GetTime() f64 {
+    return 0;
+}
+export fn BeginDrawing() void {
+    r.BeginTextureMode(target);
+}
+export fn EndTextureMode() void {
+    r.BeginTextureMode(target);
+}
+export fn EndDrawing() void {
+    r.rlDrawRenderBatchActive();
+    frame += 1;
+}
+
+export fn WindowShouldClose() bool {
+    if (frame >= frames) return true;
+    if (frame == 0 or frame == 10) {
+        if (target.id != 0) {
+            r.rlDisableFramebuffer();
+            r.UnloadRenderTexture(target);
+        }
+        target = if (frame == 0) r.LoadRenderTexture(1050, 730) else r.LoadRenderTexture(1920, 1080);
+    }
+    x = -1;
+    y = -1;
+    key = 0;
+
+    // Seek a saved flight before loading its airborne map. The one-minute
+    // recording fits in seven 32-tick batches from this position.
+    switch (frame) {
+        0 => key = if (saved) r.KEY_RIGHT else r.KEY_SPACE,
+        1 => if (saved) {
+            key = r.KEY_B;
+        },
+        9 => click(1015, 30), // dock on the left
+        11 => click(380, GetScreenHeight() - 170), // open the chart strip
+        13 => key = r.KEY_G,
+        14 => click(500, 30), // real time, unavailable during replay
+        15 => click(610, 30), // simulated
+        16 => key = r.KEY_D,
+        else => {},
+    }
+    return false;
+}
+
+fn click(mx: i32, my: i32) void {
+    x = mx;
+    y = my;
+}
+
+var baseline: metrics.Summary = undefined;
+var camera: Orbit = undefined;
+pub fn check(layout: Panels.Layout, view: Orbit, t: anytype, simulated: bool, graphs: bool, texture: r.Texture, heat: bool) !void {
+    r.rlDrawRenderBatchActive();
+    try expect(gl.glGetError() == gl.GL_NO_ERROR);
+    checks += 1;
+    const left = frame >= 9 and frame < 16;
+    const scale: i32 = if (frame < 10) 2 else 1;
+    try expect(target.id != 0 and texture.id != 0);
+    try std.testing.expectEqual(if (left) @as(i32, 280) else 0, layout.map_x);
+    try expect(layout.map_width == GetScreenWidth() - 280);
+    try expect(texture.width == layout.map_width * scale);
+    try expect(texture.height == layout.mapHeight() * scale);
+    try expect(simulated == (saved or frame != 14));
+    try expect(graphs == (frame == 11));
+    try std.testing.expectEqual(if (saved) @as(usize, 40) else 4800, t.position());
+    const totals = metrics.summary(&t.state, null);
+    if (frame == 0) {
+        try expect(totals[1] > 0);
+        baseline = totals;
+        camera = view;
+    }
+    try std.testing.expectEqualDeep(baseline, totals);
+    try std.testing.expectEqualDeep(camera, view);
+    if (saved and frame >= 8) try expect(heat);
+    if (frame != 8 and frame != 10) return;
+
+    var img = r.LoadImageFromTexture(target.texture);
+    defer r.UnloadImage(img);
+    try expect(img.data != null);
+    r.ImageFlipVertical(&img);
+    // Reject an empty or transparent map even when the HUD still renders.
+    var lit: usize = 0;
+    for (1..17) |row| for (1..17) |col| {
+        const px = layout.map_x + @divTrunc(layout.map_width * @as(i32, @intCast(col)), 17);
+        const py = 65 + @divTrunc(layout.mapHeight() * @as(i32, @intCast(row)), 17);
+        const pixel = r.GetImageColor(img, px, py);
+        if (pixel.a != 0 and pixel.b > 50) lit += 1;
+    };
+    try expect(lit > 32);
+    var buf: [80]u8 = undefined;
+    const path = try std.fmt.bufPrintZ(&buf, "zig-out/viewer/{s}-{s}.png", .{ if (saved) "replay" else "live", if (frame == 8) "right" else "left" });
+    try expect(r.ExportImage(img, path.ptr));
+}

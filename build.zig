@@ -39,6 +39,10 @@ pub fn build(b: *std.Build) void {
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = target, .optimize = optimize }) });
     b.step("bench", "Measure headless fleet scaling").dependOn(&b.addRunArtifact(bench).step);
     if (target.result.os.tag == .macos) {
+        const viewer_test = b.addTest(.{ .root_module = app, .filters = &.{"offscreen viewer"} });
+        const smoke = b.addRunArtifact(viewer_test);
+        smoke.has_side_effects = true;
+        b.step("viewer-test", "Render and check the viewer without a window").dependOn(&smoke.step);
         const audit = b.createModule(.{ .root_source_file = b.path("src/audit.zig"), .target = target, .optimize = optimize, .link_libc = true });
         audit.addCSourceFile(.{ .file = b.path("src/audit.m"), .flags = &.{"-fobjc-arc"} });
         audit.linkFramework("Metal", .{});

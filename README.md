@@ -26,6 +26,8 @@ zig build bench -Doptimize=ReleaseFast
 zig build sharing -Doptimize=ReleaseFast > sharing.csv
 ```
 
+On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -Doptimize=ReleaseFast --summary all` renders the viewer without opening a window. It checks the dock, chart and clock controls and a temporary Metro replay heatmap at 1050 × 730 and 1920 × 1080. Inspect the four PNGs in `zig-out/viewer/`. The test reports a skip if CGL has no accelerated renderer.
+
 ## Run paired Metro experiments
 
 Compare all six dispatch policies on the same orders. This example runs 432 simulations of 6,000 drones each.
