@@ -2,9 +2,9 @@
 
 A native Zig simulator for drone delivery networks. Watch a fleet cross London, change how orders are dispatched, and compare the results with the original [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339).
 
-![Tower Bridge lifts for a sailing barge as an Uber Boat passes HMS Belfast. Delivery drones pulse cyan as they steer apart over the south bank.](docs/thames.gif)
+![Rain sweeps across Tower Bridge as it lifts for a sailing barge. An Uber Boat passes HMS Belfast and delivery drones pulse cyan as they steer apart.](docs/thames.gif)
 
-Select **3,000** and press **7** at **02:30** to replay the scene. Cyan rings show avoidance manoeuvres. Watch the [6,000-drone overview](docs/avoidance.gif) to see where they cluster. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+Select **3,000**, press **7** and click **Wind** twice for the storm. The bridge starts lifting at **02:30**. Cyan rings show avoidance manoeuvres. [Toggle the rain with W](#weather-over-tower-bridge). Watch the [6,000-drone overview](docs/avoidance.gif) to see where they cluster. Map © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 ## Run locally
 
@@ -183,11 +183,13 @@ zig build audit -Doptimize=ReleaseFast -- cpu metro
 
 ![Rain and mist switch on as Tower Bridge lifts, a sailing barge passes and drones steer apart.](docs/storm.gif)
 
-The wind holds at 7 m/s throughout the clip. Press **W** or click **Weather FX** to toggle the [rain and mist](docs/storm.png). Wind still affects speed and battery use. Effects start enabled, run at normal speed during fast playback, freeze on pause and stay off heatmaps.
+The wind holds at 7 m/s throughout both clips. Press **W** or click **Weather FX** to toggle the [rain and mist](docs/storm.png). Wind still affects speed and battery use. Effects start enabled, run at normal speed during fast playback, freeze on pause and stay off heatmaps.
 
 To try it, select **3,000** or **6,000** and click **Wind** twice to go from calm through a breeze to a storm. Press **7** for the river view. To record a storm for later playback, run `zig build record -Doptimize=ReleaseFast -- metro 15 storm.airspace fcfs 3000 storm`.
 
 ### London landmarks
+
+Scroll to zoom around the pointer. At city scale, main roads and the Thames stand out and numbered pins identify Metro hubs. As you zoom in, hub names, local streets and building details appear. In the larger fleets, dots become heading arrows, then individual aircraft with rotors. The pink compass pointer tracks north as you rotate and tilt.
 
 The offline city covers 18 × 11 km. It contains 131,847 building features and 13,467 building parts on 198 tiles. Heights use mapped values, level counts or estimates. Press **M** and **5** to inspect Tower Bridge. See [landmark dimensions and sources](docs/landmarks.md).
 
@@ -255,7 +257,7 @@ Select **6,000** for 20 depots and 1,024 mapped destinations. Hover over numbere
 
 Nine fixed restriction polygons use published boundaries and simplified approximations. Two fictional exercises close the amber zones from 02:00 to 05:00 and 09:00 to 12:00. Scrub across an amber interval to see them appear and expire. Dispatchers anticipate closures on outbound and return legs. [Sources, assumptions and routing details](docs/restrictions.md).
 
-![Metro London with temporary closures in amber and permanent simulation restrictions in red](docs/metro.png)
+![Metro London with temporary closures in amber and permanent simulation restrictions in rose](docs/metro.png)
 
 ## Stress test
 
