@@ -184,7 +184,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         const scenario = @import("scenario.zig");
         pub const names = if (metro) scenario.metro_names else if (thesis) scenario.campus_names else scenario.names;
         const slots = if (metro) scenario.metro_depots.len else 5;
-        const stops = if (metro) 1024 else 128;
+        pub const stops = if (metro) 1024 else 128;
         pub const hubs = names.len;
         const per_hub = (n + hubs - 1) / hubs;
         const Dock = struct {
@@ -393,15 +393,21 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
 
         /// Advance one fixed tick. The caller controls wall-clock playback speed.
         pub fn step(self: *Self, dt: f32) void {
-            self.stepInner(dt, true);
+            self.stepInner(dt, true, null);
         }
 
         // Across independent worlds the caller already occupies the worker pool.
         pub fn stepSerial(self: *Self, dt: f32) void {
-            self.stepInner(dt, false);
+            self.stepInner(dt, false, null);
         }
 
-        fn stepInner(self: *Self, dt: f32, comptime parallel: bool) void {
+        // Redirect only new demand. Existing orders keep their original stop
+        // and return route when a neighbourhood burst starts or ends.
+        pub fn stepMapped(self: *Self, dt: f32, destinations: *const [stops]usize) void {
+            self.stepInner(dt, false, destinations);
+        }
+
+        fn stepInner(self: *Self, dt: f32, comptime parallel: bool, destinations: ?*const [stops]usize) void {
             if (dt <= 0) return;
             self.elapsed += dt;
             if (self.rate > 0) {
@@ -409,7 +415,8 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                 self.until_next -= dt * self.rate / 60;
                 const rng = self.random.random();
                 while (self.until_next <= 0) {
-                    const stop = if (thesis) 0 else rng.uintLessThan(usize, self.homes.len);
+                    const draw = if (thesis) 0 else rng.uintLessThan(usize, self.homes.len);
+                    const stop = if (destinations) |map| map[draw] else draw;
                     const home = if (thesis) block: {
                         while (true) {
                             const pt = Point{ .x = 680 + (rng.float(f32) - 0.5) * 4800, .z = -400 + (rng.float(f32) - 0.5) * 3800 };
