@@ -30,34 +30,38 @@ On macOS with the dynamic raylib library from Homebrew, `zig build viewer-test -
 
 ## Throughput since the first commit
 
-![Throughput at eight commits, starting at 1×. The thesis report peaks at 3.30× on commit 16 and reaches 2.07× on commit 72. The 6,000-drone simulation drops to 0.25× on commit 31 and recovers to 0.44× on commit 72.](docs/throughput.svg)
+![London throughput on an M5 Pro. Both workloads start at 1×. At commit 74 the thesis report reaches 9.65× and the 6,000-drone simulation reaches 0.66×. Horizontal repulsion starts at commit 31.](docs/throughput.svg)
 
-The thesis report runs at **2.07×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
+The thesis report runs at **9.65×** its [original speed](https://github.com/paulbalaji/airspace/commit/acb87d5). [Commit 16](https://github.com/paulbalaji/airspace/pull/6) put its 12 independent simulations on multiple cores.
 
-[Commit 31](https://github.com/paulbalaji/airspace/pull/20) introduced horizontal repulsion. Throughput for 6,000 drones fell to **0.25×** the original speed. By [commit 72](https://github.com/paulbalaji/airspace/pull/118), after [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39), it reached **0.44×** the original speed, or **1.74×** the first version with repulsion.
+[Adding repulsion](https://github.com/paulbalaji/airspace/pull/20) took the 6,000-drone simulation from **2.15×** at commit 30 to **0.23×** at commit 31. By [commit 74](https://github.com/paulbalaji/airspace/pull/122), after [parallel scans](https://github.com/paulbalaji/airspace/pull/22) and [parallel movement](https://github.com/paulbalaji/airspace/pull/39), it reached **0.66×** the original speed, or **2.88×** the first version with repulsion.
 
-Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on one GitHub-hosted Mac (virtual M1, three CPUs, Zig 0.16.0 ReleaseFast). The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
+Each bar divides the first commit’s median wall time by the median at that revision. Six trials per revision ran in alternating order on a 15-core Apple M5 Pro with macOS 27.3 and Zig 0.16.0 ReleaseFast. The report includes startup and CSV output. The five-depot simulation times 300 simulated seconds after warmup. Both use the CPU. The inputs stayed fixed but steering changed delivery outcomes.
 
 [Raw trials](docs/throughput.csv) · [Run the benchmark](scripts/bench_history.py) with `python3 scripts/bench_history.py` from a full clone.
 
 ### Repulsion off and on
 
-With 6,000 drones, the same build ran at **1,147× real time with repulsion off** and **328× with it on**. Turning it off removes horizontal steering around aircraft and walls. Route planning and altitude reservations stay active. The two runs saw the same orders, but steering changed flight times, charging queues and deliveries.
+At 6,000 drones, the M5 Pro ran at **3,023× real time with repulsion off** and **1,086× with it on**. With repulsion off, the latest build ran at **1.80×** the speed of the first commit (99.230 ms vs 178.570 ms for the same 300 simulated seconds).
+
+Turning repulsion off removes horizontal steering around aircraft and walls. Route planning and altitude reservations stay active. The two runs saw the same orders, but steering changed flight times, charging queues and deliveries.
 
 | Drones | Off, wall ms | On, wall ms | Off, delivered | On, delivered |
 |---:|---:|---:|---:|---:|
-| 60 | 1.130 | 2.170 | 93 | 94 |
-| 1,000 | 31.205 | 101.525 | 1,681 | 1,590 |
-| 3,000 | 120.415 | 383.515 | 4,915 | 4,397 |
-| 6,000 | 261.475 | 915.955 | 9,792 | 8,286 |
+| 60 | 0.975 | 1.875 | 93 | 94 |
+| 1,000 | 14.360 | 45.955 | 1,681 | 1,590 |
+| 3,000 | 50.665 | 119.720 | 4,915 | 4,397 |
+| 6,000 | 99.230 | 276.175 | 9,792 | 8,286 |
 
-[Six paired trials](docs/repulsion.csv) per fleet on a separate virtual M1 with three CPUs, Zig 0.16.0 ReleaseFast. Each pair alternates which mode runs first. The table shows median wall time and deliveries during 300 simulated seconds after 150 seconds of warmup. The five-depot London benchmark uses seed 724, FCFS, calm weather and one expected order per drone per minute.
+[Six paired trials](docs/repulsion.csv) per fleet alternate which mode runs first. The table shows median wall time and deliveries during 300 simulated seconds after 150 seconds of warmup. The five-depot London benchmark uses seed 724, FCFS, calm weather and one expected order per drone per minute.
 
 ```sh
 zig build bench -Doptimize=ReleaseFast -- --repulsion both
 ```
 
 Use `on` (default) or `off` for a single pass. In the viewer, press **P** or click **Lateral repulsion** to restart the active clock with the same seed and current settings. Each clock remembers its own mode. Saved replays stay read-only.
+
+[Earlier results on a three-CPU virtual M1](https://github.com/paulbalaji/airspace/blob/bd82d85933559e2602e9c0a5b573ba614c363136/README.md#throughput-since-the-first-commit) include the hosted runner’s chart and raw timings.
 
 ## Run paired Metro experiments
 
@@ -351,14 +355,14 @@ Switch to **3,000 drones** for five depots, 128 mapped destinations, varying pay
 
 ![Three thousand drones in the five-hub scenario with charging queues and a Westminster exclusion zone](docs/stress.png)
 
-The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These are medians of four local runs on an Apple M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
+The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 600 warm-up ticks. It uses FCFS, calm conditions and one expected request per aircraft per minute. Every row uses the five-depot stress workload, including the 6,000-aircraft row. These medians use the six [repulsion-on trials](#repulsion-off-and-on) on the M5 Pro with Zig 0.16.0 ReleaseFast. They include counting airborne drones each tick and exclude rendering, initialisation and CSV output.
 
 | Fleet | Mean airborne (rounded down) | Wall time for 300 simulated seconds (ms) | Time per tick (µs) |
 | ---: | ---: | ---: | ---: |
-| 60 | 27 | 1.24 | 1.03 |
-| 1,000 | 477 | 42.15 | 35.13 |
-| 3,000 | 1,386 | 128.91 | 107.42 |
-| 6,000 | 2,777 | 289.07 | 240.89 |
+| 60 | 27 | 1.875 | 1.565 |
+| 1,000 | 477 | 45.955 | 38.300 |
+| 3,000 | 1,386 | 119.720 | 99.765 |
+| 6,000 | 2,777 | 276.175 | 230.145 |
 
 On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 768 moving aircraft. Each range reads the same snapshot of nearby traffic. A second parallel pass moves aircraft before the simulation commits arrivals, energy totals and altitude reservations in drone ID order. Results merge in drone ID order so equal threats resolve the same way as in the serial scan. Smaller loads and other platforms use the serial scan.
 
