@@ -158,7 +158,7 @@ The [headless benchmark](src/bench.zig) times 1,200 quarter-second ticks after 6
 | 3,000 | 1,386 | 128.91 | 107.42 |
 | 6,000 | 2,777 | 289.07 | 240.89 |
 
-On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 768 moving aircraft. Each range reads the same snapshot of nearby traffic. Results merge in drone ID order so equal threats resolve the same way as in the serial scan. Smaller loads and other platforms use the serial scan.
+On macOS, [repulsion](src/repulsion.zig) switches to four parallel ranges at 768 moving aircraft. Each range reads the same snapshot of nearby traffic. A second parallel pass moves aircraft before the simulation commits arrivals, energy totals and altitude reservations in drone ID order. Results merge in drone ID order so equal threats resolve the same way as in the serial scan. Smaller loads and other platforms use the serial scan.
 
 ## Origins and licensing
 
