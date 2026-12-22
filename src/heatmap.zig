@@ -5,7 +5,7 @@ const heat = @import("heat_index.zig");
 const Index = heat.Index;
 const Io = std.Io;
 
-// 100 m cells over each city extract (src/data/README.md). Even if all
+// 100 m cells over each delivery area (src/data/README.md). Even if all
 // 6,000 drones occupy one cell for a day, its 2,073,600,000 ticks fit u32.
 pub const Cell = struct {
     airborne: u32 = 0,

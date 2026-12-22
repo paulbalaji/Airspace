@@ -44,10 +44,11 @@ const Tile = struct {
     }
 };
 pub const Map = enum { london, lisbon };
-const Mesh = struct { directory: []const u8, data: []const u8 };
+
+const Mesh = struct { directory: []const u8, data: []const u8, half_extent: [2]f32 };
 const meshes = std.EnumArray(Map, Mesh).init(.{
-    .london = .{ .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") },
-    .lisbon = .{ .directory = @embedFile("data/lisbon/tiles.bin"), .data = @embedFile("data/lisbon/map.bin") },
+    .london = .{ .half_extent = .{ 120, 75 }, .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") },
+    .lisbon = .{ .half_extent = .{ 90, 55 }, .directory = @embedFile("data/lisbon/tiles.bin"), .data = @embedFile("data/lisbon/map.bin") },
 });
 const stride = 18;
 const max_tiles = blk: {
@@ -89,6 +90,7 @@ fn load(mesh: Mesh, tiles: []Tile) void {
     defer std.heap.page_allocator.free(deltas);
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
     if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid city shader");
+    r.SetShaderValue(shader.?, r.GetShaderLocation(shader.?, "mapHalfExtent"), &mesh.half_extent, r.SHADER_UNIFORM_VEC2);
     scale_location = r.rlGetLocationUniform(shader.?.id, "metresPerPixel");
     // Decode directly into a single mapped pair. Each tile retains its own
     // 16-bit index space, based at its first vertex in the shared buffer.
