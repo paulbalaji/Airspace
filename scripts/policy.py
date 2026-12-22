@@ -1,0 +1,64 @@
+"""Compare a demand and weather lookup table with the best fixed dispatch policy."""
+import csv
+from decimal import Decimal, InvalidOperation
+import sys
+
+POLICIES = ("fcfs", "sjf", "llv", "split", "rate", "hrrn")
+METRICS = ("profit_gbp", "delivered", "dropped", "mean_wait_s")
+
+
+def evaluate(rows, output):
+    trials = {}
+    seeds, conditions, durations = set(), set(), set()
+    for row in rows:
+        seed = int(row["seed"])
+        condition = int(row["orders_per_min"]), row["weather"]
+        durations.add(int(row["minutes"]))
+        seeds.add(seed)
+        conditions.add(condition)
+        policies = trials.setdefault((seed, condition), {})
+        policy = row["policy"]
+        if policy in policies:
+            raise ValueError(f"duplicate {policy} for seed {seed}, {condition}")
+        metrics = {key: Decimal(row[key]) for key in METRICS}
+        if not all(x.is_finite() for x in metrics.values()):
+            raise ValueError("nonfinite metric")
+        metrics["requested"] = int(row["requested"])
+        policies[policy] = metrics
+
+    if len(seeds) < 2 or len(durations) != 1:
+        raise ValueError("need at least two seeds at a single duration")
+    if len(trials) != len(seeds) * len(conditions):
+        raise ValueError("each seed must cover the same demand and weather conditions")
+    for key, policies in trials.items():
+        if policies.keys() != set(POLICIES) or len({row["requested"] for row in policies.values()}) != 1:
+            raise ValueError(f"expected six policies with matched demand for {key}")
+
+    # Hold out whole seeds. Each policy has the same number of training runs,
+    # so total and mean profit have the same winner. Ties follow POLICIES.
+    seeds = sorted(seeds)
+    train, test = seeds[:len(seeds) // 2], seeds[len(seeds) // 2:]
+
+    def winner(cases):
+        def profit(policy):
+            return sum(trials[seed, case][policy]["profit_gbp"] for seed in train for case in cases)
+        return max(POLICIES, key=profit)
+
+    fixed = winner(conditions)
+    table = {case: winner([case]) for case in sorted(conditions)}
+    writer = csv.writer(output, lineterminator="\n")
+    minutes = durations.pop()
+    writer.writerow(["minutes", "seed", "orders_per_min", "weather", "fixed", "selected"] +
+                    [f"{choice}_{key}" for key in METRICS for choice in ("fixed", "selected")])
+    for seed in test:
+        for case, selected in table.items():
+            scores = trials[seed, case]
+            writer.writerow([minutes, seed, *case, fixed, selected] +
+                            [scores[p][key] for key in METRICS for p in (fixed, selected)])
+
+
+if __name__ == "__main__":
+    try:
+        evaluate(csv.DictReader(sys.stdin), sys.stdout)
+    except (ValueError, InvalidOperation, TypeError, KeyError) as error:
+        sys.exit(f"Invalid sweep CSV: {error}")

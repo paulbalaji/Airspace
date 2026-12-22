@@ -38,6 +38,18 @@ Pass minutes (1 to 1,440), number of seeds starting at 42, comma-separated integ
 
 Each run starts with full batteries and empty queues. Rows follow demand, weather, seed and policy order, regardless of completion order. The CSV reports whole-run network totals. Mean wait and delivery times cover delivered orders only. Check drops alongside them. Output starts once all runs finish.
 
+### Compare policy selection on held-out seeds
+
+Run `python3 scripts/policy.py < study.csv > held-out.csv` on a Metro sweep with at least two seeds. The script uses the lower half of the sorted seeds for training, rounded down. It learns the highest-profit policy for each demand and weather combination and selects a single fixed policy by mean profit across all training runs. Ties follow the simulator's policy order.
+
+Each output row compares both choices on one unseen seed under the same demand and weather. Check profit, deliveries, drops and mean wait together. This offline test only covers the combinations present in training. It leaves the live dispatch controls unchanged.
+
+### Measure throughput across Macs
+
+On macOS with Zig 0.16.0, run `python3 scripts/scale.py > scale.csv` from a clean checkout. It builds once, warms up, then times four alternating sweeps per worker count. Each sweep simulates one hour across 30 two-minute Metro runs (seeds 42 to 46, all six policies, calm, 6,000 orders/min). One worker runs one simulation at a time with internal parallelism. Larger counts run independent simulations.
+
+Compare matching revisions and SHA-256 values first. The CSV records each process's wall time including startup and output, peak resident bytes, simulated hours per wall hour and host details. Keep power and thermal conditions comparable. Compare median wall times at each host's fastest worker count for total throughput.
+
 ## Record a day and replay it later
 
 Run the simulation without opening a window, then load the saved run in the viewer. Only playback needs raylib.
@@ -51,7 +63,7 @@ Choose `thesis`, `stress` or `metro`, followed by the duration in whole minutes 
 
 The viewer opens paused at the start of the run. [See the same run at noon.](docs/replay.png) Drag the timeline, press **Space** to play, **←** or **→** to skip ten seconds, **Shift** with either arrow to step 250 ms, or **R** to rewind. **G** shows the last hour of network and depot charts at the playhead. The recorded settings are read-only.
 
-The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 65 seconds and wrote 136 MiB on an M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
+The recorder compresses each two-minute checkpoint independently and samples charts every ten seconds. Jumping to a different two-minute interval restores its checkpoint. Within that interval the viewer keeps a snapshot every five seconds for short rewinds. The example above took 53 seconds and wrote 136 MiB on a 15-core M5 Pro. This viewer also reads the original uncompressed recordings. Older viewers cannot open new files.
 
 ## Compare alternate futures
 
