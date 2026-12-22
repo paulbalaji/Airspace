@@ -21,6 +21,13 @@ fn place(x: f32, z: f32, angle: f32) void {
     r.rlTranslatef(x / 100, 0, z / 100);
     r.rlRotatef(angle, 0, 1, 0);
 }
+// Conservative spheres in metres, centred at ground level. Skip the
+// immediate-mode geometry before applying the model transform.
+fn begin(view: city.View, x: f32, z: f32, radius: f32, angle: f32) bool {
+    if (!view.visible(.{ x / 100, 0, z / 100 }, .{ radius / 100, radius / 100 })) return false;
+    place(x, z, angle);
+    return true;
+}
 fn block(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, tint: u32) void {
     r.DrawCube(v(x, y + h / 2, z), w / 100, h / 100, d / 100, color(tint));
 }
@@ -37,8 +44,8 @@ fn phase(i: usize, div: f32) f32 {
 fn rim(angle: f32, x: f32, radius: f32) Vec {
     return v(x, 71 + radius * @cos(angle), radius * @sin(angle));
 }
-fn eye() void {
-    place(-672, 740, -7.3);
+fn eye(view: city.View) void {
+    if (!begin(view, -672, 740, 150, -7.3)) return;
     defer r.rlPopMatrix();
     for (sides) |s| {
         rod(v(39, 3, 32 * s), v(6, 71, 0), 1.7, ivory);
@@ -66,8 +73,8 @@ fn facade(a: Vec, b: Vec, c: Vec, d: Vec, tint: u32) void {
     r.DrawTriangle3D(a, b, c, color(tint));
     r.DrawTriangle3D(a, c, d, color(tint));
 }
-fn shard() void {
-    place(1635, 622, 14);
+fn shard(view: city.View) void {
+    if (!begin(view, 1635, 622, 320, 14)) return;
     defer r.rlPopMatrix();
     const heights = [_]f32{ 287, 298, 309.6, 282, 276, 303, 291, 296 };
     const glass = [_]u32{ 0x6f9baa, 0x4f778e, 0x90b8c9, 0x66889c, 0x40657f, 0x85aac5, 0x527b90, 0x749bb0 };
@@ -95,8 +102,8 @@ fn shell(level: usize, index: usize) Vec {
     const angle = phase(index + level, 36);
     return v(radii[level] * @cos(angle), heights[level], radii[level] * @sin(angle));
 }
-fn gherkin() void {
-    place(2059, -498, 0);
+fn gherkin(view: city.View) void {
+    if (!begin(view, 2059, -498, 190, 0)) return;
     defer r.rlPopMatrix();
     for (0..12) |level| for (0..36) |j| {
         const a = shell(level, j);
@@ -110,8 +117,8 @@ fn gherkin() void {
     };
 }
 
-fn cathedral() void {
-    place(800, -420, 17);
+fn cathedral(view: city.View) void {
+    if (!begin(view, 800, -420, 140, 17)) return;
     defer r.rlPopMatrix();
     block(0, 0, 0, 152, 29, 42, stone);
     block(0, 0, 0, 37, 30, 83, stone);
@@ -192,8 +199,8 @@ fn bascule(s: f32, lift: f32) void {
     block(0, 0, -s * 32.7, 18, 1.5, 0.6, steel);
 }
 
-fn bridge(lift: f32) void {
-    place(2404, 499, -23);
+fn bridge(view: city.View, lift: f32) void {
+    if (!begin(view, 2404, 499, 160, -23)) return;
     defer r.rlPopMatrix();
     for (sides) |s| {
         bascule(s, lift);
@@ -330,8 +337,8 @@ fn belfast() void {
     }
 }
 
-fn elizabeth() void {
-    place(-1011, 1034, 13);
+fn elizabeth(view: city.View) void {
+    if (!begin(view, -1011, 1034, 110, 13)) return;
     defer r.rlPopMatrix();
     block(0, 0, 0, 12, 65, 12, stone);
     for (0..4) |face| {
@@ -365,12 +372,12 @@ fn elizabeth() void {
     drum(0, 94, 0, 0.45, 0, 2, 6, gold);
 }
 
-pub fn draw(lift: f32) void {
-    eye();
-    shard();
-    gherkin();
-    cathedral();
-    bridge(lift);
-    belfast();
-    elizabeth();
+pub fn draw(view: city.View, lift: f32) void {
+    eye(view);
+    shard(view);
+    gherkin(view);
+    cathedral(view);
+    bridge(view, lift);
+    if (view.visible(.{ 19.91, 0, 3.815 }, .{ 1.2, 1.2 })) belfast();
+    elizabeth(view);
 }

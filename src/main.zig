@@ -529,19 +529,21 @@ fn viewer(comptime Model: type, source: ?replay.Source, arena: std.mem.Allocator
         }
         // Only invalidate the city cache for movement at river detail scale.
         // The boats run within 11 map units of Tower Bridge.
-        const offset = view.pivot - V3{ 24.04, 0.03, 4.99 };
         const basis = view.basis();
-        const span = cam.fovy * viewport.width / viewport.height;
-        const river = cam.fovy < 13 and
-            @abs(@reduce(.Add, offset * basis.right)) <= 11 + span / 2 and
-            @abs(@reduce(.Add, offset * basis.up)) <= 11 + cam.fovy / 2;
+        const scene = city.View{
+            .target = view.pivot,
+            .right = basis.right,
+            .up = basis.up,
+            .span = .{ cam.fovy * viewport.width / viewport.height, cam.fovy },
+        };
+        const river = cam.fovy < 13 and scene.visible(.{ 24.04, 0.03, 4.99 }, .{ 11, 11 });
         const key = Key{ .cam = cam, .hidden = hide_overlays, .closed = closed, .river = if (river) s.elapsed else 0 };
         if (last == null or !std.meta.eql(last.?, key)) {
             r.BeginTextureMode(layer);
             r.ClearBackground(c(0x101b2a));
             r.BeginMode3D(cam);
-            city.draw(s.depots[0..Model.hubs], cam, basis.right, span);
-            if (river) @import("thames.zig").draw(s.elapsed) else @import("landmarks.zig").draw(0);
+            city.draw(s.depots[0..Model.hubs], scene);
+            if (river) @import("thames.zig").draw(scene, s.elapsed) else @import("landmarks.zig").draw(scene, 0);
             if (!hide_overlays) {
                 r.BeginShaderMode(shader);
                 drawZones(Model, closed);
