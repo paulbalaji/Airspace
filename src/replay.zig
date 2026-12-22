@@ -1,0 +1,306 @@
+// Saved runs use the same fixed ticks and mutable fields as the interactive
+// timeline. A file contains a header, length-prefixed checkpoints and chart
+// samples. Only the index, charts and one checkpoint need to be resident.
+const std = @import("std");
+const sim = @import("sim.zig");
+const timeline = @import("timeline.zig");
+const metrics = @import("metrics.zig");
+const Io = std.Io;
+const magic = "AIRSPACE\x01"; // Bump when the model or checkpoint format changes.
+const interval = 120 * timeline.ticks_per_second;
+pub const max_minutes = 24 * 60;
+const ticks_per_minute = 60 * timeline.ticks_per_second;
+const header_len = magic.len + 3;
+const Hash = std.hash.Wyhash;
+
+fn row(comptime Model: type) type {
+    return [Model.hubs + 1]metrics.Sample;
+}
+
+// Walk fields in declaration order. Never write struct padding, inactive
+// orders, unused waypoints or empty queue slots to a recording.
+fn transfer(stream: anytype, ptr: anytype) !void {
+    const reading = @TypeOf(stream) == *Io.Reader;
+    const T = @TypeOf(ptr.*);
+    switch (@typeInfo(T)) {
+        .@"struct" => inline for (std.meta.fields(T)) |field| try transfer(stream, &@field(ptr, field.name)),
+        .array => for (ptr) |*v| try transfer(stream, v),
+        .@"enum" => if (reading) {
+            ptr.* = std.enums.fromInt(T, try stream.takeByte()) orelse return error.InvalidReplay;
+        } else try stream.writeByte(@intFromEnum(ptr.*)),
+        .bool => if (reading) {
+            ptr.* = switch (try stream.takeByte()) {
+                0 => false,
+                1 => true,
+                else => return error.InvalidReplay,
+            };
+        } else try stream.writeByte(@intFromBool(ptr.*)),
+        .int => if (reading) {
+            ptr.* = try stream.takeInt(T, .little);
+        } else try stream.writeInt(T, ptr.*, .little),
+        .float => if (reading) {
+            ptr.* = @bitCast(try stream.takeInt(u32, .little));
+            if (!std.math.isFinite(ptr.*) or @abs(ptr.*) > 1e10) return error.InvalidReplay;
+        } else try stream.writeInt(u32, @bitCast(ptr.*), .little),
+        else => @compileError("unsupported checkpoint field " ++ @typeName(T)),
+    }
+}
+
+fn checkpoint(stream: anytype, s: anytype) !void {
+    const Model = @TypeOf(s.*);
+    const Field = std.meta.FieldEnum(Model);
+    inline for (std.meta.fields(timeline.Timeline(Model).Checkpoint)) |field| {
+        switch (@field(Field, field.name)) {
+            .drones => for (&s.drones) |*d| {
+                try transfer(stream, &d.state);
+                try transfer(stream, &d.pos);
+                try transfer(stream, &d.battery);
+                try transfer(stream, &d.altitude);
+                try transfer(stream, &d.pulse_start);
+                // Depot is fixed by London initialisation. A new dispatch
+                // overwrites all leg-specific fields before using them.
+                if (d.state != .outbound and d.state != .returning) continue;
+                try transfer(stream, &d.target);
+                try transfer(stream, &d.dispatched);
+                try transfer(stream, &d.payload);
+                try transfer(stream, &d.order);
+                if (d.order.stop >= s.homes.len) return error.InvalidReplay;
+                try transfer(stream, &d.route.avoid_events);
+                try transfer(stream, &d.route.distance);
+                try transfer(stream, &d.route.index);
+                try transfer(stream, &d.route.len);
+                if (d.route.len > d.route.waypoints.len or d.route.index > d.route.len) return error.InvalidReplay;
+                for (d.route.waypoints[0..d.route.len]) |*pt| try transfer(stream, pt);
+            },
+            .queues => for (&s.queues) |*q| {
+                try transfer(stream, &q.len);
+                if (q.len >= q.items.len) return error.InvalidReplay;
+                for (q.items[0..q.len]) |*order| {
+                    try transfer(stream, order);
+                    if (order.stop >= s.homes.len) return error.InvalidReplay;
+                }
+            },
+            .docks => for (&s.docks) |*dock| {
+                try transfer(stream, &dock.busy);
+                try transfer(stream, &dock.head);
+                try transfer(stream, &dock.count);
+                if (dock.head >= dock.line.len or dock.count > dock.line.len) return error.InvalidReplay;
+                for (0..dock.count) |i| {
+                    const id = &dock.line[(dock.head + i) % dock.line.len];
+                    try transfer(stream, id);
+                    if (id.* >= s.drones.len) return error.InvalidReplay;
+                }
+            },
+            else => try transfer(stream, &@field(s, field.name)),
+        }
+    }
+    if (s.rate < 0 or s.rate > 7500 or s.until_next < 0) return error.InvalidReplay;
+}
+
+fn block(w: *Io.Writer, data: []const u8) !void {
+    try w.writeInt(u32, @intCast(data.len), .little);
+    try w.writeInt(u64, Hash.hash(0, data), .little);
+    try w.writeAll(data);
+}
+
+pub fn record(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u8, minutes: u16, s: anytype) !void {
+    if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
+    // Fail early on a reused filename. Atomic.link also guards races at publish time.
+    if (dir.access(io, path, .{})) |_| return error.PathAlreadyExists else |err| switch (err) {
+        error.FileNotFound => {},
+        else => return err,
+    }
+    const Model = @TypeOf(s.*);
+    const end = @as(usize, minutes) * ticks_per_minute;
+    const samples = try alloc.alloc(row(Model), end / timeline.sample_ticks + 1);
+    defer alloc.free(samples);
+    var buf = try Io.Writer.Allocating.initCapacity(alloc, @sizeOf(Model));
+    defer buf.deinit();
+    var out = try dir.createFileAtomic(io, path, .{});
+    defer out.deinit(io);
+    var buffer: [65536]u8 = undefined;
+    var file = out.file.writer(io, &buffer);
+    const w = &file.interface;
+    try w.writeAll(magic);
+    try w.writeByte(@intFromEnum(Model.kind));
+    try w.writeInt(u16, minutes, .little);
+    for (0..end + 1) |tick| {
+        if (tick != 0) s.step(0.25);
+        if (tick % interval == 0) {
+            buf.clearRetainingCapacity();
+            try checkpoint(&buf.writer, s);
+            try block(w, buf.written());
+        }
+        if (tick % timeline.sample_ticks == 0) samples[tick / timeline.sample_ticks] = metrics.samples(s);
+    }
+    try block(w, std.mem.sliceAsBytes(samples));
+    try w.flush();
+    try out.link(io);
+}
+
+pub const Source = struct {
+    file: Io.File,
+    io: Io,
+    kind: sim.Kind,
+    end: usize,
+
+    fn read(self: Source, offset: u64, bytes: []u8) !void {
+        if (try self.file.readPositionalAll(self.io, bytes, offset) != bytes.len) return error.TruncatedReplay;
+    }
+
+    pub fn open(io: Io, dir: Io.Dir, path: []const u8) !Source {
+        const file = try dir.openFile(io, path, .{});
+        errdefer file.close(io);
+        var header: [header_len]u8 = undefined;
+        if (try file.readPositionalAll(io, &header, 0) != header.len or !std.mem.eql(u8, header[0..magic.len], magic)) return error.UnsupportedReplay;
+        const kind = std.enums.fromInt(sim.Kind, header[magic.len]) orelse return error.InvalidReplay;
+        const minutes = std.mem.readInt(u16, header[magic.len + 1 ..][0..2], .little);
+        if (minutes == 0 or minutes > max_minutes) return error.InvalidDuration;
+        return .{ .file = file, .io = io, .kind = kind, .end = @as(usize, minutes) * ticks_per_minute };
+    }
+
+    pub fn close(self: Source) void {
+        self.file.close(self.io);
+    }
+};
+
+const Block = struct {
+    offset: u64,
+    len: u32,
+    hash: u64,
+
+    fn index(source: Source, offset: *u64) !Block {
+        var header: [12]u8 = undefined;
+        try source.read(offset.*, &header);
+        const len = std.mem.readInt(u32, header[0..4], .little);
+        offset.* += header.len;
+        const result = Block{ .offset = offset.*, .len = len, .hash = std.mem.readInt(u64, header[4..12], .little) };
+        offset.* += len;
+        return result;
+    }
+
+    fn load(self: Block, source: Source, bytes: []u8) !void {
+        if (self.len != bytes.len) return error.InvalidReplay;
+        try source.read(self.offset, bytes);
+        if (Hash.hash(0, bytes) != self.hash) return error.CorruptReplay;
+    }
+};
+
+pub fn Playback(comptime Model: type) type {
+    return struct {
+        const Self = @This();
+        source: Source,
+        blocks: []Block,
+        samples: []row(Model),
+        scratch: []u8,
+
+        pub fn init(source: Source, arena: std.mem.Allocator) !Self {
+            if (source.kind != Model.kind) return error.InvalidScenario;
+            const blocks = try arena.alloc(Block, source.end / interval + 1);
+            var offset: u64 = header_len;
+            var largest: usize = 0;
+            for (blocks) |*b| {
+                b.* = try Block.index(source, &offset);
+                if (b.len < 8 or b.len > @sizeOf(Model)) return error.InvalidReplay;
+                largest = @max(largest, b.len);
+            }
+            const chart = try Block.index(source, &offset);
+            if (offset != try source.file.length(source.io)) return error.InvalidReplay;
+            const samples = try arena.alloc(row(Model), source.end / timeline.sample_ticks + 1);
+            try chart.load(source, std.mem.sliceAsBytes(samples));
+            return .{ .source = source, .blocks = blocks, .samples = samples, .scratch = try arena.alloc(u8, largest) };
+        }
+
+        pub fn restore(self: Self, s: *Model, index: usize) !void {
+            if (index >= self.blocks.len) return error.InvalidTick;
+            const b = self.blocks[index];
+            const bytes = self.scratch[0..b.len];
+            try b.load(self.source, bytes);
+            var reader = Io.Reader.fixed(bytes);
+            try checkpoint(&reader, s);
+            if (reader.bufferedLen() != 0 or s.elapsed != @as(f32, @floatFromInt(index * interval)) * 0.25) return error.InvalidReplay;
+        }
+
+        pub fn seek(self: Self, s: *Model, tick: *usize, target: usize) !void {
+            if (target > self.source.end) return error.InvalidTick;
+            const base = target / interval;
+            if (target < tick.* or tick.* < base * interval) {
+                try self.restore(s, base);
+                tick.* = base * interval;
+            }
+            // Limit the catch-up work per rendered frame, including while dragging.
+            const stop = @min(target, tick.* + 80);
+            while (tick.* < stop) : (tick.* += 1) s.step(0.25);
+        }
+    };
+}
+
+test "saved runs restore the exact tick, chart history and settings across checkpoint boundaries" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    inline for (.{ sim.Thesis, sim.Fleet(3000), sim.Metro }) |Model| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+        const name = @tagName(Model.kind);
+        const reference = try alloc.create(Model);
+        reference.* = Model.london();
+        reference.policy = .llv;
+        if (Model.thesis) reference.sharing = true else reference.weather = .storm;
+        try record(io, std.testing.allocator, tmp.dir, name, 3, reference);
+        const source = try Source.open(io, tmp.dir, name);
+        defer source.close();
+        try std.testing.expectEqual(Model.kind, source.kind);
+        try std.testing.expectEqual(720, source.end);
+        const run = try Playback(Model).init(source, alloc);
+        const s = try alloc.create(Model);
+        s.* = Model.london();
+        var tick: usize = 0;
+        try run.restore(s, 0);
+        try std.testing.expectEqualDeep(timeline.Settings.read(reference), timeline.Settings.read(s));
+        for ([_]usize{ 481, 479, 0, 720, 480, 720 }) |target| {
+            while (tick != target) try run.seek(s, &tick, target);
+            try std.testing.expectEqual(@as(f32, @floatFromInt(target)) / 4, s.elapsed);
+            if (tick % timeline.sample_ticks == 0) try std.testing.expectEqualDeep(run.samples[tick / timeline.sample_ticks], metrics.samples(s));
+        }
+        try std.testing.expectEqualDeep(reference.random, s.random);
+        try std.testing.expectEqualDeep(reference.stats, s.stats);
+        for (&reference.drones, &s.drones) |*a, *b| {
+            try std.testing.expectEqual(a.pos, b.pos);
+            try std.testing.expectEqual(a.battery, b.battery);
+            try std.testing.expectEqual(a.pulse_start, b.pulse_start);
+            try std.testing.expectEqual(a.altitude, b.altitude);
+            try std.testing.expectEqual(a.state, b.state);
+        }
+        try std.testing.expectError(error.InvalidTick, run.seek(s, &tick, 721));
+    }
+}
+
+test "reject invalid durations, accidental overwrites, truncated and damaged recordings" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const name = "test.airspace";
+    var s = sim.Thesis.london();
+    for ([_]u16{ 0, max_minutes + 1 }) |duration| try std.testing.expectError(error.InvalidDuration, record(io, std.testing.allocator, tmp.dir, name, duration, &s));
+    try record(io, std.testing.allocator, tmp.dir, name, 1, &s);
+    try std.testing.expectError(error.PathAlreadyExists, record(io, std.testing.allocator, tmp.dir, name, 1, &s));
+    const data = try tmp.dir.readFileAlloc(io, name, std.testing.allocator, .limited(1024 * 1024));
+    defer std.testing.allocator.free(data);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const Player = Playback(sim.Thesis);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data[0 .. data.len - 1] });
+    {
+        const truncated = try Source.open(io, tmp.dir, name);
+        defer truncated.close();
+        try std.testing.expectError(error.InvalidReplay, Player.init(truncated, arena.allocator()));
+    }
+    data[header_len + 12] ^= 1;
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = data });
+    const damaged = try Source.open(io, tmp.dir, name);
+    defer damaged.close();
+    const run = try Player.init(damaged, arena.allocator());
+    try std.testing.expectError(error.CorruptReplay, run.restore(&s, 0));
+}

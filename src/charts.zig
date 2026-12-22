@@ -131,11 +131,11 @@ pub fn strip(left: i32, y: i32) bool {
     }
     return false;
 }
-pub fn draw(s: anytype, w: i32, h: i32) bool {
+pub fn draw(s: anytype, w: i32, h: i32, saved: bool) bool {
     ui.rect(0, 0, w, h, 0x091421);
     ui.label(24, 22, 25, white, "Network results");
     inline for ([_][:0]const u8{ "Live", "Original logs", "Simulate" }, 0..) |name, i| {
-        if (ui.button(260 + 130 * i, 18, 122, name, @intFromEnum(mode) == i)) {
+        if (ui.button(260 + 130 * i, 18, 122, if (i == 0 and saved) "Saved run" else name, @intFromEnum(mode) == i)) {
             mode = @enumFromInt(i);
             shown = @splat(true);
         }
@@ -200,13 +200,13 @@ pub fn switchClock(simulated: bool) void {
         next_sample = realtime_next;
     }
 }
-pub fn follow(t: anytype) void {
-    const end = t.tick / @import("timeline.zig").sample_ticks + 1;
+pub fn follow(tick: usize, samples: anytype) void {
+    const end = tick / @import("timeline.zig").sample_ticks + 1;
     if (last_sample == end) return;
     last_sample = end;
     const start = end -| archive.minutes;
-    for (0..t.samples[0].len) |i| {
+    for (0..samples[0].len) |i| {
         live[i].count = end - start;
-        for (t.samples[start..end], 0..) |*row, j| live[i].data[j] = row[i];
+        for (samples[start..end], 0..) |*row, j| live[i].data[j] = row[i];
     }
 }

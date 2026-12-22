@@ -6,3 +6,4 @@ zig-out/
 __pycache__/
 results.csv
 /sharing.csv
+*.airspace
