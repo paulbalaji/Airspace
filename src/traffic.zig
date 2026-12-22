@@ -105,10 +105,9 @@ pub fn Grid(comptime n: usize) type {
         fn bucket(x: i32, z: i32, returning: bool) usize {
             const a: u32 = @bitCast(x);
             const b: u32 = @bitCast(z);
-            // Opposite directions use disjoint altitude bands. Reserve the
-            // low bit so they never enter the same collision chain.
-            const cell = (a *% 73856093) ^ (b *% 19349663);
-            return ((cell << 1) & (buckets - 1)) | @as(usize, @intFromBool(returning));
+            // Keep adjacent z cells together within the hash table for each direction.
+            const row = (a *% 257) +% b;
+            return (row & (buckets / 2 - 1)) + @as(usize, @intFromBool(returning)) * (buckets / 2);
         }
 
         // Layers eight apart share a bit. A clear bit proves the layer
@@ -245,4 +244,18 @@ test "steering measures distance to the closed rectangle including its corners" 
     try std.testing.expect(nearest(p(-1233, 1000)) == null);
     try std.testing.expect(visible(p(-1230, 860), p(-1170, 860)));
     try std.testing.expect(!visible(p(-1230, 860), zone.min));
+}
+
+test "reservations across a bucket wrap retain all 65 lower layers" {
+    var grid = Grid(68){};
+    // Cell (0, -1) queries its neighbour (0, 0) in the same direction.
+    for (0..65) |id| {
+        const level: f32 = @floatFromInt(id);
+        try std.testing.expectEqual(60 + 6 * level, grid.reserve(p(0, 1), false, id, 60));
+    }
+    try std.testing.expectEqual(450, grid.reserve(p(0, -1), false, 65, 60));
+    try std.testing.expectEqual(63, grid.reserve(p(0, 1), true, 66, 63));
+    try std.testing.expectEqual(69, grid.reserve(p(0, -1), true, 67, 63));
+    grid.reset();
+    try std.testing.expectEqual(60, grid.reserve(p(0, -1), false, 0, 60));
 }
