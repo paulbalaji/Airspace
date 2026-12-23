@@ -50,9 +50,12 @@ fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
     var elapsed: usize = 0;
     while (elapsed < horizon) {
         const ticks = @min(interval, horizon - elapsed);
-        var group: Io.Group = .init;
-        for (states) |*s| group.async(source.io, Worker.advance, .{ s, ticks });
-        try group.await(source.io);
+        // With --drain-each the preceding batch already advanced the live states.
+        if (elapsed == 0 or samples.drain != .each) {
+            var group: Io.Group = .init;
+            for (states) |*s| group.async(source.io, Worker.advance, .{ s, ticks });
+            try group.await(source.io);
+        }
         for (states[1..]) |*s| {
             if (s.requested != states[0].requested or !std.meta.eql(s.random, states[0].random)) return error.DivergentDemand;
         }
@@ -63,9 +66,13 @@ fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
         if (samples.drain == .none or (samples.drain == .last and elapsed != horizon)) continue;
         const finishing = if (elapsed == horizon) states else scratch.?;
         if (elapsed != horizon) @memcpy(finishing, states);
-        var returns: Io.Group = .init;
-        for (finishing) |*s| returns.async(source.io, Worker.drain, .{s});
-        try returns.await(source.io);
+        var batch: Io.Group = .init;
+        for (finishing) |*s| batch.async(source.io, Worker.drain, .{s});
+        if (elapsed != horizon) {
+            const next = @min(interval, horizon - elapsed);
+            for (states) |*s| batch.async(source.io, Worker.advance, .{ s, next });
+        }
+        try batch.await(source.io);
         for (finishing) |*s| {
             if (s.queued != 0 or s.active() != 0 or s.requested != s.delivered + s.dropped) return error.IncompleteDrain;
         }
