@@ -384,6 +384,10 @@ clock.hidden = false
 // Each point is the shortfall against the same calm recording at that minute.
 const minute = document.querySelector('#minute')
 const cursor = document.querySelector('.cursor')
+function signedCount(n) {
+  if (n === 0) return '0'
+  return (n > 0 ? '+' : '−') + Math.abs(n)
+}
 function showWeather() {
   const i = minute.valueAsNumber
   const time = '12:' + String(i).padStart(2, '0')
@@ -392,10 +396,15 @@ function showWeather() {
   minute.style.setProperty('--played', cursor.style.left)
   const labels = [time]
   for (const event of ['front', 'squall']) {
-    const count = document.querySelector('polyline.' + event).points.getItem(i).y
+    const points = document.querySelector('polyline.' + event).points
+    const count = points.getItem(i).y
     cursor.querySelector('.' + event).style.top = count / 10 + '%'
-    document.querySelector('.forecast .' + event + ' dd').textContent = count ? '−' + count : '0'
-    labels.push(document.querySelector('.forecast .' + event + ' dt').textContent + ', ' + count + ' fewer deliveries')
+    const row = document.querySelector('.forecast tr.' + event)
+    const last = i ? points.getItem(i - 1).y - count : 0
+    row.cells[1].textContent = signedCount(-count)
+    row.cells[2].textContent = i ? signedCount(last) : '—'
+    labels.push(row.cells[0].textContent + ', ' + count + ' fewer deliveries since noon')
+    if (i) labels.push(Math.abs(last) + (last > 0 ? ' more' : ' fewer') + ' in the last minute')
   }
   minute.setAttribute('aria-valuetext', labels.join('. '))
 }

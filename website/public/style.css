@@ -24,7 +24,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--ink); color: var(--cream); font: 450 1rem/1.55 "Space Grotesk", sans-serif; }
-p, figure, dl, dd, h1, h2, h3 { margin: 0; }
+p, figure, h1, h2, h3 { margin: 0; }
 img, video { display: block; max-width: 100%; height: auto; }
 svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 2; }
 .symbols { width: 0; height: 0; position: absolute; }
@@ -248,10 +248,12 @@ h3 span { color: var(--pink); }
 .cursor { position: absolute; top: 0; height: var(--height); border-left: 1px solid var(--mint); pointer-events: none; }
 .cursor i { position: absolute; width: 10px; height: 10px; background: currentColor; border-radius: 50%; transform: translate(-55%, -50%); }
 #minute { display: block; width: calc(100% + 13px); margin-inline: -6.5px; outline-offset: -6px; }
-.forecast dl { font: 500 .95rem var(--mono); }
-.forecast dl div { display: flex; justify-content: space-between; align-items: center; padding-block: .2rem; }
-.forecast dt::before { content: ""; display: inline-block; width: 1.4rem; border-top: 3px solid; vertical-align: middle; margin-right: .7rem; }
-.squall dt::before { border-top-style: dashed; }
+.forecast table { width: 100%; border-collapse: collapse; text-align: right; font: 500 .95rem var(--mono); }
+.forecast th { padding: .3rem 0; font-weight: 500; }
+.forecast thead { color: var(--muted); font: 500 .8rem var(--mono); border-bottom: 1px solid var(--line); }
+.forecast th:first-child { text-align: left; }
+.forecast tbody th::before { content: ""; display: inline-block; width: 1.4rem; border-top: 3px solid; vertical-align: middle; margin-right: .7rem; }
+.forecast .squall th::before { border-top-style: dashed; }
 #copy-commands { color: var(--mint); font-size: .94rem; min-height: 2.5rem; }
 #copy-commands:hover { color: var(--cream); }
 pre { margin: 1rem 0; overflow-x: auto; }
@@ -313,7 +315,10 @@ footer div { color: var(--muted); font-size: .9rem; }
   .study, .shell { padding: 1.2rem; }
   .study-head, .study-foot { gap: .6rem; }
   .row { font-size: .84rem; gap: .6rem; }
-  .study-foot, .forecast dl { font-size: .88rem; }
+  .study-foot { font-size: .88rem; }
+  .forecast table { font-size: .8rem; }
+  .forecast thead { font-size: .72rem; }
+  .forecast tbody th::before { width: 1rem; margin-right: .35rem; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

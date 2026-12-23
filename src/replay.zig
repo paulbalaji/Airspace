@@ -234,21 +234,23 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
     try out.link(io);
 }
 
-pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatmap }) !struct { Source, usize, usize, bool } {
+pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatmap }) !struct { Source, usize, usize, ?usize } {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const path = args.next() orelse {
-        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--weather]" else "" });
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--weather [INTERVAL_TICKS]]" else "" });
         return error.MissingPath;
     };
     const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
     const horizon = try std.fmt.parseInt(usize, args.next() orelse return error.MissingHorizon, 10);
-    const flag = args.next();
-    if (flag) |arg| {
-        if (command != .branch or !std.mem.eql(u8, arg, "--weather") or args.next() != null) return error.UnexpectedArgument;
+    var weather_interval: ?usize = null;
+    if (args.next()) |arg| {
+        if (command != .branch or !std.mem.eql(u8, arg, "--weather")) return error.UnexpectedArgument;
+        weather_interval = if (args.next()) |ticks| try std.fmt.parseInt(usize, ticks, 10) else horizon;
+        if (args.next() != null) return error.UnexpectedArgument;
     }
     const source = try Source.open(init.io, .cwd(), path);
-    return .{ source, start, horizon, flag != null };
+    return .{ source, start, horizon, weather_interval };
 }
 
 pub const Source = struct {
