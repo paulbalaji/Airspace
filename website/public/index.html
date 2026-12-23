@@ -167,13 +167,15 @@
         </div>
       </div>
       <div class="record" id="weather">
-        <h3 id="policies">What changes at noon?</h3>
+        <h3 id="policies"><span id="returns">What changes at noon?</span></h3>
         <div id="replays" role="group" aria-label="Replay comparison" hidden>
-          <button type="button" aria-pressed="true">Weather</button>
-          <button type="button" aria-pressed="false">Dispatch</button>
+          <button type="button" value="weather" aria-pressed="true">Weather</button>
+          <button type="button" value="policies" aria-pressed="false">Dispatch</button>
+          <button type="button" value="returns" aria-pressed="false">After returns</button>
         </div>
-        <p id="storm-note">We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
-        <p id="policy-note" hidden>Keep the weather calm and switch from first come, first served (FCFS) at noon. Shortest job first (SJF) delivers more orders than Rate at every minute mark. Rate earns more.</p>
+        <p id="weather-note">We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
+        <p id="policies-note" hidden>Keep the weather calm and switch from first come, first served (FCFS) at noon. Shortest job first (SJF) delivers more orders than Rate at every minute mark. Rate earns more.</p>
+        <p id="returns-note" hidden>Each point stops new orders at the selected time and lets every flight finish. Try 12:01. Shortest job first (SJF) leads first come, first served (FCFS) by 511 deliveries at cutoff. After returns, the lead is eight.</p>
         <figure class="forecast">
           <figcaption class="clock-label"><span>Deliveries vs calm</span> <span id="noon">12:10</span></figcaption>
           <div class="plot">
