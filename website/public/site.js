@@ -537,11 +537,14 @@ copy.addEventListener('click', async () => {
 
 // The selected policy was fitted separately for each city and condition.
 const cityStudy = document.querySelector('#city-study')
-const cityOptions = cityStudy.querySelectorAll('.options')
+const cityOptions = cityStudy?.querySelectorAll('.options') ?? []
 function showCityStudy() {
+  if (!cityStudy || typeof cityResults === 'undefined') return
   const name = cities[shown].textContent
   const key = Array.from(cityOptions, group => group.querySelector('[aria-pressed=true]').value).join('-')
-  const result = cityResults[name.toLowerCase().replaceAll(' ', '')][key]
+  const result = cityResults[name.toLowerCase().replaceAll(' ', '')]?.[key]
+  cityStudy.hidden = !result
+  if (!result) return
   document.querySelector('#study-city').textContent = name
   document.querySelector('#study-policy').textContent = policies.find(p => p.name.toLowerCase() === result.policy).name
   document.querySelector('#study-profit').textContent = money.format(result.profit)
@@ -556,4 +559,3 @@ for (const group of cityOptions) {
   })
 }
 showCityStudy()
-cityStudy.hidden = false
