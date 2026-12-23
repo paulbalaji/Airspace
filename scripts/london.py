@@ -111,12 +111,12 @@ def heights(tags, ident, limit=320):
 
 
 def destinations(candidates):
-    from restrictions import zones
+    from restrictions import in_exercise, zones
     mask = shapely.union_all([Polygon(zone).buffer(40) for zone in zones])
     shapely.prepare(mask)
     homes = sorted(set(candidates))
     random.Random(91).shuffle(homes)
-    valid = [point for point in homes if not mask.covers(shapely.Point(point))]
+    valid = [point for point in homes if not in_exercise(*point) and not mask.covers(shapely.Point(point))]
     return valid[:1024]
 
 

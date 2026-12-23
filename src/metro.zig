@@ -6,10 +6,7 @@ const Route = @import("traffic.zig").Route;
 const p = map.p;
 
 // Fictional exercises. Both volumes close together, in simulation seconds.
-pub const events = [_][]const Point{
-    &.{ p(3150, -3600), p(3550, -3600), p(3550, -3200), p(3150, -3200) },
-    &.{ p(2710, 3110), p(3390, 3110), p(3390, 3790), p(2710, 3790) },
-};
+pub const events = fixed.exercises;
 const closed = @import("visibility.zig").Planner(&(fixed.zones ++ events), 100);
 pub const windows = [_]struct { start: f32, end: f32 }{ .{ .start = 120, .end = 300 }, .{ .start = 540, .end = 720 } };
 
