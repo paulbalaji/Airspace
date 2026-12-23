@@ -8,7 +8,7 @@ Simulate drone deliveries across ten cities in Zig. Fly 6,000 drones over London
 
 ## Run locally
 
-Tested on Apple Silicon with Zig 0.17.1 and raylib 6.2. All maps and historical results work offline. With Zig already on your path, skip the Python and `export` lines.
+Tested on Apple Silicon with Zig 0.17.1 and raylib 6.2. The viewer bundles all ten maps in [one offline executable](src/data/README.md#offline-files). Historical results also work offline. With Zig already on your path, skip the Python and `export` lines.
 
 ```sh
 git clone https://github.com/paulbalaji/airspace.git
