@@ -21,8 +21,8 @@ pub fn visible(a: Point, b: Point) bool {
 pub const Route = struct {
     avoid_events: bool = false,
     waypoints: [8]Point = undefined,
-    index: usize = 0,
-    len: usize = 0,
+    index: u8 = 0,
+    len: u8 = 0,
     distance: f32 = 0,
     pub fn next(self: Route, final: Point) Point {
         return if (self.index < self.len) self.waypoints[self.index] else final;

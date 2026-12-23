@@ -55,6 +55,21 @@ fn transfer(stream: anytype, ptr: anytype) !void {
     }
 }
 
+// Recordings use 64-bit slots for stop, waypoint and dock indices.
+fn transferIndex(stream: anytype, ptr: anytype) !void {
+    if (@TypeOf(stream) == *Io.Reader) {
+        ptr.* = std.math.cast(@TypeOf(ptr.*), try stream.takeInt(u64, .little)) orelse return error.InvalidReplay;
+    } else try stream.writeInt(u64, ptr.*, .little);
+}
+
+fn transferOrder(stream: anytype, order: anytype) !void {
+    inline for (@typeInfo(@TypeOf(order.*)).@"struct".field_names) |field| {
+        if (comptime std.mem.eql(u8, field, "stop")) {
+            try transferIndex(stream, &order.stop);
+        } else try transfer(stream, &@field(order, field));
+    }
+}
+
 fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
     const Model = @TypeOf(s.*);
     const Field = std.meta.FieldEnum(Model);
@@ -93,12 +108,12 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                 try transfer(stream, &d.target);
                 try transfer(stream, &d.dispatched);
                 try transfer(stream, &d.payload);
-                try transfer(stream, &d.order);
+                try transferOrder(stream, &d.order);
                 if (d.order.stop >= s.homes.len) return error.InvalidReplay;
                 try transfer(stream, &d.route.avoid_events);
                 try transfer(stream, &d.route.distance);
-                try transfer(stream, &d.route.index);
-                try transfer(stream, &d.route.len);
+                try transferIndex(stream, &d.route.index);
+                try transferIndex(stream, &d.route.len);
                 if (d.route.len > d.route.waypoints.len or d.route.index > d.route.len) return error.InvalidReplay;
                 for (d.route.waypoints[0..d.route.len]) |*pt| try transfer(stream, pt);
             },
@@ -106,7 +121,7 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                 try transfer(stream, &q.len);
                 if (q.len >= q.items.len) return error.InvalidReplay;
                 for (q.items[0..q.len]) |*order| {
-                    try transfer(stream, order);
+                    try transferOrder(stream, order);
                     if (order.stop >= s.homes.len) return error.InvalidReplay;
                 }
             },
@@ -118,7 +133,7 @@ fn checkpoint(stream: anytype, s: anytype, version: u8) !void {
                 if (dock.head >= dock.line.len or dock.count > fleet or dock.busy > fleet - dock.count) return error.InvalidReplay;
                 for (0..dock.count) |i| {
                     const id = &dock.line[(dock.head + i) % dock.line.len];
-                    try transfer(stream, id);
+                    try transferIndex(stream, id);
                     if (id.* >= s.drones.len or s.drones[id.*].depot != hub) return error.InvalidReplay;
                 }
             },
@@ -484,6 +499,24 @@ pub fn Playback(comptime Model: type) type {
     };
 }
 
+test "compact indices preserve 64-bit checkpoint slots and reject truncation" {
+    inline for (.{ u8, u16, std.math.IntFittingRange(0, 6000) }) |Index| {
+        var bytes: [8]u8 = undefined;
+        var out = Io.Writer.fixed(&bytes);
+        var value: Index = std.math.maxInt(Index);
+        try transferIndex(&out, &value);
+        try std.testing.expectEqual(8, out.end);
+        try std.testing.expectEqual(value, std.mem.readInt(u64, &bytes, .little));
+        var reader = Io.Reader.fixed(&bytes);
+        value = 0;
+        try transferIndex(&reader, &value);
+        try std.testing.expectEqual(std.math.maxInt(Index), value);
+        std.mem.writeInt(u64, &bytes, @as(u64, 1) << @bitSizeOf(Index), .little);
+        reader = Io.Reader.fixed(&bytes);
+        try std.testing.expectError(error.InvalidReplay, transferIndex(&reader, &value));
+    }
+}
+
 test "saved runs restore the exact tick, chart history and settings across checkpoint boundaries" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -533,6 +566,11 @@ noinline fn checkSavedRun(comptime kind: sim.Kind, io: Io, dir: Io.Dir) !void {
         try std.testing.expectEqual(a.pulse_start, b.pulse_start);
         try std.testing.expectEqual(a.altitude, b.altitude);
         try std.testing.expectEqual(a.state, b.state);
+        if (a.state == .outbound or a.state == .returning) {
+            try std.testing.expectEqual(a.order.stop, b.order.stop);
+            try std.testing.expectEqual(a.route.index, b.route.index);
+            try std.testing.expectEqual(a.route.len, b.route.len);
+        }
     }
     try std.testing.expectError(error.InvalidTick, run.seek(t, 721));
 
