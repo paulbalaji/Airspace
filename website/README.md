@@ -19,6 +19,8 @@ npx --yes cf@1.1.0 deploy public
 curl -fsSI https://airspace.pbio.xyz/
 ```
 
+Check that the root response sets `Speculation-Rules: "/speculation.json"`. The empty rule set stops Cloudflare from prefetching city screenshots as pages in WebKit.
+
 On the [live site](https://airspace.pbio.xyz/), check city switching, keyboard selection, the clock and installation link. In Chromium, pause and drag to 0:05. The frame and clock should hold there. The host ignores byte ranges so the player loads the whole clip for seeking.
 
 To roll back, redeploy the previous verified version of this folder.
