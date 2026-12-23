@@ -405,7 +405,7 @@ const schedulers = [
     profit: [0, 1897.98, 4955.47, 8008.92, 11826.13, 15873.22, 20495.81, 25390.83, 29595.52, 34190.90, 38362.73],
   },
 ]
-// Each cutoff gets a separate --drain run, starting at 12:01.
+// --policies 240 --drain-each, network rows after returns from 12:01 onwards.
 const finalTotals = [
   {
     name: 'SJF',
@@ -438,6 +438,13 @@ function showMinute() {
   cursor.style.left = 100 * i / (minute.max - minute.min) + '%'
   minute.style.setProperty('--played', cursor.style.left)
   const labels = [series === finalTotals ? 'Order cutoff ' + time : time]
+  if (series === finalTotals) {
+    const lead = schedulers[0].delivered[minute.valueAsNumber].toLocaleString('en-GB')
+    document.querySelector('#cutoff').textContent = time
+    document.querySelector('#lead').textContent = lead
+    document.querySelector('#settled').textContent = finalTotals[0].delivered[i].toLocaleString('en-GB')
+    labels.push('SJF led FCFS by ' + lead + ' deliveries at cutoff')
+  }
   const view = forecast.querySelector('svg').viewBox.baseVal
   series.forEach(({ name, delivered, profit }, j) => {
     const count = delivered[i]

@@ -47,10 +47,10 @@ zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > fu
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 > weather.csv
 ```
 
-A delivery lead can shrink as the remaining orders arrive. At 12:01, SJF led FCFS by 511 deliveries. [Stop new orders there and finish every flight](https://airspace.pbio.xyz/#returns) and the lead falls to eight.
+At 12:01, SJF led FCFS by 511 deliveries. [Stop new orders there and finish every flight](https://airspace.pbio.xyz/#returns) and the lead falls to eight. Use [`--drain-each`](docs/viewer.md#finish-outstanding-orders) to repeat that comparison at every minute mark in one run.
 
 ```sh
-zig build branch -Doptimize=fast -- day.airspace 172800 240 --drain > final.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 --drain-each > final.csv
 ```
 
 ## What changes with the scheduler?

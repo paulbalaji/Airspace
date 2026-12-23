@@ -45,27 +45,38 @@ fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator
             for (0..ticks) |_| run.step(false);
         }
     };
+    // Earlier cutoffs finish on a reusable copy. The last can consume the live branches.
+    const scratch = if (samples.drain == .each and interval < horizon) try alloc.alloc(Model, states.len) else null;
     var elapsed: usize = 0;
     while (elapsed < horizon) {
         const ticks = @min(interval, horizon - elapsed);
-        var group: Io.Group = .init;
-        for (states) |*s| group.async(source.io, Worker.advance, .{ s, ticks });
-        try group.await(source.io);
+        // With --drain-each the preceding batch already advanced the live states.
+        if (elapsed == 0 or samples.drain != .each) {
+            var group: Io.Group = .init;
+            for (states) |*s| group.async(source.io, Worker.advance, .{ s, ticks });
+            try group.await(source.io);
+        }
         for (states[1..]) |*s| {
             if (s.requested != states[0].requested or !std.meta.eql(s.random, states[0].random)) return error.DivergentDemand;
         }
         if (elapsed == 0) try header(out, samples);
         elapsed += ticks;
         try report(out, states, recorded, samples, start, start + elapsed, .sample);
-    }
-    if (samples.drain) {
-        var group: Io.Group = .init;
-        for (states) |*s| group.async(source.io, Worker.drain, .{s});
-        try group.await(source.io);
-        for (states) |*s| {
+
+        if (samples.drain == .none or (samples.drain == .last and elapsed != horizon)) continue;
+        const finishing = if (elapsed == horizon) states else scratch.?;
+        if (elapsed != horizon) @memcpy(finishing, states);
+        var batch: Io.Group = .init;
+        for (finishing) |*s| batch.async(source.io, Worker.drain, .{s});
+        if (elapsed != horizon) {
+            const next = @min(interval, horizon - elapsed);
+            for (states) |*s| batch.async(source.io, Worker.advance, .{ s, next });
+        }
+        try batch.await(source.io);
+        for (finishing) |*s| {
             if (s.queued != 0 or s.active() != 0 or s.requested != s.delivered + s.dropped) return error.IncompleteDrain;
         }
-        try report(out, states, recorded, samples, start, start + horizon, .drained);
+        try report(out, finishing, recorded, samples, start, start + elapsed, .drained);
     }
     return states;
 }
@@ -80,8 +91,8 @@ fn packs(s: anytype, row: usize) f64 {
 fn header(out: *Io.Writer, samples: replay.Samples) !void {
     try out.writeAll("start_tick,end_tick,recorded_policy,policy,hub,profit_gbp,delivered,dropped,mean_wait_s,delta_profit_gbp,delta_delivered,delta_dropped,delta_mean_wait_s");
     if (samples.weather) try out.writeAll(",recorded_wind,event");
-    if (samples.weather or samples.drain) try out.writeAll(",energy_packs,delta_energy_packs");
-    if (samples.drain) try out.writeAll(",phase,drain_ticks,queued,in_flight");
+    if (samples.weather or samples.drain != .none) try out.writeAll(",energy_packs,delta_energy_packs");
+    if (samples.drain != .none) try out.writeAll(",phase,drain_ticks,queued,in_flight");
     try out.writeByte('\n');
 }
 
@@ -101,11 +112,11 @@ fn report(out: *Io.Writer, states: anytype, recorded: sim.Policy, samples: repla
                 row[4] - ref[4], dropped - original, row[7] - ref[7],
             });
             if (weather) try out.print(",{s},{s}", .{ @tagName(baseline.weather), @tagName(events[arm]) });
-            if (weather or samples.drain) {
+            if (weather or samples.drain != .none) {
                 const energy = packs(s, i);
                 try out.print(",{d:.4},{d:.4}", .{ energy, energy - packs(baseline, i) });
             }
-            if (samples.drain) try out.print(",{s},{d},{d:.0},{d:.0}", .{ @tagName(phase), end - cutoff, row[0], row[1] });
+            if (samples.drain != .none) try out.print(",{s},{d},{d:.0},{d:.0}", .{ @tagName(phase), end - cutoff, row[0], row[1] });
             try out.writeByte('\n');
         }
     }
@@ -145,7 +156,7 @@ test "branch before a closure, keep the recorded policy exact through the last t
     try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, source.end, 1, .{}, &csv.writer));
     try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, std.math.maxInt(usize), .{}, &csv.writer));
     const states = try futures(sim.Metro, source, alloc, start, source.end - start, .{ .interval = 120 }, &csv.writer);
-    try expectSeries(sim.Metro, source, alloc, start, false, csv.written());
+    try expectSeries(sim.Metro, source, alloc, start, .{}, csv.written());
     const unchanged = &states[@backingInt(original.policy)];
     try std.testing.expectEqualDeep(original.stats, unchanged.stats);
     try std.testing.expectEqualDeep(metrics.samples(original), metrics.samples(unchanged));
@@ -196,7 +207,7 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
     try std.testing.expect(packs(&states[1], 0) != packs(s, 0));
     try std.testing.expect(packs(&states[2], 0) != packs(s, 0));
 
-    try expectSeries(sim.Lisbon, source, alloc, start, true, csv.written());
+    try expectSeries(sim.Lisbon, source, alloc, start, .{ .weather = true }, csv.written());
     for (events) |event| {
         const marker = try std.fmt.allocPrint(alloc, ",breeze,{s},", .{@tagName(event)});
         try std.testing.expectEqual(3 * (sim.Lisbon.hubs + 1), std.mem.count(u8, csv.written(), marker));
@@ -204,16 +215,39 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
 }
 
 // Cross a checkpoint on the first sample and finish with a one-tick tail.
-fn expectSeries(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, weather: bool, actual: []const u8) !void {
+fn expectSeries(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, options: replay.Samples, actual: []const u8) !void {
     var expected: Io.Writer.Allocating = .init(alloc);
     for ([_]usize{ 120, 240, 241 }, 0..) |ticks, i| {
         var single: Io.Writer.Allocating = .init(alloc);
-        _ = try futures(Model, source, alloc, start, ticks, .{ .weather = weather }, &single.writer);
+        _ = try futures(Model, source, alloc, start, ticks, options, &single.writer);
         const rows = single.written();
         const offset = if (i == 0) 0 else std.mem.indexOfScalar(u8, rows, '\n').? + 1;
         try expected.writer.writeAll(rows[offset..]);
     }
     try std.testing.expectEqualStrings(expected.written(), actual);
+}
+
+test "finishing each cutoff matches independent policy and weather runs" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const s = try alloc.create(sim.Sim);
+    s.* = sim.Sim.start();
+    s.policy = .rate;
+    s.rate = 500;
+    try replay.record(io, std.testing.allocator, tmp.dir, "run", 3, s);
+    const source = try replay.Source.open(io, tmp.dir, "run");
+    defer source.close();
+
+    const start = 479;
+    for ([_]bool{ false, true }) |weather| {
+        var csv: Io.Writer.Allocating = .init(alloc);
+        _ = try futures(sim.Sim, source, alloc, start, source.end - start, .{ .weather = weather, .interval = 120, .drain = .each }, &csv.writer);
+        try expectSeries(sim.Sim, source, alloc, start, .{ .weather = weather, .drain = .last }, csv.written());
+    }
 }
 
 test "drain stops arrivals at the cutoff and includes the last return beyond the recording" {
@@ -232,9 +266,9 @@ test "drain stops arrivals at the cutoff and includes the last return beyond the
     try std.testing.expect(original.queued > 0 and original.active() > 0);
 
     var csv: Io.Writer.Allocating = .init(alloc);
-    const states = try futures(sim.Thesis, source, alloc, 1, source.end - 1, .{ .drain = true }, &csv.writer);
+    const states = try futures(sim.Thesis, source, alloc, 1, source.end - 1, .{ .interval = 120, .drain = .last }, &csv.writer);
     const count = sim.policies.len * (sim.Thesis.hubs + 1);
-    try std.testing.expectEqual(count, std.mem.count(u8, csv.written(), ",sample,0,"));
+    try std.testing.expectEqual(2 * count, std.mem.count(u8, csv.written(), ",sample,0,"));
     try std.testing.expectEqual(count, std.mem.count(u8, csv.written(), ",drained,"));
     for (states) |*s| {
         try std.testing.expectEqual(original.requested, s.delivered + s.dropped);
@@ -271,7 +305,7 @@ test "draining a weather comparison keeps event labels and completes even an emp
     defer source.close();
 
     var csv: Io.Writer.Allocating = .init(alloc);
-    _ = try futures(sim.Sim, source, alloc, 0, source.end, .{ .weather = true, .drain = true }, &csv.writer);
+    _ = try futures(sim.Sim, source, alloc, 0, source.end, .{ .weather = true, .drain = .last }, &csv.writer);
     var lines = std.mem.tokenizeScalar(u8, csv.written(), '\n');
     const columns = std.mem.countScalar(u8, lines.next().?, ',');
     var drained: usize = 0;
