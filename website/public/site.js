@@ -392,57 +392,120 @@ const storms = lines.map((line, i) => ({
   name: table.rows[i + 1].cells[0].textContent,
   delivered: Array.from(line.points, p => -p.y),
 }))
-// Network deltas vs FCFS from branch --policies 240. The shared start is zero.
-const schedulers = [
-  {
-    name: 'SJF',
-    delivered: [0, 511, 632, 865, 1387, 2082, 2975, 4031, 4933, 5786, 6560],
-    profit: [0, 1384.59, 1735.80, 2367.37, 3961.50, 5861.10, 8274.52, 11025.36, 13381.05, 15786.26, 17831.22],
+// --matrix 240 --drain-each, network deltas against FCFS in the same weather.
+const dispatchResults = {
+  calm: {
+    policies: [
+      {
+        name: 'SJF',
+        delivered: [0, 511, 632, 865, 1387, 2082, 2975, 4031, 4933, 5786, 6560],
+        profit: [0, 1384.59, 1735.80, 2367.37, 3961.50, 5861.10, 8274.52, 11025.36, 13381.05, 15786.26, 17831.22],
+      },
+      {
+        name: 'Rate',
+        delivered: [0, 342, 431, 597, 923, 1321, 1870, 2540, 3024, 3553, 4035],
+        profit: [0, 1897.98, 4955.47, 8008.92, 11826.13, 15873.22, 20495.81, 25390.83, 29595.52, 34190.90, 38362.73],
+      },
+    ],
+    returns: [
+      {
+        name: 'SJF',
+        delivered: [8, 115, 514, 1156, 2100, 3132, 4074, 4951, 5730, 6570],
+        profit: [126.74, 450.15, 1513.08, 3431.60, 5938.23, 8633.73, 11185.59, 13582.04, 15683.27, 17919.27],
+      },
+      {
+        name: 'Rate',
+        delivered: [8, 101, 406, 759, 1326, 1947, 2517, 3031, 3553, 4004],
+        profit: [3408.84, 6392.65, 9965.02, 14028.43, 18570.90, 23329.93, 27933.03, 32305.55, 36699.46, 40901.52],
+      },
+    ],
   },
-  {
-    name: 'Rate',
-    delivered: [0, 342, 431, 597, 923, 1321, 1870, 2540, 3024, 3553, 4035],
-    profit: [0, 1897.98, 4955.47, 8008.92, 11826.13, 15873.22, 20495.81, 25390.83, 29595.52, 34190.90, 38362.73],
+  squall: {
+    policies: [
+      {
+        name: 'SJF',
+        delivered: [0, 517, 669, 828, 1175, 1767, 2725, 3791, 4819, 5731, 6566],
+        profit: [0, 1423.28, 1890.38, 2363.23, 3480.33, 5157.10, 7727.36, 10639.80, 13267.12, 15738.63, 17821.96],
+      },
+      {
+        name: 'Rate',
+        delivered: [0, 355, 508, 571, 837, 1164, 1749, 2395, 3021, 3591, 4119],
+        profit: [0, 1953.68, 5038.17, 7791.92, 11468.80, 15204.82, 19754.37, 24632.07, 29224.26, 33865.11, 38053.81],
+      },
+    ],
+    returns: [
+      {
+        name: 'SJF',
+        delivered: [8, 120, 432, 924, 1721, 2879, 3996, 4892, 5731, 6538],
+        profit: [181.80, 464.47, 1402.42, 2876.91, 5039.81, 8156.57, 10999.71, 13500.21, 15623.56, 17666.48],
+      },
+      {
+        name: 'Rate',
+        delivered: [8, 115, 353, 660, 1088, 1837, 2536, 3062, 3646, 4092],
+        profit: [3261.44, 6263.74, 9798.92, 13544.31, 17634.25, 22612.38, 27512.62, 31909.92, 36422.46, 40522.91],
+      },
+    ],
   },
-]
-// --policies 240 --drain-each, network rows after returns from 12:01 onwards.
-const finalTotals = [
-  {
-    name: 'SJF',
-    delivered: [8, 115, 514, 1156, 2100, 3132, 4074, 4951, 5730, 6570],
-    profit: [126.74, 450.15, 1513.08, 3431.60, 5938.23, 8633.73, 11185.59, 13582.04, 15683.27, 17919.27],
+  front: {
+    policies: [
+      {
+        name: 'SJF',
+        delivered: [0, 516, 632, 856, 1351, 2022, 2933, 3922, 4673, 5485, 6362],
+        profit: [0, 1400.39, 1729.25, 2366.37, 3822.57, 5657.94, 8092.11, 10648.83, 12623.70, 14884.85, 17167.07],
+      },
+      {
+        name: 'Rate',
+        delivered: [0, 350, 435, 597, 911, 1301, 1867, 2480, 2890, 3388, 3917],
+        profit: [0, 1921.81, 4893.80, 7978.07, 11765.61, 15801.25, 20283.27, 24927.13, 28910.67, 33286.54, 37534.23],
+      },
+    ],
+    returns: [
+      {
+        name: 'SJF',
+        delivered: [8, 117, 498, 1103, 2006, 3011, 3859, 4636, 5442, 6395],
+        profit: [134.73, 476.49, 1472.46, 3253.90, 5548.04, 8294.10, 10542.30, 12615.93, 14796.00, 17350.11],
+      },
+      {
+        name: 'Rate',
+        delivered: [8, 103, 390, 751, 1281, 1872, 2378, 2846, 3367, 3918],
+        profit: [3410.07, 6405.95, 9912.91, 13997.52, 18336.70, 22908.14, 27271.32, 31461.85, 35830.44, 40164.25],
+      },
+    ],
   },
-  {
-    name: 'Rate',
-    delivered: [8, 101, 406, 759, 1326, 1947, 2517, 3031, 3553, 4004],
-    profit: [3408.84, 6392.65, 9965.02, 14028.43, 18570.90, 23329.93, 27933.03, 32305.55, 36699.46, 40901.52],
-  },
-]
+}
 const comparisons = new Map([
-  ['weather', { data: storms, caption: 'Deliveries vs calm', guide: 'compare-weather' }],
-  ['policies', { data: schedulers, caption: 'Deliveries vs FCFS', guide: 'compare-alternate-futures' }],
-  ['returns', { data: finalTotals, caption: 'Final deliveries vs FCFS', guide: 'finish-outstanding-orders' }],
+  ['weather', { caption: 'Deliveries vs calm', guide: 'compare-weather' }],
+  ['policies', { caption: 'Deliveries vs FCFS', guide: 'compare-alternate-futures' }],
+  ['returns', { caption: 'Final deliveries vs FCFS', guide: 'finish-outstanding-orders' }],
 ])
 const money = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', signDisplay: 'exceptZero' })
-let series = storms
+const conditions = document.querySelector('#conditions')
+let wind = 'calm'
+let mode = 'weather'
 
 function signedCount(n) {
   if (n === 0) return '0'
   return (n > 0 ? '+' : '−') + Math.abs(n).toLocaleString('en-GB')
 }
 
+function replaySeries() {
+  return mode === 'weather' ? storms : dispatchResults[wind][mode]
+}
+
 function showMinute() {
+  const series = replaySeries()
   const i = minute.valueAsNumber - minute.min
   const time = '12:' + minute.value.padStart(2, '0')
   document.querySelector('#noon').textContent = time
   cursor.style.left = 100 * i / (minute.max - minute.min) + '%'
   minute.style.setProperty('--played', cursor.style.left)
-  const labels = [series === finalTotals ? 'Order cutoff ' + time : time]
-  if (series === finalTotals) {
-    const lead = schedulers[0].delivered[minute.valueAsNumber].toLocaleString('en-GB')
+  const labels = [mode === 'returns' ? 'Order cutoff ' + time : time]
+  if (mode !== 'weather') labels.push('Wind ' + wind)
+  if (mode === 'returns') {
+    const lead = dispatchResults[wind].policies[0].delivered[minute.valueAsNumber].toLocaleString('en-GB')
     document.querySelector('#cutoff').textContent = time
     document.querySelector('#lead').textContent = lead
-    document.querySelector('#settled').textContent = finalTotals[0].delivered[i].toLocaleString('en-GB')
+    document.querySelector('#settled').textContent = series[0].delivered[i].toLocaleString('en-GB')
     labels.push('SJF led FCFS by ' + lead + ' deliveries at cutoff')
   }
   const view = forecast.querySelector('svg').viewBox.baseVal
@@ -465,11 +528,13 @@ function showMinute() {
   minute.setAttribute('aria-valuetext', labels.join('. '))
 }
 
-function showReplay(mode) {
-  const { data, caption, guide } = comparisons.get(mode)
-  series = data
-  const dispatch = series !== storms
-  const final = series === finalTotals
+function showReplay(next) {
+  mode = next
+  const { caption, guide } = comparisons.get(mode)
+  const dispatch = mode !== 'weather'
+  conditions.hidden = !dispatch
+  const series = replaySeries()
+  const final = mode === 'returns'
   for (const button of modes.children) {
     button.setAttribute('aria-pressed', button.value === mode)
     document.getElementById(button.value + '-note').hidden = button.value !== mode
@@ -493,11 +558,17 @@ function showReplay(mode) {
   document.querySelector('#weather a').hash = guide
   showMinute()
 }
+const winds = conditions.querySelectorAll('button')
+for (const button of winds) button.addEventListener('click', () => {
+  wind = button.value
+  for (const option of winds) option.setAttribute('aria-pressed', option === button)
+  showReplay(mode)
+})
 for (const button of modes.children) button.addEventListener('click', () => showReplay(button.value))
 minute.addEventListener('input', showMinute)
 window.addEventListener('hashchange', () => {
-  const mode = location.hash.slice(1)
-  if (comparisons.has(mode)) showReplay(mode)
+  const next = location.hash.slice(1)
+  if (comparisons.has(next)) showReplay(next)
 })
 const initialMode = location.hash.slice(1)
 showReplay(comparisons.has(initialMode) ? initialMode : 'weather')

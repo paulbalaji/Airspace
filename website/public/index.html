@@ -173,8 +173,14 @@
           <button type="button" value="policies" aria-pressed="false">Dispatch</button>
           <button type="button" value="returns" aria-pressed="false">After returns</button>
         </div>
+        <div id="conditions" role="group" aria-label="Weather for both policies and FCFS" hidden>
+          <span>Wind</span>
+          <button type="button" value="calm" aria-pressed="true">Calm</button>
+          <button type="button" value="squall" aria-pressed="false">Squall</button>
+          <button type="button" value="front" aria-pressed="false">Front</button>
+        </div>
         <p id="weather-note">We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
-        <p id="policies-note" hidden>Keep the weather calm and switch from first come, first served (FCFS) at noon. Shortest job first (SJF) delivers more orders than Rate at every minute mark. Rate earns more.</p>
+        <p id="policies-note" hidden>Switch from first come, first served (FCFS) at noon. Try the squall at 12:05. Shortest job first (SJF) delivers more than Rate, but Rate earns more. All three fleets face the same weather.</p>
         <p id="returns-note" hidden>At <span id="cutoff"></span>, shortest job first (SJF) leads first come, first served (FCFS) by <span id="lead"></span> deliveries. Stop new orders here and the lead is <span id="settled"></span> once every flight has landed.</p>
         <figure class="forecast">
           <figcaption class="clock-label"><span>Deliveries vs calm</span> <span id="noon">12:10</span></figcaption>
