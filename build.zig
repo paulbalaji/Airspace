@@ -23,7 +23,7 @@ pub fn build(b: *std.Build) void {
     b.step("record", "Save a headless run for the viewer").dependOn(&save.step);
     const branch = b.addRunArtifact(b.addExecutable(.{ .name = "branch", .root_module = b.createModule(.{ .root_source_file = b.path("src/branch.zig"), .target = target, .optimize = optimize }) }));
     branch.addPassthruArgs();
-    b.step("branch", "Compare six policies from a saved tick").dependOn(&branch.step);
+    b.step("branch", "Compare dispatch policies or weather from a saved tick").dependOn(&branch.step);
     const heatmap = b.addRunArtifact(b.addExecutable(.{ .name = "heatmap", .root_module = b.createModule(.{ .root_source_file = b.path("src/heatmap.zig"), .target = target, .optimize = optimize }) }));
     heatmap.addPassthruArgs();
     b.step("heatmap", "Export airborne activity by map cell").dependOn(&heatmap.step);

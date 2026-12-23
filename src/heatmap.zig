@@ -228,7 +228,7 @@ fn report(out: *Io.Writer, grid: *const Grid) !void {
 }
 
 pub fn main(init: std.process.Init) !void {
-    const source, const start, const horizon = try replay.windowArgs(init, "heatmap");
+    const source, const start, const horizon, _ = try replay.windowArgs(init, .heatmap);
     defer source.close();
     const grid = switch (source.kind) {
         inline else => |kind| try collect(kind.model(), source, init.arena.allocator(), start, horizon),

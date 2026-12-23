@@ -83,7 +83,7 @@ em { font-style: normal; color: var(--gold); }
 .clip-title, .transport { display: flex; align-items: center; justify-content: space-between; gap: .85rem; width: 100%; }
 .clip { color: #dcd8ee; white-space: nowrap; }
 #elapsed { color: var(--mint); }
-#seek {
+:is(#seek, #minute) {
   -webkit-appearance: none;
   appearance: none;
   min-width: 0;
@@ -96,7 +96,7 @@ em { font-style: normal; color: var(--gold); }
     linear-gradient(to right, var(--mint) var(--played, 0%), #ffffff55 0) center / 100% 3px no-repeat,
     repeating-linear-gradient(90deg, #ffffff66 0 1px, transparent 1px 10%) center / 100% 9px no-repeat;
 }
-#seek::-webkit-slider-thumb {
+:is(#seek, #minute)::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 13px;
@@ -105,7 +105,7 @@ em { font-style: normal; color: var(--gold); }
   background: var(--mint);
   box-shadow: 0 0 0 3px #0e0e1c66;
 }
-#seek::-moz-range-thumb {
+:is(#seek, #minute)::-moz-range-thumb {
   width: 13px;
   height: 13px;
   border: 0;
@@ -113,10 +113,10 @@ em { font-style: normal; color: var(--gold); }
   background: var(--mint);
   box-shadow: 0 0 0 3px #0e0e1c66;
 }
-#seek:is(:hover, :focus-visible, :active) { filter: drop-shadow(0 0 5px #65efda80); }
-#seek:disabled { opacity: .5; cursor: default; }
+:is(#seek, #minute):is(:hover, :focus-visible, :active) { filter: drop-shadow(0 0 5px #65efda80); }
+:is(#seek, #minute):disabled { opacity: .5; cursor: default; }
 @media (forced-colors: active) {
-  #seek { appearance: auto; }
+  :is(#seek, #minute) { appearance: auto; }
 }
 
 @keyframes approach {
@@ -233,11 +233,25 @@ h3 span { color: var(--pink); }
   }
 }
 
-.study-foot, dl, .shell p { border-top: 1px solid var(--line); padding-top: 1.3rem; margin-top: 1.6rem; }
+.study-foot, .shell p { border-top: 1px solid var(--line); padding-top: 1.3rem; margin-top: 1.6rem; }
 .record { border-left: 1px solid var(--line); padding-left: 9%; }
-dl > div { display: flex; justify-content: space-between; padding-block: .3rem; gap: .6rem; }
-dt { color: var(--muted); }
-dd { text-align: right; color: var(--mint); font-family: var(--mono); }
+.forecast { margin-block: 1.6rem; }
+.forecast figcaption { min-height: 0; }
+#noon { color: var(--mint); }
+.plot { --height: 8.25rem; position: relative; margin: 1.2rem .5rem 1rem 3.7rem; }
+.scale { position: absolute; right: calc(100% + .8rem); top: -.375rem; height: calc(var(--height) + .75rem); color: var(--muted); font: 500 .75rem/1 var(--mono); display: grid; align-content: space-between; text-align: right; }
+.plot svg { display: block; width: 100%; height: var(--height); overflow: visible; background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 50%; box-shadow: 0 1px var(--line); }
+.front { color: var(--gold); }
+.squall { color: var(--pink); }
+.plot polyline { stroke: currentColor; stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.plot .squall { stroke-dasharray: 6 4; }
+.cursor { position: absolute; top: 0; height: var(--height); border-left: 1px solid var(--mint); pointer-events: none; }
+.cursor i { position: absolute; width: 10px; height: 10px; background: currentColor; border-radius: 50%; transform: translate(-55%, -50%); }
+#minute { display: block; width: calc(100% + 13px); margin-inline: -6.5px; outline-offset: -6px; }
+.forecast dl { font: 500 .95rem var(--mono); }
+.forecast dl div { display: flex; justify-content: space-between; align-items: center; padding-block: .2rem; }
+.forecast dt::before { content: ""; display: inline-block; width: 1.4rem; border-top: 3px solid; vertical-align: middle; margin-right: .7rem; }
+.squall dt::before { border-top-style: dashed; }
 #copy-commands { color: var(--mint); font-size: .94rem; min-height: 2.5rem; }
 #copy-commands:hover { color: var(--cream); }
 pre { margin: 1rem 0; overflow-x: auto; }
@@ -299,7 +313,7 @@ footer div { color: var(--muted); font-size: .9rem; }
   .study, .shell { padding: 1.2rem; }
   .study-head, .study-foot { gap: .6rem; }
   .row { font-size: .84rem; gap: .6rem; }
-  .study-foot, dl { font-size: .88rem; }
+  .study-foot, .forecast dl { font-size: .88rem; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
