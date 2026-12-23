@@ -19,7 +19,7 @@ For the held-out comparison, supply all six policies and at least two seeds. Usi
 
 ## Optimise every city
 
-The [atlas example](../README.md#optimise-dispatch-across-all-ten-cities) runs 1,920 simulations. All ten cities share one CPU worker limit. Pass the optional worker count before `--city all` to leave cores free. Cities interleave at each load and results come out grouped by city. Use a single city for resumable sweeps and Metal acceleration.
+The [atlas example](../README.md#optimise-dispatch-across-all-ten-cities) runs 1,920 simulations. All ten cities share one CPU worker limit. Pass the optional worker count before `--city all` to leave cores free. Cities interleave at each load and results come out grouped by city. You can [resume all ten cities together](#resume-an-interrupted-sweep). Metal acceleration still requires a single city.
 
 `policy.py --all-cities` checks for matching seed sets, rates, weather and durations across the ten cities, with one fingerprint per city. It chooses a fixed policy and a policy per condition **within** each city. Keep all six policies in the sweep. For a single city, omit `--all-cities`.
 
@@ -39,7 +39,14 @@ zig build-exe src/sweep.zig -Ofast -femit-bin=.tools/study/sweep
 python3 scripts/resume.py .tools/study/sweep .tools/study/run.sqlite 10 30 900,1500,2400 calm 8 --seed-start 1000 --warmup 15 --policies fcfs,rate > window.csv
 ```
 
-Each transaction covers up to 60 simulations or a whole seed if larger. Unfinished batches run again. Use `>` to replace the CSV. For [adaptive Metal](throughput.md#accelerate-a-sweep), run `zig build install-metal-sweep -Doptimize=fast`, substitute `zig-out/bin/metal-sweep` and omit the worker count.
+For the ten-city atlas, use the same executable and a separate database. Rerun the first command below to finish an interrupted sweep, then evaluate as usual.
+
+```sh
+python3 -B scripts/resume.py .tools/study/sweep .tools/study/atlas.sqlite 10 8 900,2400 calm,storm --city all --seed-start 72001 --warmup 5 > cities.csv
+python3 -B scripts/policy.py --all-cities < cities.csv > choices.csv
+```
+
+Each transaction covers up to 60 simulations or a whole seed if larger. The atlas saves all 240 simulations for a seed together. The script checks each city’s fingerprint and writes the same city order as a direct sweep. Unfinished batches run again. Use `>` to replace the CSV. For [adaptive Metal](throughput.md#accelerate-a-sweep), run `zig build install-metal-sweep -Doptimize=fast`, substitute `zig-out/bin/metal-sweep` and omit the worker count.
 
 ## Dispatch after warmup
 

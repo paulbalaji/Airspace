@@ -8,7 +8,7 @@ From the repo root run `python3 -m http.server 8080 --bind 127.0.0.1 --directory
 
 ## Refresh the city study
 
-Run the [ten-city sweep](../README.md#optimise-dispatch-across-all-ten-cities) from the repo root. Run `python3 -B website/atlas.py < cities.csv` to regenerate `public/atlas.js`. Check both demand levels and winds when switching cities.
+Run the [ten-city sweep](../README.md#optimise-dispatch-across-all-ten-cities) from the repo root or [save progress after each seed](../docs/paired.md#resume-an-interrupted-sweep). Run `python3 -B website/atlas.py < cities.csv` to regenerate `public/atlas.js`. Check both demand levels and winds when switching cities.
 
 ## Refresh the noon comparison
 

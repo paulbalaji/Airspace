@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from policy import CITIES
 from resume import arguments, resume
 
 
@@ -41,6 +42,46 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(self.output.getvalue(), self.rows(91, 11))
         resume(self.args, self.db, io.BytesIO())
         self.assertEqual(run.call_count, 3)
+
+    def all_cities(self, seed, count=1, cities=CITIES):
+        header, _, _ = self.rows(seed, count).partition(b"\n")
+        return header + b"\n" + b"".join(
+            self.rows(seed, count, city, f"{i:016x}").partition(b"\n")[2]
+            for i, city in enumerate(cities))
+
+    @patch("resume.subprocess.check_output")
+    def test_all_cities_commit_one_seed_and_restore_city_order(self, run):
+        self.args.city = "all"
+        self.args.seeds = 2
+        run.side_effect = [self.all_cities(91), KeyboardInterrupt(), self.all_cities(92)]
+        with self.assertRaises(KeyboardInterrupt):
+            resume(self.args, self.db, self.output)
+        self.assertEqual(self.output.getvalue(), b"")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM results").fetchone()[0], 20)
+        self.args.workers = 4
+        resume(self.args, self.db, self.output)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_args.args[0][5:8], ["4", "--seed-start", "92"])
+        self.assertEqual(run.call_args.args[0][-2:], ["--city", "all"])
+        self.assertEqual(self.output.getvalue(), self.all_cities(91, 2))
+        self.args.city = "london"
+        with self.assertRaisesRegex(ValueError, "workload"):
+            resume(self.args, self.db, io.BytesIO())
+
+    @patch("resume.subprocess.check_output")
+    def test_all_cities_rejects_reordering_and_late_fingerprint_change(self, run):
+        self.args.city = "all"
+        self.args.seeds = 2
+        run.return_value = self.all_cities(91, cities=CITIES[::-1])
+        with self.assertRaisesRegex(ValueError, "scenario"):
+            resume(self.args, self.db, self.output)
+        second = self.all_cities(92)
+        run.side_effect = [self.all_cities(91), second.replace(b"0000000000000009", b"f" * 16), second]
+        with self.assertRaisesRegex(ValueError, "scenario"):
+            resume(self.args, self.db, self.output)
+        self.assertEqual(self.output.getvalue(), b"")
+        resume(self.args, self.db, self.output)
+        self.assertEqual(self.output.getvalue(), self.all_cities(91, 2))
 
     @patch("resume.subprocess.check_output")
     def test_city_and_fingerprint_must_match_saved_batches(self, run):
