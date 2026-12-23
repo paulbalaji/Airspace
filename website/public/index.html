@@ -168,7 +168,7 @@
       </div>
       <div class="record" id="weather">
         <h3>What if a storm hit at noon?</h3>
-        <p>We replayed the same orders with a two-minute squall and a moving front. Drag the slider to see how deliveries fell behind the calm run.</p>
+        <p>We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
         <figure class="forecast">
           <figcaption class="clock-label">Deliveries vs calm <span id="noon">12:10</span></figcaption>
           <div class="plot">
@@ -178,13 +178,16 @@
               <polyline class="squall" points="0,0 1,64 2,84 3,86 4,314 5,522 6,748 7,773 8,826 9,798 10,811"/>
             </svg>
             <div class="cursor" hidden><i class="front"></i><i class="squall"></i></div>
-            <input type="range" id="minute" min="0" max="10" value="10" aria-label="Delivery shortfall by time" hidden>
+            <input type="range" id="minute" min="0" max="10" value="10" aria-label="Deliveries compared with calm weather" hidden>
             <div class="clock-label"><span>12:00</span><span>12:05</span><span>12:10</span></div>
           </div>
-          <dl>
-            <div class="front"><dt>Moving front</dt><dd>−704</dd></div>
-            <div class="squall"><dt>Citywide squall</dt><dd>−811</dd></div>
-          </dl>
+          <table aria-label="Delivery difference from calm weather">
+            <thead><tr><th scope="col">Weather</th><th scope="col">Since noon</th><th scope="col">Last min</th></tr></thead>
+            <tbody>
+              <tr class="front"><th scope="row">Moving front</th><td>−704</td><td>−152</td></tr>
+              <tr class="squall"><th scope="row">Citywide squall</th><td>−811</td><td>−13</td></tr>
+            </tbody>
+          </table>
         </figure>
         <a class="text-link" href="https://github.com/paulbalaji/airspace/blob/main/docs/viewer.md#compare-weather">Reproduce this replay <svg aria-hidden="true"><use href="#external"/></svg></a>
       </div>

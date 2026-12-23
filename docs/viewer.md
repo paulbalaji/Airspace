@@ -90,12 +90,14 @@ Each branch inherits the flights, queues and random state at noon. The CSV gives
 In Stress or any Metro city, append `--weather` to keep the recorded scheduler. The three branches start with the same queues, aircraft, charge and incoming orders. One keeps the recorded wind. The others start the viewer’s [squall or moving front](#disruptions) at the selected tick and restore the recorded wind when the event ends.
 
 ```sh
-zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather > weather.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 > weather.csv
 ```
 
-This compares noon to 12:10. Filter `hub` to `network` for the three totals or pick a depot. The `event` column identifies each branch. Energy counts full battery packs consumed. Totals include the morning, so use `delta_delivered`, `delta_dropped` and `delta_energy_packs` for the difference from unchanged weather. Queues and flights still in progress at 12:10 stay unfinished.
+The last `240` sets the interval in quarter-second ticks. This gives ten samples from 12:01 through 12:10 in one pass. Each branch starts once at noon. The last sample always lands on the requested end tick, even if the last interval is shorter. Omit the interval to get only the final sample.
 
-The [London chart](https://airspace.pbio.xyz/#weather) uses the [day recording](../README.md#record-a-day-and-replay-it-later) above. To reproduce its ten samples, keep the noon start and run horizons from 240 to 2,400 ticks in steps of 240. Compare the network’s `delta_delivered` for `front` and `squall` at each minute.
+Filter `hub` to `network` for fleet totals or pick a depot. For each `end_tick`, compare the three `event` rows. Totals include the morning. The `delta_` columns subtract the unchanged branch at the same tick. Energy counts full battery packs consumed. Orders still queued or in flight can affect the delivery gap.
+
+The [London chart](https://airspace.pbio.xyz/#weather) uses the [day recording](../README.md#record-a-day-and-replay-it-later). At 12:08 the squall branch was 826 deliveries behind calm. At 12:09 it was 798 behind. Subtract consecutive `delta_delivered` values to see that the squall fleet completed **28 more deliveries** than calm in that minute. The gap starts at zero.
 
 ## Map congestion
 
