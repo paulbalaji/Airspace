@@ -98,7 +98,7 @@ zig build branch -Doptimize=fast -- day.airspace 172800 240 --drain > final.csv
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 --drain > storm.csv
 ```
 
-To stop demand independently at **every** sample, supply an interval with `--policies` or `--weather` and use `--drain-each`. The next interval continues from the original snapshot. Earlier cutoffs reuse one extra copy of each branch, even when the last interval is shorter.
+To stop demand independently at **every** sample, supply an interval with `--policies`, `--weather` or `--matrix` and use `--drain-each`. The next interval continues from the original snapshot. Earlier cutoffs reuse one extra copy of each branch, even when the last interval is shorter.
 
 ```sh
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 --drain-each > cutoffs.csv
@@ -125,6 +125,18 @@ The same interval gives ten samples from 12:01 through 12:10 in one pass. Omit t
 Filter `hub` to `network` for fleet totals or pick a depot. For each `end_tick`, compare the three `event` rows. Totals include the morning. The `delta_` columns subtract the unchanged branch at the same tick. Energy counts full battery packs consumed. Orders still queued or in flight can affect the delivery gap.
 
 The [London chart](https://airspace.pbio.xyz/#weather) uses the [day recording](../README.md#record-a-day-and-replay-it-later). At 12:08 the squall branch was 826 deliveries behind calm. At 12:09 it was 798 behind. Subtract consecutive `delta_delivered` values to see that the squall fleet completed **28 more deliveries** than calm in that minute. The gap starts at zero.
+
+### Compare policies in changing weather
+
+Use `--matrix` in Stress or Metro to run all six schedulers in each of the [three weather scenarios](#compare-weather). All 18 branches inherit the same recording at the chosen tick. The interval and [cutoff options](#finish-outstanding-orders) work as above.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each > matrix.csv
+```
+
+The baseline for each `delta_` column is the recorded scheduler **in the same weather scenario**. For example, the `squall` rows compare SJF and Rate with FCFS flying through that same squall. To measure the effect of weather on SJF itself, compare the raw `delivered` totals for SJF across events.
+
+To reproduce the [Dispatch](https://airspace.pbio.xyz/#policies) and [After returns](https://airspace.pbio.xyz/#returns) charts, filter to `hub=network` and select `event=recorded`, `squall` or `front`. Match rows by `end_tick - drain_ticks` for each cutoff. At 12:05 the squall run gave SJF a lead of 1,767 deliveries over FCFS at cutoff and 1,721 after returns. The moving front gave leads of 2,022 and 2,006. These comparisons use one London recording.
 
 ## Map congestion
 

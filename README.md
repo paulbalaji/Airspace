@@ -53,6 +53,12 @@ At 12:01, SJF led FCFS by 511 deliveries. [Stop new orders there and finish ever
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 --drain-each > final.csv
 ```
 
+How much does weather change that lead? [Select **Dispatch → Squall**](https://airspace.pbio.xyz/#policies) and scrub to 12:05. SJF led FCFS by 1,767 deliveries in the squall run and 2,082 in calm weather. [Compare all six schedulers in all three conditions](docs/viewer.md#compare-policies-in-changing-weather) from the same checkpoint.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each > matrix.csv
+```
+
 ## What changes with the scheduler?
 
 Choose **Thesis 30** for the two university hubs from the [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339). Open **Charts → Simulate** to compare policies on identical orders. **Original logs** shows the [historical experiments](docs/history.md), which used different orders.

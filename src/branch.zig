@@ -8,26 +8,29 @@ const ticks_per_second = @import("timeline.zig").ticks_per_second;
 const Event = enum { recorded, squall, front };
 const events = std.enums.values(Event);
 
+fn policiesPerEvent(mode: replay.Samples.Mode) usize {
+    return if (mode == .weather) 1 else sim.policies.len;
+}
+
 fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize, samples: replay.Samples, out: *Io.Writer) ![]Model {
-    const weather = samples.weather;
-    if (Model.thesis and weather) return error.InvalidWeather;
+    if (Model.thesis and samples.mode != .policies) return error.InvalidWeather;
     try source.checkWindow(start, horizon);
     const interval = samples.interval orelse horizon;
     if (interval == 0) return error.InvalidInterval;
     const playback = try replay.Playback(Model).init(source, alloc, .verify);
-    const states = try alloc.alloc(Model, if (weather) events.len else sim.policies.len);
+    const scenarios: usize = if (samples.mode == .policies) 1 else events.len;
+    const states = try alloc.alloc(Model, scenarios * policiesPerEvent(samples.mode));
     try playback.restoreAt(&states[0], start);
     const recorded = states[0].policy;
     // Clone the RNG, backlog and flights before any worker can advance.
     for (states[1..]) |*s| s.* = states[0];
     for (states, 0..) |*s, i| {
-        if (weather) {
-            switch (events[i]) {
-                .recorded => {},
-                .squall => s.events.toggleStorm(&s.weather, s.elapsed),
-                .front => s.events.toggleFront(&s.weather, s.elapsed, Model.metro),
-            }
-        } else s.policy = sim.policies[i];
+        if (samples.mode != .weather) s.policy = sim.policies[i % sim.policies.len];
+        switch (events[i / policiesPerEvent(samples.mode)]) {
+            .recorded => {},
+            .squall => s.events.toggleStorm(&s.weather, s.elapsed),
+            .front => s.events.toggleFront(&s.weather, s.elapsed, Model.metro),
+        }
     }
     const Worker = struct {
         fn drain(s: *Model) void {
@@ -90,17 +93,19 @@ fn packs(s: anytype, row: usize) f64 {
 
 fn header(out: *Io.Writer, samples: replay.Samples) !void {
     try out.writeAll("start_tick,end_tick,recorded_policy,policy,hub,profit_gbp,delivered,dropped,mean_wait_s,delta_profit_gbp,delta_delivered,delta_dropped,delta_mean_wait_s");
-    if (samples.weather) try out.writeAll(",recorded_wind,event");
-    if (samples.weather or samples.drain != .none) try out.writeAll(",energy_packs,delta_energy_packs");
+    if (samples.mode != .policies) try out.writeAll(",recorded_wind,event");
+    if (samples.mode != .policies or samples.drain != .none) try out.writeAll(",energy_packs,delta_energy_packs");
     if (samples.drain != .none) try out.writeAll(",phase,drain_ticks,queued,in_flight");
     try out.writeByte('\n');
 }
 
 fn report(out: *Io.Writer, states: anytype, recorded: sim.Policy, samples: replay.Samples, start: usize, cutoff: usize, phase: enum { sample, drained }) !void {
-    const weather = samples.weather;
-    const baseline = &states[if (weather) 0 else @backingInt(recorded)];
-    const reference = metrics.summaries(baseline);
+    const width = policiesPerEvent(samples.mode);
     for (states, 0..) |*s, arm| {
+        // Matrix rows compare policies under the same event. Weather alone compares events.
+        const event = arm / width;
+        const baseline = &states[if (samples.mode == .weather) 0 else event * width + @backingInt(recorded)];
+        const reference = metrics.summaries(baseline);
         const end: usize = @intFromFloat(s.elapsed * ticks_per_second);
         for (metrics.summaries(s), reference, 0..) |row, ref, i| {
             const name = if (i == 0) "network" else @TypeOf(s.*).names[i - 1];
@@ -111,8 +116,8 @@ fn report(out: *Io.Writer, states: anytype, recorded: sim.Policy, samples: repla
                 row[2],          row[4],             dropped,            row[7],             row[2] - ref[2],
                 row[4] - ref[4], dropped - original, row[7] - ref[7],
             });
-            if (weather) try out.print(",{s},{s}", .{ @tagName(baseline.weather), @tagName(events[arm]) });
-            if (weather or samples.drain != .none) {
+            if (samples.mode != .policies) try out.print(",{s},{s}", .{ @tagName(states[0].weather), @tagName(events[event]) });
+            if (samples.mode != .policies or samples.drain != .none) {
                 const energy = packs(s, i);
                 try out.print(",{d:.4},{d:.4}", .{ energy, energy - packs(baseline, i) });
             }
@@ -191,8 +196,8 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
     var csv: Io.Writer.Allocating = .init(alloc);
     const start = 479;
     const horizon = source.end - start;
-    try std.testing.expectError(error.InvalidInterval, futures(sim.Lisbon, source, alloc, start, horizon, .{ .weather = true, .interval = 0 }, &csv.writer));
-    const states = try futures(sim.Lisbon, source, alloc, start, horizon, .{ .weather = true, .interval = 120 }, &csv.writer);
+    try std.testing.expectError(error.InvalidInterval, futures(sim.Lisbon, source, alloc, start, horizon, .{ .mode = .weather, .interval = 0 }, &csv.writer));
+    const states = try futures(sim.Lisbon, source, alloc, start, horizon, .{ .mode = .weather, .interval = 120 }, &csv.writer);
     try std.testing.expectEqualDeep(s.stats, states[0].stats);
     for (states) |*state| {
         try std.testing.expectEqual(s.policy, state.policy);
@@ -207,10 +212,50 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
     try std.testing.expect(packs(&states[1], 0) != packs(s, 0));
     try std.testing.expect(packs(&states[2], 0) != packs(s, 0));
 
-    try expectSeries(sim.Lisbon, source, alloc, start, .{ .weather = true }, csv.written());
+    try expectSeries(sim.Lisbon, source, alloc, start, .{ .mode = .weather }, csv.written());
     for (events) |event| {
         const marker = try std.fmt.allocPrint(alloc, ",breeze,{s},", .{@tagName(event)});
         try std.testing.expectEqual(3 * (sim.Lisbon.hubs + 1), std.mem.count(u8, csv.written(), marker));
+    }
+}
+
+test "matrix compares against the saved policy in each event" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const s = try alloc.create(sim.Sim);
+    s.* = sim.Sim.start();
+    s.policy = .rate;
+    s.weather = .breeze;
+    s.rate = 500;
+    try replay.record(io, std.testing.allocator, tmp.dir, "run", 2, s);
+    const source = try replay.Source.open(io, tmp.dir, "run");
+    defer source.close();
+
+    var csv: Io.Writer.Allocating = .init(alloc);
+    const matrix = try futures(sim.Sim, source, alloc, 240, 240, .{ .mode = .matrix }, &csv.writer);
+    try std.testing.expectEqual(events.len * sim.policies.len, matrix.len);
+    var reference: Io.Writer.Allocating = .init(alloc);
+    const weather = try futures(sim.Sim, source, alloc, 240, 240, .{ .mode = .weather }, &reference.writer);
+    for (weather, 0..) |*state, i| {
+        const first = i * sim.policies.len;
+        try std.testing.expectEqualDeep(state.stats, matrix[first + @backingInt(s.policy)].stats);
+        for (matrix[first..][0..sim.policies.len], sim.policies) |*arm, policy| {
+            try std.testing.expectEqual(policy, arm.policy);
+            try std.testing.expectEqualDeep(state.events, arm.events);
+            try std.testing.expectEqual(state.weather, arm.weather);
+        }
+        const marker = try std.fmt.allocPrint(alloc, ",0.0000,0,0,0.0000,breeze,{s},", .{@tagName(events[i])});
+        var lines = std.mem.tokenizeScalar(u8, csv.written(), '\n');
+        while (lines.next()) |line| {
+            if (std.mem.indexOf(u8, line, ",rate,rate,network,") != null and std.mem.indexOf(u8, line, marker) != null) {
+                try std.testing.expect(std.mem.endsWith(u8, line, ",0.0000"));
+                break;
+            }
+        } else return error.MissingEventBaseline;
     }
 }
 
@@ -243,10 +288,10 @@ test "finishing each cutoff matches independent policy and weather runs" {
     defer source.close();
 
     const start = 479;
-    for ([_]bool{ false, true }) |weather| {
+    for (std.enums.values(replay.Samples.Mode)) |mode| {
         var csv: Io.Writer.Allocating = .init(alloc);
-        _ = try futures(sim.Sim, source, alloc, start, source.end - start, .{ .weather = weather, .interval = 120, .drain = .each }, &csv.writer);
-        try expectSeries(sim.Sim, source, alloc, start, .{ .weather = weather, .drain = .last }, csv.written());
+        _ = try futures(sim.Sim, source, alloc, start, source.end - start, .{ .mode = mode, .interval = 120, .drain = .each }, &csv.writer);
+        try expectSeries(sim.Sim, source, alloc, start, .{ .mode = mode, .drain = .last }, csv.written());
     }
 }
 
@@ -266,6 +311,7 @@ test "drain stops arrivals at the cutoff and includes the last return beyond the
     try std.testing.expect(original.queued > 0 and original.active() > 0);
 
     var csv: Io.Writer.Allocating = .init(alloc);
+    try std.testing.expectError(error.InvalidWeather, futures(sim.Thesis, source, alloc, 1, source.end - 1, .{ .mode = .matrix }, &csv.writer));
     const states = try futures(sim.Thesis, source, alloc, 1, source.end - 1, .{ .interval = 120, .drain = .last }, &csv.writer);
     const count = sim.policies.len * (sim.Thesis.hubs + 1);
     try std.testing.expectEqual(2 * count, std.mem.count(u8, csv.written(), ",sample,0,"));
@@ -305,7 +351,7 @@ test "draining a weather comparison keeps event labels and completes even an emp
     defer source.close();
 
     var csv: Io.Writer.Allocating = .init(alloc);
-    _ = try futures(sim.Sim, source, alloc, 0, source.end, .{ .weather = true, .drain = .last }, &csv.writer);
+    _ = try futures(sim.Sim, source, alloc, 0, source.end, .{ .mode = .weather, .drain = .last }, &csv.writer);
     var lines = std.mem.tokenizeScalar(u8, csv.written(), '\n');
     const columns = std.mem.countScalar(u8, lines.next().?, ',');
     var drained: usize = 0;
