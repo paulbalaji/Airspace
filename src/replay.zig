@@ -237,7 +237,7 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
 pub const Samples = struct {
     weather: bool = false,
     interval: ?usize = null,
-    drain: bool = false,
+    drain: enum { none, last, each } = .none,
 
     fn parse(args: anytype) !Samples {
         var samples: Samples = .{};
@@ -246,15 +246,20 @@ pub const Samples = struct {
             samples.weather = std.mem.eql(u8, arg, "--weather");
             if (samples.weather or std.mem.eql(u8, arg, "--policies")) {
                 next = args.next();
-                if (next != null and !std.mem.eql(u8, next.?, "--drain")) {
+                if (next != null and !std.mem.startsWith(u8, next.?, "--")) {
                     samples.interval = try std.fmt.parseInt(usize, next.?, 10);
                     next = args.next();
                 } else if (!samples.weather) return error.MissingInterval;
             }
         }
         if (next) |arg| {
-            if (!std.mem.eql(u8, arg, "--drain") or args.next() != null) return error.UnexpectedArgument;
-            samples.drain = true;
+            if (args.next() != null) return error.UnexpectedArgument;
+            if (std.mem.eql(u8, arg, "--drain")) {
+                samples.drain = .last;
+            } else if (std.mem.eql(u8, arg, "--drain-each")) {
+                if (samples.interval == null) return error.MissingInterval;
+                samples.drain = .each;
+            } else return error.UnexpectedArgument;
         }
         return samples;
     }
@@ -264,7 +269,7 @@ pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatm
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const path = args.next() orelse {
-        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS]] [--drain]" else "" });
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS]] [--drain | --drain-each]\n--drain-each requires INTERVAL_TICKS" else "" });
         return error.MissingPath;
     };
     const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
@@ -283,12 +288,17 @@ test "drain follows an optional branch mode and interval" {
         }
     }.options;
     try std.testing.expectEqual(Samples{}, try parse(""));
-    try std.testing.expectEqual(Samples{ .drain = true }, try parse("--drain"));
+    try std.testing.expectEqual(Samples{ .drain = .last }, try parse("--drain"));
     try std.testing.expectEqual(Samples{ .weather = true }, try parse("--weather"));
-    try std.testing.expectEqual(Samples{ .weather = true, .drain = true }, try parse("--weather --drain"));
-    try std.testing.expectEqual(Samples{ .weather = true, .interval = 1, .drain = true }, try parse("--weather 1 --drain"));
+    try std.testing.expectEqual(Samples{ .weather = true, .drain = .last }, try parse("--weather --drain"));
+    try std.testing.expectEqual(Samples{ .weather = true, .interval = 1, .drain = .last }, try parse("--weather 1 --drain"));
     try std.testing.expectEqual(Samples{ .interval = 240 }, try parse("--policies 240"));
-    try std.testing.expectEqual(Samples{ .interval = 240, .drain = true }, try parse("--policies 240 --drain"));
+    try std.testing.expectEqual(Samples{ .interval = 240, .drain = .last }, try parse("--policies 240 --drain"));
+    try std.testing.expectEqual(Samples{ .interval = 240, .drain = .each }, try parse("--policies 240 --drain-each"));
+    try std.testing.expectEqual(Samples{ .weather = true, .interval = 1, .drain = .each }, try parse("--weather 1 --drain-each"));
+    try std.testing.expectError(error.MissingInterval, parse("--drain-each"));
+    try std.testing.expectError(error.MissingInterval, parse("--weather --drain-each"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--policies 1 --drain --drain-each"));
     try std.testing.expectError(error.MissingInterval, parse("--policies --drain"));
     try std.testing.expectError(error.UnexpectedArgument, parse("--weather 10 --drain 1"));
     try std.testing.expectError(error.UnexpectedArgument, parse("--drain --drain"));
