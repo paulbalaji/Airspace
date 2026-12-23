@@ -381,36 +381,95 @@ startClock.addEventListener('click', () => {
 })
 clock.hidden = false
 
-// Each point is the shortfall against the same calm recording at that minute.
+// Both comparisons branch from the same London recording at noon.
 const minute = document.querySelector('#minute')
 const cursor = document.querySelector('.cursor')
+const modes = document.querySelector('#replays')
+const forecast = document.querySelector('.forecast')
+const table = forecast.querySelector('table')
+const lines = [...forecast.querySelectorAll('polyline')]
+const storms = lines.map((line, i) => ({
+  name: table.rows[i + 1].cells[0].textContent,
+  delivered: Array.from(line.points, p => -p.y),
+}))
+// Network deltas vs FCFS from branch --policies 240. The shared start is zero.
+const schedulers = [
+  {
+    name: 'SJF',
+    delivered: [0, 511, 632, 865, 1387, 2082, 2975, 4031, 4933, 5786, 6560],
+    profit: [0, 1384.59, 1735.80, 2367.37, 3961.50, 5861.10, 8274.52, 11025.36, 13381.05, 15786.26, 17831.22],
+  },
+  {
+    name: 'Rate',
+    delivered: [0, 342, 431, 597, 923, 1321, 1870, 2540, 3024, 3553, 4035],
+    profit: [0, 1897.98, 4955.47, 8008.92, 11826.13, 15873.22, 20495.81, 25390.83, 29595.52, 34190.90, 38362.73],
+  },
+]
+const money = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', signDisplay: 'exceptZero' })
+let series = storms
+
 function signedCount(n) {
   if (n === 0) return '0'
-  return (n > 0 ? '+' : '−') + Math.abs(n)
+  return (n > 0 ? '+' : '−') + Math.abs(n).toLocaleString('en-GB')
 }
-function showWeather() {
+
+function showMinute() {
   const i = minute.valueAsNumber
   const time = '12:' + String(i).padStart(2, '0')
   document.querySelector('#noon').textContent = time
   cursor.style.left = 100 * i / minute.max + '%'
   minute.style.setProperty('--played', cursor.style.left)
   const labels = [time]
-  for (const event of ['front', 'squall']) {
-    const points = document.querySelector('polyline.' + event).points
-    const count = points.getItem(i).y
-    cursor.querySelector('.' + event).style.top = count / 10 + '%'
-    const row = document.querySelector('.forecast tr.' + event)
-    const last = i ? points.getItem(i - 1).y - count : 0
-    row.cells[1].textContent = signedCount(-count)
-    row.cells[2].textContent = i ? signedCount(last) : '—'
-    labels.push(row.cells[0].textContent + ', ' + count + ' fewer deliveries since noon')
-    if (i) labels.push(Math.abs(last) + (last > 0 ? ' more' : ' fewer') + ' in the last minute')
-  }
+  const view = forecast.querySelector('svg').viewBox.baseVal
+  series.forEach(({ name, delivered, profit }, j) => {
+    const count = delivered[i]
+    cursor.children[j].style.top = 100 * (-count - view.y) / view.height + '%'
+    const row = table.rows[j + 1]
+    row.cells[1].textContent = signedCount(count)
+    const gap = count ? Math.abs(count) + (count > 0 ? ' more' : ' fewer') + ' deliveries' : 'no delivery difference'
+    labels.push(name + ', ' + gap + ' since noon')
+    if (profit) {
+      row.cells[2].textContent = money.format(profit[i])
+      labels.push(row.cells[2].textContent + ' profit difference')
+    } else {
+      const last = i ? count - delivered[i - 1] : 0
+      row.cells[2].textContent = i ? signedCount(last) : '—'
+      if (i) labels.push(Math.abs(last) + (last > 0 ? ' more' : ' fewer') + ' in the last minute')
+    }
+  })
   minute.setAttribute('aria-valuetext', labels.join('. '))
 }
-minute.addEventListener('input', showWeather)
-showWeather()
-minute.hidden = cursor.hidden = false
+
+function showReplay(dispatch) {
+  series = dispatch ? schedulers : storms
+  modes.children[0].setAttribute('aria-pressed', !dispatch)
+  modes.children[1].setAttribute('aria-pressed', dispatch)
+  document.querySelector('#storm-note').hidden = dispatch
+  document.querySelector('#policy-note').hidden = !dispatch
+  const caption = dispatch ? 'Deliveries vs FCFS' : 'Deliveries vs calm'
+  forecast.querySelector('figcaption span').textContent = caption
+  minute.setAttribute('aria-label', caption)
+  table.setAttribute('aria-label', dispatch ? 'Changes since noon vs FCFS' : 'Delivery difference from calm weather')
+  const headers = dispatch ? ['Policy', 'Delivered', 'Profit'] : ['Weather', 'Since noon', 'Last min']
+  headers.forEach((text, i) => { table.rows[0].cells[i].textContent = text })
+  const ticks = dispatch ? ['+7,000', '+3,500', '0'] : ['0', '−500', '−1,000']
+  forecast.querySelectorAll('.scale span').forEach((span, i) => { span.textContent = ticks[i] })
+  forecast.querySelector('svg').setAttribute('viewBox', dispatch ? '0 -7000 10 7000' : '0 0 10 1000')
+  series.forEach(({ name, delivered }, j) => {
+    table.rows[j + 1].cells[0].textContent = name
+    lines[j].setAttribute('points', delivered.map((n, i) => i + ',' + -n).join(' '))
+  })
+  document.querySelector('#weather a').hash = dispatch ? 'compare-alternate-futures' : 'compare-weather'
+  showMinute()
+}
+modes.children[0].addEventListener('click', () => showReplay(false))
+modes.children[1].addEventListener('click', () => showReplay(true))
+minute.addEventListener('input', showMinute)
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#policies' || location.hash === '#weather') showReplay(location.hash === '#policies')
+})
+showReplay(location.hash === '#policies')
+modes.hidden = minute.hidden = cursor.hidden = false
 
 const copy = document.querySelector('#copy-commands')
 const commands = document.querySelector('#commands')

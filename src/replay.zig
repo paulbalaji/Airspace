@@ -234,23 +234,32 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
     try out.link(io);
 }
 
-pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatmap }) !struct { Source, usize, usize, ?usize } {
+pub const Samples = struct {
+    weather: bool = false,
+    interval: ?usize = null,
+};
+
+pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatmap }) !struct { Source, usize, usize, Samples } {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const path = args.next() orelse {
-        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--weather [INTERVAL_TICKS]]" else "" });
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS]]" else "" });
         return error.MissingPath;
     };
     const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
     const horizon = try std.fmt.parseInt(usize, args.next() orelse return error.MissingHorizon, 10);
-    var weather_interval: ?usize = null;
+    var samples: Samples = .{};
     if (args.next()) |arg| {
-        if (command != .branch or !std.mem.eql(u8, arg, "--weather")) return error.UnexpectedArgument;
-        weather_interval = if (args.next()) |ticks| try std.fmt.parseInt(usize, ticks, 10) else horizon;
+        if (command != .branch) return error.UnexpectedArgument;
+        samples.weather = std.mem.eql(u8, arg, "--weather");
+        if (!samples.weather and !std.mem.eql(u8, arg, "--policies")) return error.UnexpectedArgument;
+        if (args.next()) |ticks| {
+            samples.interval = try std.fmt.parseInt(usize, ticks, 10);
+        } else if (!samples.weather) return error.MissingInterval;
         if (args.next() != null) return error.UnexpectedArgument;
     }
     const source = try Source.open(init.io, .cwd(), path);
-    return .{ source, start, horizon, weather_interval };
+    return .{ source, start, horizon, samples };
 }
 
 pub const Source = struct {

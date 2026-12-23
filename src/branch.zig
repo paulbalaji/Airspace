@@ -7,11 +7,11 @@ const Io = std.Io;
 const Event = enum { recorded, squall, front };
 const events = std.enums.values(Event);
 
-fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize, weather_interval: ?usize, out: *Io.Writer) ![]Model {
-    const weather = weather_interval != null;
+fn futures(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, horizon: usize, samples: replay.Samples, out: *Io.Writer) ![]Model {
+    const weather = samples.weather;
     if (Model.thesis and weather) return error.InvalidWeather;
     try source.checkWindow(start, horizon);
-    const interval = weather_interval orelse horizon;
+    const interval = samples.interval orelse horizon;
     if (interval == 0) return error.InvalidInterval;
     const playback = try replay.Playback(Model).init(source, alloc, .verify);
     const states = try alloc.alloc(Model, if (weather) events.len else sim.policies.len);
@@ -86,13 +86,13 @@ fn report(out: *Io.Writer, states: anytype, recorded: sim.Policy, weather: bool,
 }
 
 pub fn main(init: std.process.Init) !void {
-    const source, const start, const horizon, const weather_interval = try replay.windowArgs(init, .branch);
+    const source, const start, const horizon, const samples = try replay.windowArgs(init, .branch);
     defer source.close();
     var buf: [8192]u8 = undefined;
     var stdout = Io.File.stdout().writer(init.io, &buf);
     const out = &stdout.interface;
     switch (source.kind) {
-        inline else => |kind| _ = try futures(kind.model(), source, init.arena.allocator(), start, horizon, weather_interval, out),
+        inline else => |kind| _ = try futures(kind.model(), source, init.arena.allocator(), start, horizon, samples, out),
     }
     try out.flush();
 }
@@ -115,10 +115,11 @@ test "branch before a closure, keep the recorded policy exact through the last t
 
     var csv: Io.Writer.Allocating = .init(alloc);
     const start = 479;
-    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, 0, null, &csv.writer));
-    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, source.end, 1, null, &csv.writer));
-    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, std.math.maxInt(usize), null, &csv.writer));
-    const states = try futures(sim.Metro, source, alloc, start, source.end - start, null, &csv.writer);
+    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, 0, .{}, &csv.writer));
+    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, source.end, 1, .{}, &csv.writer));
+    try std.testing.expectError(error.InvalidHorizon, futures(sim.Metro, source, alloc, start, std.math.maxInt(usize), .{}, &csv.writer));
+    const states = try futures(sim.Metro, source, alloc, start, source.end - start, .{ .interval = 120 }, &csv.writer);
+    try expectSeries(sim.Metro, source, alloc, start, false, csv.written());
     const unchanged = &states[@backingInt(original.policy)];
     try std.testing.expectEqualDeep(original.stats, unchanged.stats);
     try std.testing.expectEqualDeep(metrics.samples(original), metrics.samples(unchanged));
@@ -153,8 +154,8 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
     var csv: Io.Writer.Allocating = .init(alloc);
     const start = 479;
     const horizon = source.end - start;
-    try std.testing.expectError(error.InvalidInterval, futures(sim.Lisbon, source, alloc, start, horizon, 0, &csv.writer));
-    const states = try futures(sim.Lisbon, source, alloc, start, horizon, 120, &csv.writer);
+    try std.testing.expectError(error.InvalidInterval, futures(sim.Lisbon, source, alloc, start, horizon, .{ .weather = true, .interval = 0 }, &csv.writer));
+    const states = try futures(sim.Lisbon, source, alloc, start, horizon, .{ .weather = true, .interval = 120 }, &csv.writer);
     try std.testing.expectEqualDeep(s.stats, states[0].stats);
     for (states) |*state| {
         try std.testing.expectEqual(s.policy, state.policy);
@@ -169,18 +170,22 @@ test "weather branches keep the saved scheduler and apply viewer events at the c
     try std.testing.expect(packs(&states[1], 0) != packs(s, 0));
     try std.testing.expect(packs(&states[2], 0) != packs(s, 0));
 
-    // Cross the checkpoint on the first sample, then include the last one-tick tail.
-    var expected: Io.Writer.Allocating = .init(alloc);
-    for ([_]usize{ 120, 240, 241 }, 0..) |ticks, i| {
-        var single: Io.Writer.Allocating = .init(alloc);
-        _ = try futures(sim.Lisbon, source, alloc, start, ticks, ticks, &single.writer);
-        const rows = single.written();
-        const offset = if (i == 0) 0 else std.mem.indexOfScalar(u8, rows, '\n').? + 1;
-        try expected.writer.writeAll(rows[offset..]);
-    }
-    try std.testing.expectEqualStrings(expected.written(), csv.written());
+    try expectSeries(sim.Lisbon, source, alloc, start, true, csv.written());
     for (events) |event| {
         const marker = try std.fmt.allocPrint(alloc, ",breeze,{s},", .{@tagName(event)});
         try std.testing.expectEqual(3 * (sim.Lisbon.hubs + 1), std.mem.count(u8, csv.written(), marker));
     }
+}
+
+// Cross a checkpoint on the first sample and finish with a one-tick tail.
+fn expectSeries(comptime Model: type, source: replay.Source, alloc: std.mem.Allocator, start: usize, weather: bool, actual: []const u8) !void {
+    var expected: Io.Writer.Allocating = .init(alloc);
+    for ([_]usize{ 120, 240, 241 }, 0..) |ticks, i| {
+        var single: Io.Writer.Allocating = .init(alloc);
+        _ = try futures(Model, source, alloc, start, ticks, .{ .weather = weather }, &single.writer);
+        const rows = single.written();
+        const offset = if (i == 0) 0 else std.mem.indexOfScalar(u8, rows, '\n').? + 1;
+        try expected.writer.writeAll(rows[offset..]);
+    }
+    try std.testing.expectEqualStrings(expected.written(), actual);
 }

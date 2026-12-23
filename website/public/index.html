@@ -167,25 +167,30 @@
         </div>
       </div>
       <div class="record" id="weather">
-        <h3>What if a storm hit at noon?</h3>
-        <p>We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
+        <h3 id="policies">What changes at noon?</h3>
+        <div id="replays" role="group" aria-label="Replay comparison" hidden>
+          <button type="button" aria-pressed="true">Weather</button>
+          <button type="button" aria-pressed="false">Dispatch</button>
+        </div>
+        <p id="storm-note">We replayed the same orders with a two-minute squall and a moving front. Drag to 12:09. The squall fleet starts catching up even though it’s still behind the calm run.</p>
+        <p id="policy-note" hidden>Keep the weather calm and switch from first come, first served (FCFS) at noon. Shortest job first (SJF) delivers more orders than Rate at every minute mark. Rate earns more.</p>
         <figure class="forecast">
-          <figcaption class="clock-label">Deliveries vs calm <span id="noon">12:10</span></figcaption>
+          <figcaption class="clock-label"><span>Deliveries vs calm</span> <span id="noon">12:10</span></figcaption>
           <div class="plot">
             <div class="scale" aria-hidden="true"><span>0</span><span>−500</span><span>−1,000</span></div>
             <svg viewBox="0 0 10 1000" preserveAspectRatio="none" aria-hidden="true">
-              <polyline class="front" points="0,0 1,8 2,25 3,26 4,90 5,185 6,274 7,335 8,400 9,552 10,704"/>
-              <polyline class="squall" points="0,0 1,64 2,84 3,86 4,314 5,522 6,748 7,773 8,826 9,798 10,811"/>
+              <polyline class="solid" points="0,0 1,8 2,25 3,26 4,90 5,185 6,274 7,335 8,400 9,552 10,704"/>
+              <polyline class="dashed" points="0,0 1,64 2,84 3,86 4,314 5,522 6,748 7,773 8,826 9,798 10,811"/>
             </svg>
-            <div class="cursor" hidden><i class="front"></i><i class="squall"></i></div>
+            <div class="cursor" hidden><i class="solid"></i><i class="dashed"></i></div>
             <input type="range" id="minute" min="0" max="10" value="10" aria-label="Deliveries compared with calm weather" hidden>
             <div class="clock-label"><span>12:00</span><span>12:05</span><span>12:10</span></div>
           </div>
           <table aria-label="Delivery difference from calm weather">
             <thead><tr><th scope="col">Weather</th><th scope="col">Since noon</th><th scope="col">Last min</th></tr></thead>
             <tbody>
-              <tr class="front"><th scope="row">Moving front</th><td>−704</td><td>−152</td></tr>
-              <tr class="squall"><th scope="row">Citywide squall</th><td>−811</td><td>−13</td></tr>
+              <tr class="solid"><th scope="row">Moving front</th><td>−704</td><td>−152</td></tr>
+              <tr class="dashed"><th scope="row">Citywide squall</th><td>−811</td><td>−13</td></tr>
             </tbody>
           </table>
         </figure>

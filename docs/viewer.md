@@ -77,13 +77,17 @@ Pass 1 to 1,440 whole minutes and a new filename. Optional arguments, in order, 
 
 ## Compare alternate futures
 
-From noon, run every policy for five minutes. The start tick and duration count 250 ms steps and must fit inside the recording.
+From noon, run every policy for ten minutes and sample once a minute. The start tick and duration count 250 ms steps and must fit inside the recording.
 
 ```sh
-zig build branch -Doptimize=fast -- day.airspace 172800 1200 > futures.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > futures.csv
 ```
 
-Each branch inherits the flights, queues and random state at noon. The CSV gives cumulative totals for the network and each depot at 12:05. Deltas subtract the recorded policy’s result. The file stays unchanged.
+Each branch inherits the flights, queues and random state at noon. Each sample has one row per policy for the network and each depot. Totals include the morning. Deltas subtract the recorded policy’s result at the same tick. The recording stays unchanged.
+
+The interval counts quarter-second ticks. The final sample always lands on the requested end tick, even if the last interval is shorter. Omit `--policies 240` to get only the final sample.
+
+The [dispatch chart](https://airspace.pbio.xyz/#policies) shows the `network` rows for SJF and Rate from the [London recording](../README.md#record-a-day-and-replay-it-later). At 12:10, SJF had completed **6,560 more deliveries** than FCFS. Rate completed **4,035 more** than FCFS and earned **£20,531.52 more than SJF**. Subtract the two `delta_profit_gbp` values before rounding to pennies. These are cumulative results from one seed.
 
 ### Compare weather
 
@@ -93,7 +97,7 @@ In Stress or any Metro city, append `--weather` to keep the recorded scheduler. 
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 > weather.csv
 ```
 
-The last `240` sets the interval in quarter-second ticks. This gives ten samples from 12:01 through 12:10 in one pass. Each branch starts once at noon. The last sample always lands on the requested end tick, even if the last interval is shorter. Omit the interval to get only the final sample.
+The same interval gives ten samples from 12:01 through 12:10 in one pass. Omit the final `240` to get only the last sample.
 
 Filter `hub` to `network` for fleet totals or pick a depot. For each `end_tick`, compare the three `event` rows. Totals include the morning. The `delta_` columns subtract the unchanged branch at the same tick. Energy counts full battery packs consumed. Orders still queued or in flight can affect the delivery gap.
 
