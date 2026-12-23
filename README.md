@@ -47,6 +47,12 @@ zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > fu
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 > weather.csv
 ```
 
+A delivery lead can shrink as the remaining orders arrive. At 12:01, SJF led FCFS by 511 deliveries. [Stop new orders there and finish every flight](https://airspace.pbio.xyz/#returns) and the lead falls to eight.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 240 --drain > final.csv
+```
+
 ## What changes with the scheduler?
 
 Choose **Thesis 30** for the two university hubs from the [SpatialOS dissertation](https://github.com/paulbalaji/drone-sim) and [paper](https://doi.org/10.1145/3306309.3306339). Open **Charts → Simulate** to compare policies on identical orders. **Original logs** shows the [historical experiments](docs/history.md), which used different orders.

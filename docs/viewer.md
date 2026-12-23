@@ -89,6 +89,23 @@ The interval counts quarter-second ticks. The final sample always lands on the r
 
 The [dispatch chart](https://airspace.pbio.xyz/#policies) shows the `network` rows for SJF and Rate from the [London recording](../README.md#record-a-day-and-replay-it-later). At 12:10, SJF had completed **6,560 more deliveries** than FCFS. Rate completed **4,035 more** than FCFS and earned **£20,531.52 more than SJF**. Subtract the two `delta_profit_gbp` values before rounding to pennies. These are cumulative results from one seed.
 
+### Finish outstanding orders
+
+Append `--drain` to a policy or weather comparison to stop new orders at the end of the window. Each branch keeps flying until its queues are empty and no aircraft are airborne. This includes return energy. Charging can continue after the last landing.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 240 --drain > final.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 --drain > storm.csv
+```
+
+- `phase=sample` gives the usual snapshots. Only the last sample stops demand.
+- `phase=drained` compares each branch with the baseline **after both have finished**. Each branch has its own `end_tick`. Subtract `drain_ticks` to recover the cutoff. Both fields count quarter seconds.
+- `queued` counts orders waiting for dispatch. `in_flight` includes aircraft returning empty. Both reach zero in the final rows. Energy uses full battery packs.
+
+The cutoff must fit in the recording. Flights can continue past it without changing the file. If work remains after another simulated day, the command fails with `IncompleteDrain`. Discard partial output on failure.
+
+The [After returns chart](https://airspace.pbio.xyz/#returns) uses a separate cutoff for each minute from 12:01 to 12:10. Repeat the first command with horizons 240, 480, …, 2,400 and compare the `network` rows. At 12:01 SJF and Rate had delivered 511 and 342 more orders than FCFS. Both finished eight ahead.
+
 ### Compare weather
 
 In Stress or any Metro city, append `--weather` to keep the recorded scheduler. The three branches start with the same queues, aircraft, charge and incoming orders. One keeps the recorded wind. The others start the viewer’s [squall or moving front](#disruptions) at the selected tick and restore the recorded wind when the event ends.

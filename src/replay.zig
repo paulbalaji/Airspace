@@ -237,29 +237,62 @@ fn writeRecording(io: Io, alloc: std.mem.Allocator, dir: Io.Dir, path: []const u
 pub const Samples = struct {
     weather: bool = false,
     interval: ?usize = null,
+    drain: bool = false,
+
+    fn parse(args: anytype) !Samples {
+        var samples: Samples = .{};
+        var next = args.next();
+        if (next) |arg| {
+            samples.weather = std.mem.eql(u8, arg, "--weather");
+            if (samples.weather or std.mem.eql(u8, arg, "--policies")) {
+                next = args.next();
+                if (next != null and !std.mem.eql(u8, next.?, "--drain")) {
+                    samples.interval = try std.fmt.parseInt(usize, next.?, 10);
+                    next = args.next();
+                } else if (!samples.weather) return error.MissingInterval;
+            }
+        }
+        if (next) |arg| {
+            if (!std.mem.eql(u8, arg, "--drain") or args.next() != null) return error.UnexpectedArgument;
+            samples.drain = true;
+        }
+        return samples;
+    }
 };
 
 pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatmap }) !struct { Source, usize, usize, Samples } {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const path = args.next() orelse {
-        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS]]" else "" });
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS]] [--drain]" else "" });
         return error.MissingPath;
     };
     const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
     const horizon = try std.fmt.parseInt(usize, args.next() orelse return error.MissingHorizon, 10);
-    var samples: Samples = .{};
-    if (args.next()) |arg| {
-        if (command != .branch) return error.UnexpectedArgument;
-        samples.weather = std.mem.eql(u8, arg, "--weather");
-        if (!samples.weather and !std.mem.eql(u8, arg, "--policies")) return error.UnexpectedArgument;
-        if (args.next()) |ticks| {
-            samples.interval = try std.fmt.parseInt(usize, ticks, 10);
-        } else if (!samples.weather) return error.MissingInterval;
-        if (args.next() != null) return error.UnexpectedArgument;
-    }
+    if (command == .heatmap and args.next() != null) return error.UnexpectedArgument;
+    const samples = if (command == .branch) try Samples.parse(&args) else Samples{};
     const source = try Source.open(init.io, .cwd(), path);
     return .{ source, start, horizon, samples };
+}
+
+test "drain follows an optional branch mode and interval" {
+    const parse = struct {
+        fn options(text: []const u8) !Samples {
+            var args = std.mem.tokenizeScalar(u8, text, ' ');
+            return Samples.parse(&args);
+        }
+    }.options;
+    try std.testing.expectEqual(Samples{}, try parse(""));
+    try std.testing.expectEqual(Samples{ .drain = true }, try parse("--drain"));
+    try std.testing.expectEqual(Samples{ .weather = true }, try parse("--weather"));
+    try std.testing.expectEqual(Samples{ .weather = true, .drain = true }, try parse("--weather --drain"));
+    try std.testing.expectEqual(Samples{ .weather = true, .interval = 1, .drain = true }, try parse("--weather 1 --drain"));
+    try std.testing.expectEqual(Samples{ .interval = 240 }, try parse("--policies 240"));
+    try std.testing.expectEqual(Samples{ .interval = 240, .drain = true }, try parse("--policies 240 --drain"));
+    try std.testing.expectError(error.MissingInterval, parse("--policies --drain"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--weather 10 --drain 1"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--drain --drain"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--unknown"));
 }
 
 pub const Source = struct {
