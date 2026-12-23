@@ -1,0 +1,5 @@
+/
+  Speculation-Rules: "/speculation.json"
+
+/speculation.json
+  Content-Type: application/speculationrules+json
