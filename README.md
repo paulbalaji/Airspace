@@ -40,9 +40,10 @@ zig build record -Doptimize=fast -- metro 1440 day.airspace fcfs 6000
 zig build run -Doptimize=fast -- --replay day.airspace
 ```
 
-[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) to compare all six schedulers on the same orders. To keep the scheduler fixed and [compare weather instead](https://airspace.pbio.xyz/#weather), sample all three weather scenarios every minute for ten minutes.
+[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) and sample the next ten minutes in one pass. The first command compares all six schedulers on the same orders. [Scrub through SJF and Rate](https://airspace.pbio.xyz/#policies) or [change the weather](https://airspace.pbio.xyz/#weather) with dispatch held fixed.
 
 ```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > futures.csv
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather 240 > weather.csv
 ```
 
