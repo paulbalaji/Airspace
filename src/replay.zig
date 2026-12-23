@@ -240,6 +240,7 @@ pub const Samples = struct {
     mode: Mode = .policies,
     interval: ?usize = null,
     drain: enum { none, last, each } = .none,
+    network: bool = false,
 
     fn parse(args: anytype) !Samples {
         var samples: Samples = .{};
@@ -256,13 +257,18 @@ pub const Samples = struct {
             }
         }
         if (next) |arg| {
-            if (args.next() != null) return error.UnexpectedArgument;
             if (std.mem.eql(u8, arg, "--drain")) {
                 samples.drain = .last;
+                next = args.next();
             } else if (std.mem.eql(u8, arg, "--drain-each")) {
                 if (samples.interval == null) return error.MissingInterval;
                 samples.drain = .each;
-            } else return error.UnexpectedArgument;
+                next = args.next();
+            }
+        }
+        if (next) |arg| {
+            if (!std.mem.eql(u8, arg, "--network") or args.next() != null) return error.UnexpectedArgument;
+            samples.network = true;
         }
         return samples;
     }
@@ -272,7 +278,7 @@ pub fn windowArgs(init: std.process.Init, comptime command: enum { branch, heatm
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const path = args.next() orelse {
-        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS] | --matrix [INTERVAL_TICKS]] [--drain | --drain-each]\n--drain-each requires INTERVAL_TICKS" else "" });
+        std.debug.print("usage: zig build {s} -- FILE START_TICK HORIZON_TICKS{s}\n", .{ @tagName(command), if (command == .branch) " [--policies INTERVAL_TICKS | --weather [INTERVAL_TICKS] | --matrix [INTERVAL_TICKS]] [--drain | --drain-each] [--network]\n--drain-each requires INTERVAL_TICKS" else "" });
         return error.MissingPath;
     };
     const start = try std.fmt.parseInt(usize, args.next() orelse return error.MissingStart, 10);
@@ -301,6 +307,10 @@ test "drain follows an optional branch mode and interval" {
     try std.testing.expectEqual(Samples{ .mode = .weather, .interval = 1, .drain = .each }, try parse("--weather 1 --drain-each"));
     try std.testing.expectEqual(Samples{ .mode = .matrix }, try parse("--matrix"));
     try std.testing.expectEqual(Samples{ .mode = .matrix, .interval = 240, .drain = .each }, try parse("--matrix 240 --drain-each"));
+    try std.testing.expectEqual(Samples{ .network = true }, try parse("--network"));
+    try std.testing.expectEqual(Samples{ .mode = .matrix, .interval = 240, .drain = .each, .network = true }, try parse("--matrix 240 --drain-each --network"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--network --network"));
+    try std.testing.expectError(error.UnexpectedArgument, parse("--network --drain"));
     try std.testing.expectError(error.MissingInterval, parse("--matrix --drain-each"));
     try std.testing.expectError(error.UnexpectedArgument, parse("--matrix --weather"));
     try std.testing.expectError(error.MissingInterval, parse("--drain-each"));

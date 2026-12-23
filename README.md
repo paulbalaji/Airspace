@@ -40,7 +40,7 @@ zig build record -Doptimize=fast -- metro 1440 day.airspace fcfs 6000
 zig build run -Doptimize=fast -- --replay day.airspace
 ```
 
-[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) and sample the next ten minutes in one pass. The first command compares all six schedulers on the same orders. [Scrub through SJF and Rate](https://airspace.pbio.xyz/#policies) or [change the weather](https://airspace.pbio.xyz/#weather) with dispatch held fixed.
+[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) and sample the next ten minutes in one pass. The first command compares all six schedulers on the same orders. [Compare deliveries and profit against FCFS](https://airspace.pbio.xyz/#policies) or [change the weather](https://airspace.pbio.xyz/#weather) with dispatch held fixed.
 
 ```sh
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > futures.csv
@@ -53,10 +53,10 @@ At 12:01, SJF led FCFS by 511 deliveries. [Stop new orders there and finish ever
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 --drain-each > final.csv
 ```
 
-How much does weather change that lead? [Select **Dispatch → Squall**](https://airspace.pbio.xyz/#policies) and scrub to 12:05. SJF led FCFS by 1,767 deliveries in the squall run and 2,082 in calm weather. [Compare all six schedulers in all three conditions](docs/viewer.md#compare-policies-in-changing-weather) from the same checkpoint.
+How much does weather change that lead? [Select **Dispatch → Squall**](https://airspace.pbio.xyz/#policies) and scrub to 12:05. SJF led FCFS by 1,767 deliveries in the squall run and 2,082 in calm weather. [Compare all six schedulers in all three conditions](docs/viewer.md#compare-policies-in-changing-weather) from the same checkpoint. Append `--network` for fleet totals only.
 
 ```sh
-zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each > matrix.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each --network > matrix.csv
 ```
 
 ## What changes with the scheduler?

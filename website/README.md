@@ -6,6 +6,10 @@ Cloudflare Workers Static Assets serves [airspace.pbio.xyz](https://airspace.pbi
 
 From the repo root run `python3 -m http.server 8080 --bind 127.0.0.1 --directory website/public` and open [localhost](http://127.0.0.1:8080). See [media sources and regeneration](MEDIA.md) for viewer captures, clips and fonts.
 
+## Refresh the noon comparison
+
+Run the [London recording and network matrix commands](../README.md#record-a-day-and-replay-it-later) from the repo root. Then run `python3 -B website/replay.py < matrix.csv` to regenerate `public/dispatch.js`. Check **Dispatch** and **After returns** in each wind. Both plots compare SJF and Rate with FCFS. The table also shows Split, HRRN and LLV.
+
 ## Publish
 
 CI checks the [install commands](../README.md#run-locally), city list, files and JavaScript, then runs a dry deployment. Publish manually from a clean, verified `main`. Sign in with `npx --yes cf@1.1.0 auth login` if needed. The `airspace` project is separate from the main pbio.xyz Worker.
@@ -13,6 +17,7 @@ CI checks the [install commands](../README.md#run-locally), city list, files and
 ```sh
 cd website
 python3 -B check.py
+node --check public/dispatch.js
 node --check public/site.js
 npx --yes cf@1.1.0 deploy public --dry-run
 npx --yes cf@1.1.0 deploy public

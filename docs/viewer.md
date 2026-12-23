@@ -83,11 +83,11 @@ From noon, run every policy for ten minutes and sample once a minute. The start 
 zig build branch -Doptimize=fast -- day.airspace 172800 2400 --policies 240 > futures.csv
 ```
 
-Each branch inherits the flights, queues and random state at noon. Each sample has one row per policy for the network and each depot. Totals include the morning. Deltas subtract the recorded policy’s result at the same tick. The recording stays unchanged.
+Each branch inherits the flights, queues and random state at noon. Each sample has one row per policy for the network and each depot. Append `--network` as the last argument on any `branch` command to keep only network rows. The CSV columns stay the same. Totals include the morning. Deltas subtract the recorded policy’s result at the same tick. The recording stays unchanged.
 
 The interval counts quarter-second ticks. The final sample always lands on the requested end tick, even if the last interval is shorter. Omit `--policies 240` to get only the final sample.
 
-The [dispatch chart](https://airspace.pbio.xyz/#policies) shows the `network` rows for SJF and Rate from the [London recording](../README.md#record-a-day-and-replay-it-later). At 12:10, SJF had completed **6,560 more deliveries** than FCFS. Rate completed **4,035 more** than FCFS and earned **£20,531.52 more than SJF**. Subtract the two `delta_profit_gbp` values before rounding to pennies. These are cumulative results from one seed.
+The [dispatch chart](https://airspace.pbio.xyz/#policies) plots SJF and Rate and lists all five alternatives to FCFS. Switch between **Deliveries** and **Profit** to see how their rankings change. The data comes from the [London recording](../README.md#record-a-day-and-replay-it-later). At 12:10, SJF had completed **6,560 more deliveries** than FCFS. Rate completed **4,035 more** than FCFS and earned **£20,531.52 more than SJF**. Subtract the two `delta_profit_gbp` values before rounding to pennies. These are cumulative results from one seed.
 
 ### Finish outstanding orders
 
@@ -131,12 +131,12 @@ The [London chart](https://airspace.pbio.xyz/#weather) uses the [day recording](
 Use `--matrix` in Stress or Metro to run all six schedulers in each of the [three weather scenarios](#compare-weather). All 18 branches inherit the same recording at the chosen tick. The interval and [cutoff options](#finish-outstanding-orders) work as above.
 
 ```sh
-zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each > matrix.csv
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --matrix 240 --drain-each --network > matrix.csv
 ```
 
 The baseline for each `delta_` column is the recorded scheduler **in the same weather scenario**. For example, the `squall` rows compare SJF and Rate with FCFS flying through that same squall. To measure the effect of weather on SJF itself, compare the raw `delivered` totals for SJF across events.
 
-To reproduce the [Dispatch](https://airspace.pbio.xyz/#policies) and [After returns](https://airspace.pbio.xyz/#returns) charts, filter to `hub=network` and select `event=recorded`, `squall` or `front`. Match rows by `end_tick - drain_ticks` for each cutoff. At 12:05 the squall run gave SJF a lead of 1,767 deliveries over FCFS at cutoff and 1,721 after returns. The moving front gave leads of 2,022 and 2,006. These comparisons use one London recording.
+To reproduce the [Dispatch](https://airspace.pbio.xyz/#policies) and [After returns](https://airspace.pbio.xyz/#returns) charts, select `event=recorded`, `squall` or `front`. Match rows by `end_tick - drain_ticks` for each cutoff. At 12:05 the squall run gave SJF a lead of 1,767 deliveries over FCFS at cutoff and 1,721 after returns. The moving front gave leads of 2,022 and 2,006. These comparisons use one London recording.
 
 ## Map congestion
 
