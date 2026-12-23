@@ -392,87 +392,6 @@ const storms = lines.map((line, i) => ({
   name: table.rows[i + 1].cells[0].textContent,
   delivered: Array.from(line.points, p => -p.y),
 }))
-// --matrix 240 --drain-each, network deltas against FCFS in the same weather.
-const dispatchResults = {
-  calm: {
-    policies: [
-      {
-        name: 'SJF',
-        delivered: [0, 511, 632, 865, 1387, 2082, 2975, 4031, 4933, 5786, 6560],
-        profit: [0, 1384.59, 1735.80, 2367.37, 3961.50, 5861.10, 8274.52, 11025.36, 13381.05, 15786.26, 17831.22],
-      },
-      {
-        name: 'Rate',
-        delivered: [0, 342, 431, 597, 923, 1321, 1870, 2540, 3024, 3553, 4035],
-        profit: [0, 1897.98, 4955.47, 8008.92, 11826.13, 15873.22, 20495.81, 25390.83, 29595.52, 34190.90, 38362.73],
-      },
-    ],
-    returns: [
-      {
-        name: 'SJF',
-        delivered: [8, 115, 514, 1156, 2100, 3132, 4074, 4951, 5730, 6570],
-        profit: [126.74, 450.15, 1513.08, 3431.60, 5938.23, 8633.73, 11185.59, 13582.04, 15683.27, 17919.27],
-      },
-      {
-        name: 'Rate',
-        delivered: [8, 101, 406, 759, 1326, 1947, 2517, 3031, 3553, 4004],
-        profit: [3408.84, 6392.65, 9965.02, 14028.43, 18570.90, 23329.93, 27933.03, 32305.55, 36699.46, 40901.52],
-      },
-    ],
-  },
-  squall: {
-    policies: [
-      {
-        name: 'SJF',
-        delivered: [0, 517, 669, 828, 1175, 1767, 2725, 3791, 4819, 5731, 6566],
-        profit: [0, 1423.28, 1890.38, 2363.23, 3480.33, 5157.10, 7727.36, 10639.80, 13267.12, 15738.63, 17821.96],
-      },
-      {
-        name: 'Rate',
-        delivered: [0, 355, 508, 571, 837, 1164, 1749, 2395, 3021, 3591, 4119],
-        profit: [0, 1953.68, 5038.17, 7791.92, 11468.80, 15204.82, 19754.37, 24632.07, 29224.26, 33865.11, 38053.81],
-      },
-    ],
-    returns: [
-      {
-        name: 'SJF',
-        delivered: [8, 120, 432, 924, 1721, 2879, 3996, 4892, 5731, 6538],
-        profit: [181.80, 464.47, 1402.42, 2876.91, 5039.81, 8156.57, 10999.71, 13500.21, 15623.56, 17666.48],
-      },
-      {
-        name: 'Rate',
-        delivered: [8, 115, 353, 660, 1088, 1837, 2536, 3062, 3646, 4092],
-        profit: [3261.44, 6263.74, 9798.92, 13544.31, 17634.25, 22612.38, 27512.62, 31909.92, 36422.46, 40522.91],
-      },
-    ],
-  },
-  front: {
-    policies: [
-      {
-        name: 'SJF',
-        delivered: [0, 516, 632, 856, 1351, 2022, 2933, 3922, 4673, 5485, 6362],
-        profit: [0, 1400.39, 1729.25, 2366.37, 3822.57, 5657.94, 8092.11, 10648.83, 12623.70, 14884.85, 17167.07],
-      },
-      {
-        name: 'Rate',
-        delivered: [0, 350, 435, 597, 911, 1301, 1867, 2480, 2890, 3388, 3917],
-        profit: [0, 1921.81, 4893.80, 7978.07, 11765.61, 15801.25, 20283.27, 24927.13, 28910.67, 33286.54, 37534.23],
-      },
-    ],
-    returns: [
-      {
-        name: 'SJF',
-        delivered: [8, 117, 498, 1103, 2006, 3011, 3859, 4636, 5442, 6395],
-        profit: [134.73, 476.49, 1472.46, 3253.90, 5548.04, 8294.10, 10542.30, 12615.93, 14796.00, 17350.11],
-      },
-      {
-        name: 'Rate',
-        delivered: [8, 103, 390, 751, 1281, 1872, 2378, 2846, 3367, 3918],
-        profit: [3410.07, 6405.95, 9912.91, 13997.52, 18336.70, 22908.14, 27271.32, 31461.85, 35830.44, 40164.25],
-      },
-    ],
-  },
-}
 const comparisons = new Map([
   ['weather', { caption: 'Deliveries vs calm', guide: 'compare-weather' }],
   ['policies', { caption: 'Deliveries vs FCFS', guide: 'compare-alternate-futures' }],
@@ -480,6 +399,8 @@ const comparisons = new Map([
 ])
 const money = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', signDisplay: 'exceptZero' })
 const conditions = document.querySelector('#conditions')
+const measure = document.querySelector('#measure')
+let replayMetric = 'delivered'
 let wind = 'calm'
 let mode = 'weather'
 
@@ -490,6 +411,10 @@ function signedCount(n) {
 
 function replaySeries() {
   return mode === 'weather' ? storms : dispatchResults[wind][mode]
+}
+
+function plotMetric() {
+  return mode === 'weather' ? 'delivered' : replayMetric
 }
 
 function showMinute() {
@@ -511,7 +436,10 @@ function showMinute() {
   const view = forecast.querySelector('svg').viewBox.baseVal
   series.forEach(({ name, delivered, profit }, j) => {
     const count = delivered[i]
-    cursor.children[j].style.top = 100 * (-count - view.y) / view.height + '%'
+    if (j < lines.length) {
+      const value = series[j][plotMetric()][i]
+      cursor.children[j].style.top = 100 * (-value - view.y) / view.height + '%'
+    }
     const row = table.rows[j + 1]
     row.cells[1].textContent = signedCount(count)
     const gap = count ? Math.abs(count) + (count > 0 ? ' more' : ' fewer') + ' deliveries' : 'no delivery difference'
@@ -531,8 +459,10 @@ function showMinute() {
 function showReplay(next) {
   mode = next
   const { caption, guide } = comparisons.get(mode)
+  const profit = plotMetric() === 'profit'
+  const title = profit ? (mode === 'returns' ? 'Final profit vs FCFS' : 'Profit vs FCFS') : caption
   const dispatch = mode !== 'weather'
-  conditions.hidden = !dispatch
+  measure.hidden = conditions.hidden = !dispatch
   const series = replaySeries()
   const final = mode === 'returns'
   for (const button of modes.children) {
@@ -543,27 +473,40 @@ function showReplay(next) {
   const axis = forecast.querySelector('.plot .clock-label')
   axis.firstElementChild.textContent = final ? '12:01' : '12:00'
   axis.children[1].hidden = final
-  forecast.querySelector('figcaption span').textContent = caption
-  minute.setAttribute('aria-label', caption)
+  forecast.querySelector('figcaption span').textContent = title
+  minute.setAttribute('aria-label', title)
   table.setAttribute('aria-label', dispatch ? caption + ' and profit difference' : 'Delivery difference from calm weather')
   const headers = dispatch ? ['Policy', 'Delivered', 'Profit'] : ['Weather', 'Since noon', 'Last min']
   headers.forEach((text, i) => { table.rows[0].cells[i].textContent = text })
-  const ticks = dispatch ? ['+7,000', '+3,500', '0'] : ['0', '−500', '−1,000']
+  const ticks = profit ? ['+£42k', '+£21k', '£0'] : dispatch ? ['+7,000', '+3,500', '0'] : ['0', '−500', '−1,000']
   forecast.querySelectorAll('.scale span').forEach((span, i) => { span.textContent = ticks[i] })
-  forecast.querySelector('svg').setAttribute('viewBox', dispatch ? '0 -7000 ' + (minute.max - minute.min) + ' 7000' : '0 0 10 1000')
-  series.forEach(({ name, delivered }, j) => {
-    table.rows[j + 1].cells[0].textContent = name
-    lines[j].setAttribute('points', delivered.map((n, i) => i + ',' + -n).join(' '))
+  const top = profit ? 42000 : dispatch ? 7000 : 0
+  forecast.querySelector('svg').setAttribute('viewBox', [0, -top, minute.max - minute.min, top || 1000].join(' '))
+  const body = table.tBodies[0]
+  while (body.rows.length > series.length) body.deleteRow(-1)
+  series.forEach((policy, j) => {
+    if (!body.rows[j]) {
+      const row = body.insertRow()
+      row.append(document.createElement('th'))
+      row.cells[0].scope = 'row'
+      row.insertCell()
+      row.insertCell()
+    }
+    body.rows[j].cells[0].textContent = policy.name
+    if (j < lines.length) lines[j].setAttribute('points', policy[plotMetric()].map((n, i) => i + ',' + -n).join(' '))
   })
   document.querySelector('#weather a').hash = guide
   showMinute()
 }
-const winds = conditions.querySelectorAll('button')
-for (const button of winds) button.addEventListener('click', () => {
-  wind = button.value
-  for (const option of winds) option.setAttribute('aria-pressed', option === button)
-  showReplay(mode)
-})
+for (const group of [conditions, measure]) {
+  const buttons = group.querySelectorAll('button')
+  for (const button of buttons) button.addEventListener('click', () => {
+    if (group === conditions) wind = button.value
+    else replayMetric = button.value
+    for (const option of buttons) option.setAttribute('aria-pressed', option === button)
+    showReplay(mode)
+  })
+}
 for (const button of modes.children) button.addEventListener('click', () => showReplay(button.value))
 minute.addEventListener('input', showMinute)
 window.addEventListener('hashchange', () => {

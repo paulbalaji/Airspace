@@ -108,6 +108,7 @@ fn report(out: *Io.Writer, states: anytype, recorded: sim.Policy, samples: repla
         const reference = metrics.summaries(baseline);
         const end: usize = @intFromFloat(s.elapsed * ticks_per_second);
         for (metrics.summaries(s), reference, 0..) |row, ref, i| {
+            if (samples.network and i != 0) break;
             const name = if (i == 0) "network" else @TypeOf(s.*).names[i - 1];
             const dropped: i64 = if (i == 0) s.dropped else s.stats[i - 1].dropped;
             const original: i64 = if (i == 0) baseline.dropped else baseline.stats[i - 1].dropped;
@@ -292,6 +293,16 @@ test "finishing each cutoff matches independent policy and weather runs" {
         var csv: Io.Writer.Allocating = .init(alloc);
         _ = try futures(sim.Sim, source, alloc, start, source.end - start, .{ .mode = mode, .interval = 120, .drain = .each }, &csv.writer);
         try expectSeries(sim.Sim, source, alloc, start, .{ .mode = mode, .drain = .last }, csv.written());
+
+        var network: Io.Writer.Allocating = .init(alloc);
+        _ = try futures(sim.Sim, source, alloc, start, source.end - start, .{ .mode = mode, .interval = 120, .drain = .each, .network = true }, &network.writer);
+        var full = std.mem.tokenizeScalar(u8, csv.written(), '\n');
+        var totals = std.mem.tokenizeScalar(u8, network.written(), '\n');
+        try std.testing.expectEqualStrings(full.next().?, totals.next().?);
+        while (full.next()) |line| {
+            if (std.mem.indexOf(u8, line, ",network,") != null) try std.testing.expectEqualStrings(line, totals.next().?);
+        }
+        try std.testing.expect(totals.next() == null);
     }
 }
 

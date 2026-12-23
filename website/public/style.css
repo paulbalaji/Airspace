@@ -238,15 +238,15 @@ h3 span { color: var(--pink); }
 #replays { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: 1.25rem; background: #202039; width: fit-content; padding: .25rem; border-radius: 8px; }
 #replays button { padding: .65rem 1.1rem; border-radius: 5px; font-weight: 600; }
 #replays [aria-pressed=true] { color: var(--ink); background: var(--mint); }
-#conditions { display: flex; align-items: center; gap: .5rem; margin-top: .85rem; font-size: .85rem; color: var(--muted); }
-#conditions span { margin-right: .2rem; }
-#conditions button { padding: .45rem .8rem; border: 1px solid var(--line); border-radius: 2em; }
-#conditions [aria-pressed=true] { color: var(--mint); border-color: currentColor; background: #65efda12; }
+.options { display: flex; align-items: center; gap: .5rem; margin-top: .85rem; font-size: .85rem; color: var(--muted); }
+.options span { min-width: 2.1rem; }
+.options button { padding: .45rem .8rem; border: 1px solid var(--line); border-radius: 2em; }
+.options [aria-pressed=true] { color: var(--mint); border-color: currentColor; background: #65efda12; }
 .forecast { margin-block: 1.6rem; }
 .forecast figcaption { min-height: 0; }
 #noon { color: var(--mint); }
 .plot { --height: 8.25rem; position: relative; margin: 1.2rem .5rem 1rem 3.7rem; }
-.scale { position: absolute; right: calc(100% + .8rem); top: -.375rem; height: calc(var(--height) + .75rem); color: var(--muted); font: 500 .75rem/1 var(--mono); display: grid; align-content: space-between; text-align: right; }
+.scale { white-space: nowrap; position: absolute; right: calc(100% + .8rem); top: -.375rem; height: calc(var(--height) + .75rem); color: var(--muted); font: 500 .75rem/1 var(--mono); display: grid; align-content: space-between; text-align: right; }
 .plot svg { display: block; width: 100%; height: var(--height); overflow: visible; background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 50%; box-shadow: 0 1px var(--line); }
 .forecast .solid { color: var(--gold); }
 .forecast .dashed { color: var(--pink); }
@@ -261,6 +261,7 @@ h3 span { color: var(--pink); }
 .forecast thead { color: var(--muted); font: 500 .8rem var(--mono); border-bottom: 1px solid var(--line); }
 .forecast th:first-child { text-align: left; }
 .forecast tbody th::before { content: ""; display: inline-block; width: 1.4rem; border-top: 3px solid; vertical-align: middle; margin-right: .7rem; }
+.forecast tr:not(.solid, .dashed) th::before { border-color: transparent; }
 .forecast .dashed th::before { border-top-style: dashed; }
 #copy-commands { color: var(--mint); font-size: .94rem; min-height: 2.5rem; }
 #copy-commands:hover { color: var(--cream); }
