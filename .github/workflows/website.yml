@@ -16,6 +16,7 @@ jobs:
         with:
           node-version: current
       - run: python3 -B website/check.py
+      - run: node --check website/public/atlas.js
       - run: node --check website/public/dispatch.js
       - run: node --check website/public/site.js
       - run: npx --yes cf@1.1.0 deploy public --dry-run

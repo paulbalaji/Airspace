@@ -46,9 +46,15 @@ jobs:
           PY
           python3 scripts/resume.py "$sweep" "$db" 1 11 6000 calm 1 > "$RUNNER_TEMP/recovered.csv"
           cmp "$RUNNER_TEMP/sweep.csv" "$RUNNER_TEMP/recovered.csv"
+          "$sweep" 1 2 600 storm 2 --city all --warmup 1 > "$RUNNER_TEMP/all.csv"
+          python3 scripts/policy.py --all-cities < "$RUNNER_TEMP/all.csv" > "$RUNNER_TEMP/all-policies.csv"
+          test "$(wc -l < "$RUNNER_TEMP/all-policies.csv")" -eq 11
+          head -1 "$RUNNER_TEMP/all.csv" > "$RUNNER_TEMP/individual.csv"
           for city in $(PYTHONPATH=scripts python3 -c 'from policy import CITIES; print(*CITIES)'); do
             "$sweep" 1 2 600 storm --city "$city" --warmup 1 > "$RUNNER_TEMP/$city.csv"
             python3 scripts/resume.py "$sweep" "$RUNNER_TEMP/$city.sqlite" 1 2 600 storm 1 --city "$city" --warmup 1 > "$RUNNER_TEMP/resumed.csv"
+            tail -n +2 "$RUNNER_TEMP/$city.csv" >> "$RUNNER_TEMP/individual.csv"
             cmp "$RUNNER_TEMP/$city.csv" "$RUNNER_TEMP/resumed.csv"
             python3 scripts/policy.py < "$RUNNER_TEMP/resumed.csv" | grep -q ",$city,"
           done
+          cmp "$RUNNER_TEMP/individual.csv" "$RUNNER_TEMP/all.csv"

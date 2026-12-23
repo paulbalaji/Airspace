@@ -131,6 +131,7 @@ async function chooseCity(next, focus = false) {
   if (ticket !== request) return
   cityStatus.textContent = ''
   shown = index
+  showCityStudy()
   for (const link of cities) {
     link.classList.toggle('selected', link === city)
     link.setAttribute('aria-pressed', link === city)
@@ -533,3 +534,26 @@ copy.addEventListener('click', async () => {
   clearTimeout(reset)
   reset = setTimeout(() => { statusText.textContent = 'Copy commands' }, 2500)
 })
+
+// The selected policy was fitted separately for each city and condition.
+const cityStudy = document.querySelector('#city-study')
+const cityOptions = cityStudy.querySelectorAll('.options')
+function showCityStudy() {
+  const name = cities[shown].textContent
+  const key = Array.from(cityOptions, group => group.querySelector('[aria-pressed=true]').value).join('-')
+  const result = cityResults[name.toLowerCase().replaceAll(' ', '')][key]
+  document.querySelector('#study-city').textContent = name
+  document.querySelector('#study-policy').textContent = policies.find(p => p.name.toLowerCase() === result.policy).name
+  document.querySelector('#study-profit').textContent = money.format(result.profit)
+  document.querySelector('#study-delivered').textContent = signedCount(result.delivered)
+  document.querySelector('#study-dropped').textContent = signedCount(result.dropped)
+}
+for (const group of cityOptions) {
+  const buttons = group.querySelectorAll('button')
+  for (const button of buttons) button.addEventListener('click', () => {
+    for (const option of buttons) option.setAttribute('aria-pressed', option === button)
+    showCityStudy()
+  })
+}
+showCityStudy()
+cityStudy.hidden = false
