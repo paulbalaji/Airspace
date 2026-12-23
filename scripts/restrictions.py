@@ -64,9 +64,21 @@ zones += [pentonville, brixton, wandsworth, airport(11500, 500), airport(-4800, 
 names = ["Hyde Park", "City of London", "Isle of Dogs", "Pentonville", "Brixton",
          "Wandsworth", "London City", "London Heliport", "London City approach"]
 
+# Fictional closures. Stops must remain reachable while both are active.
+exercises = [(3150, -3600, 3550, -3200), (2710, 3110, 3390, 3790)]
+
+
+def in_exercise(x, z):
+    return any(left <= x <= right and top <= z <= bottom for left, top, right, bottom in exercises)
+
+
 if __name__ == "__main__":
     print("pub const zones = [_][]const Point{")
     for name, polygon in zip(names, zones):
         print("    //", name)
         print("    &.{ " + ", ".join(f"p({x}, {z})" for x, z in polygon) + " },")
+    print("};")
+    print("\npub const exercises = [_][]const Point{")
+    for left, top, right, bottom in exercises:
+        print(f"    &.{{ p({left}, {top}), p({right}, {top}), p({right}, {bottom}), p({left}, {bottom}) }},")
     print("};")

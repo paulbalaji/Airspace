@@ -24,6 +24,11 @@ pub const zones = [_][]const Point{
     &.{ p(5750, -300), p(8500, -220), p(8500, 830), p(5750, 730) },
 };
 
+pub const exercises = [_][]const Point{
+    &.{ p(3150, -3600), p(3550, -3600), p(3550, -3200), p(3150, -3200) },
+    &.{ p(2710, 3110), p(3390, 3110), p(3390, 3790), p(2710, 3790) },
+};
+
 const planner = @import("visibility.zig").Planner(&zones, 100);
 pub const contains = planner.contains;
 pub const plan = planner.plan;
