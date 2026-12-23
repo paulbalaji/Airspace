@@ -12,6 +12,20 @@ pub fn build(b: *std.Build) void {
     app.linkSystemLibrary("raylib", .{});
     app.linkSystemLibrary("z", .{});
     app.linkFramework("OpenGL", .{});
+    // Only the viewer needs the packed streams. Cache each city independently.
+    const pack = b.createModule(.{ .root_source_file = b.path("src/pack.zig"), .target = b.graph.host, .optimize = .small, .link_libc = true });
+    pack.linkSystemLibrary("z", .{});
+    const packer = b.addExecutable(.{ .name = "pack", .root_module = pack });
+    inline for (std.enums.values(std.meta.DeclEnum(@import("src/data/sweep_ids.zig")))) |map| {
+        const name = @tagName(map);
+        const dir = if (map == .london) "src/data/" else "src/data/" ++ name ++ "/";
+        const tiles = b.path(dir ++ "tiles.bin");
+        const step = b.addRunArtifact(packer);
+        step.addFileArg(tiles);
+        step.addFileArg(b.path(dir ++ if (map == .london) "london.bin" else "map.bin"));
+        app.addAnonymousImport(name ++ ".tiles", .{ .root_source_file = tiles });
+        app.addAnonymousImport(name ++ ".bin", .{ .root_source_file = step.addOutputFileArg2(name ++ ".bin", .{}) });
+    }
     const exe = b.addExecutable(.{ .name = "airspace", .root_module = app });
     b.installArtifact(exe);
     const run = b.addRunArtifact(exe);

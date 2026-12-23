@@ -49,15 +49,16 @@ const Mesh = struct { directory: []const u8, data: []const u8, half_extent: [2]f
 const meshes = blk: {
     var table = std.EnumArray(Map, Mesh).initUndefined();
     for (std.enums.values(Map)) |map| {
-        const dir = "data/" ++ @tagName(map) ++ "/";
-        table.set(map, if (map == .london)
-            .{ .half_extent = .{ 120, 75 }, .directory = @embedFile("data/tiles.bin"), .data = @embedFile("data/london.bin") }
-        else
-            .{ .half_extent = .{ 90, 55 }, .directory = @embedFile(dir ++ "tiles.bin"), .data = @embedFile(dir ++ "map.bin") });
+        table.set(map, .{
+            .half_extent = if (map == .london) .{ 120, 75 } else .{ 90, 55 },
+            .directory = @embedFile(@tagName(map) ++ ".tiles"),
+            .data = @embedFile(@tagName(map) ++ ".bin"),
+        });
     }
     break :blk table;
 };
-const stride = 18;
+const pack = @import("pack.zig");
+const stride = pack.stride;
 const max_tiles = blk: {
     var count: usize = 0;
     for (meshes.values) |mesh| {
@@ -93,7 +94,7 @@ fn load(mesh: Mesh, tiles: []Tile) void {
     if (zlib.inflateInit_(&stream, zlib.ZLIB_VERSION, @sizeOf(zlib.z_stream)) != zlib.Z_OK) @panic("City decompression failed");
     defer _ = zlib.inflateEnd(&stream);
     // Each batch has at most 65,536 vertices addressed by u16 indices.
-    const deltas = std.heap.page_allocator.alloc([7]u8, 65536) catch @panic("City deltas");
+    const deltas = std.heap.page_allocator.alloc(u8, pack.max_vertices * pack.lanes.len) catch @panic("City deltas");
     defer std.heap.page_allocator.free(deltas);
     shader = r.LoadShaderFromMemory(@embedFile("city.vert"), @embedFile("london.frag"));
     if (shader.?.id == r.rlGetShaderIdDefault()) @panic("Invalid city shader");
@@ -127,7 +128,7 @@ fn load(mesh: Mesh, tiles: []Tile) void {
         const row = directory[i * stride ..];
         const count = std.mem.readInt(u32, row[0..4], .little);
         if (count == 0) continue;
-        if (count > deltas.len) @panic("City vertex limit exceeded");
+        if (count > pack.max_vertices) @panic("City vertex limit exceeded");
         const index_count = std.mem.readInt(u32, row[4..8], .little);
         var bounds: [5]f32 = undefined;
         for (&bounds, 0..) |*f, j| f.* = @as(f32, @floatFromInt(std.mem.readInt(i16, row[8 + j * 2 ..][0..2], .little))) / 100;
@@ -138,10 +139,11 @@ fn load(mesh: Mesh, tiles: []Tile) void {
         // Keep the source coordinates in metres. The fourth short selects the
         // palette in london.frag, avoiding a per-vertex CPU colour expansion.
         const vertices = vertex_buffer[first_vertex..][0..count];
-        readBatch(&stream, std.mem.sliceAsBytes(deltas[0..count]));
+        const planes = deltas[0 .. count * pack.lanes.len];
+        readBatch(&stream, planes);
         var previous: @Vector(7, u8) = @splat(0);
-        for (vertices, deltas[0..count]) |*vertex, delta| {
-            previous +%= delta;
+        for (vertices, 0..) |*vertex, j| {
+            previous +%= pack.delta(planes, j);
             const bytes: [7]u8 = previous;
             vertex.* = .{ std.mem.readInt(i16, bytes[0..2], .little), std.mem.readInt(i16, bytes[4..6], .little), std.mem.readInt(i16, bytes[2..4], .little), bytes[6] };
         }
@@ -162,7 +164,7 @@ fn load(mesh: Mesh, tiles: []Tile) void {
     if (gl.glUnmapBuffer(gl.GL_ARRAY_BUFFER) == 0 or gl.glUnmapBuffer(gl.GL_ELEMENT_ARRAY_BUFFER) == 0) @panic("Invalid city buffers");
     r.rlDisableVertexArray();
     r.rlDisableVertexBuffer();
-    stream.next_out = &deltas[0][0];
+    stream.next_out = deltas.ptr;
     stream.avail_out = 1;
     if (zlib.inflate(&stream, zlib.Z_FINISH) != zlib.Z_STREAM_END or stream.avail_out == 0 or stream.avail_in != 0) @panic("Invalid city data length");
 }
