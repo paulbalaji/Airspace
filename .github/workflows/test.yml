@@ -47,6 +47,8 @@ jobs:
           python3 scripts/resume.py "$sweep" "$db" 1 11 6000 calm 1 > "$RUNNER_TEMP/recovered.csv"
           cmp "$RUNNER_TEMP/sweep.csv" "$RUNNER_TEMP/recovered.csv"
           "$sweep" 1 2 600 storm 2 --city all --warmup 1 > "$RUNNER_TEMP/all.csv"
+          python3 scripts/resume.py "$sweep" "$RUNNER_TEMP/all.sqlite" 1 2 600 storm 2 --city all --warmup 1 > "$RUNNER_TEMP/recovered.csv"
+          cmp "$RUNNER_TEMP/all.csv" "$RUNNER_TEMP/recovered.csv"
           python3 scripts/policy.py --all-cities < "$RUNNER_TEMP/all.csv" > "$RUNNER_TEMP/all-policies.csv"
           test "$(wc -l < "$RUNNER_TEMP/all-policies.csv")" -eq 11
           head -1 "$RUNNER_TEMP/all.csv" > "$RUNNER_TEMP/individual.csv"

@@ -24,7 +24,7 @@ def arguments(argv):
     p.add_argument("--seed-start", type=int, default=42)
     p.add_argument("--warmup", type=int, default=0)
     p.add_argument("--policies", default=",".join(POLICIES))
-    p.add_argument("--city", choices=CITIES, default="london")
+    p.add_argument("--city", choices=(*CITIES, "all"), default="london")
     a = p.parse_args(argv)
     if not (1 <= a.seeds <= 65535 and 0 <= a.seed_start <= 2**64 - a.seeds):
         p.error("invalid seed range")
@@ -45,7 +45,9 @@ def run_batch(a, exe, offset, count):
 def resume(a, db, output):
     exe = a.sweep.resolve()
     model = hashlib.sha256(exe.read_bytes()).hexdigest()
-    cells = len(a.rates.split(",")) * len(a.weather.split(","))
+    cities = CITIES if a.city == "all" else (a.city,)
+    conditions = len(a.rates.split(",")) * len(a.weather.split(","))
+    cells = len(cities) * conditions
     policies = len(a.policies.split(","))
     # Two waves on a 30-core machine, or one complete seed for larger grids.
     stride = max(1, 60 // (cells * policies))
@@ -87,12 +89,17 @@ def resume(a, db, output):
             if len(rows) != 1 + cells * size or not rows[-1].endswith(b"\n"):
                 raise ValueError("incomplete sweep output")
             locations = [scenario(row) for row in csv.DictReader(line.decode() for line in rows)]
-            if len(locations) != cells * size or len(set(locations)) != 1 or not locations[0]:
-                raise ValueError("expected one tagged scenario per batch")
-            city, fingerprint = locations[0]
-            if city != a.city:
-                raise ValueError("unexpected sweep city")
-            identity = json.dumps([*workload, fingerprint])
+            if len(locations) != cells * size:
+                raise ValueError("incomplete sweep output")
+            fingerprints = []
+            width = conditions * size
+            for i, city in enumerate(cities):
+                block = locations[i * width:(i + 1) * width]
+                if not block[0] or block[0][0] != city or len(set(block)) != 1:
+                    raise ValueError(f"expected one tagged scenario for {city}")
+                fingerprints.append(block[0][1])
+            # Keep the scalar fingerprint in existing single-city databases.
+            identity = json.dumps([*workload, fingerprints if a.city == "all" else fingerprints[0]])
             header = rows.pop(0)
             if saved is None:
                 db.execute("INSERT INTO sweep VALUES (?, ?)", (identity, header))

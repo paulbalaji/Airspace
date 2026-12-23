@@ -40,7 +40,7 @@ zig build sweep -Doptimize=fast -- 10 8 900,2400 calm,storm --city all --seed-st
 python3 -B scripts/policy.py --all-cities < cities.csv > choices.csv
 ```
 
-[How to read the results](docs/paired.md#optimise-every-city)
+[How to read the results](docs/paired.md#optimise-every-city) · [Resume all ten cities from one database](docs/paired.md#resume-an-interrupted-sweep)
 
 ## Record a day and replay it later
 
