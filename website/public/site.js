@@ -381,6 +381,28 @@ startClock.addEventListener('click', () => {
 })
 clock.hidden = false
 
+// Each point is the shortfall against the same calm recording at that minute.
+const minute = document.querySelector('#minute')
+const cursor = document.querySelector('.cursor')
+function showWeather() {
+  const i = minute.valueAsNumber
+  const time = '12:' + String(i).padStart(2, '0')
+  document.querySelector('#noon').textContent = time
+  cursor.style.left = 100 * i / minute.max + '%'
+  minute.style.setProperty('--played', cursor.style.left)
+  const labels = [time]
+  for (const event of ['front', 'squall']) {
+    const count = document.querySelector('polyline.' + event).points.getItem(i).y
+    cursor.querySelector('.' + event).style.top = count / 10 + '%'
+    document.querySelector('.forecast .' + event + ' dd').textContent = count ? '−' + count : '0'
+    labels.push(document.querySelector('.forecast .' + event + ' dt').textContent + ', ' + count + ' fewer deliveries')
+  }
+  minute.setAttribute('aria-valuetext', labels.join('. '))
+}
+minute.addEventListener('input', showWeather)
+showWeather()
+minute.hidden = cursor.hidden = false
+
 const copy = document.querySelector('#copy-commands')
 const commands = document.querySelector('#commands')
 const statusText = copy.querySelector('span')

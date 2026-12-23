@@ -40,7 +40,11 @@ zig build record -Doptimize=fast -- metro 1440 day.airspace fcfs 6000
 zig build run -Doptimize=fast -- --replay day.airspace
 ```
 
-[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) to run all six schedulers from the same queues, flights and random state.
+[Branch the recording at noon](docs/viewer.md#compare-alternate-futures) to compare all six schedulers on the same orders. To keep the scheduler fixed and [compare weather instead](https://airspace.pbio.xyz/#weather), run the next ten minutes three ways.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather > weather.csv
+```
 
 ## What changes with the scheduler?
 

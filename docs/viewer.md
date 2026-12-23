@@ -85,6 +85,18 @@ zig build branch -Doptimize=fast -- day.airspace 172800 1200 > futures.csv
 
 Each branch inherits the flights, queues and random state at noon. The CSV gives cumulative totals for the network and each depot at 12:05. Deltas subtract the recorded policy’s result. The file stays unchanged.
 
+### Compare weather
+
+In Stress or any Metro city, append `--weather` to keep the recorded scheduler. The three branches start with the same queues, aircraft, charge and incoming orders. One keeps the recorded wind. The others start the viewer’s [squall or moving front](#disruptions) at the selected tick and restore the recorded wind when the event ends.
+
+```sh
+zig build branch -Doptimize=fast -- day.airspace 172800 2400 --weather > weather.csv
+```
+
+This compares noon to 12:10. Filter `hub` to `network` for the three totals or pick a depot. The `event` column identifies each branch. Energy counts full battery packs consumed. Totals include the morning, so use `delta_delivered`, `delta_dropped` and `delta_energy_packs` for the difference from unchanged weather. Queues and flights still in progress at 12:10 stay unfinished.
+
+The [London chart](https://airspace.pbio.xyz/#weather) uses the [day recording](../README.md#record-a-day-and-replay-it-later) above. To reproduce its ten samples, keep the noon start and run horizons from 240 to 2,400 ticks in steps of 240. Compare the network’s `delta_delivered` for `front` and `squall` at each minute.
+
 ## Map congestion
 
 **Density**, **Pulses** and **Queues** pause playback and map the next five minutes or the remaining time if shorter. Scrub to move the window. Hover for mean airborne count, total avoidance pulses or mean queue length. Colours use a fourth-root scale relative to the layer peak. **Exit map** returns to the same tick. **Space** resumes.

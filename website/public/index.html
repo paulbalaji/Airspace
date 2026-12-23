@@ -155,13 +155,8 @@
       <div>
         <p class="eyebrow"><span>03</span> Performance</p>
         <h2 id="performance-title">A day in<br><em>49.27 seconds.</em></h2>
-        <p>Airspace recorded 24 hours of London deliveries on a 15-core M5 Pro. That’s 1,754× real time, including the time to save the replay.</p>
+        <p>On a 15-core M5 Pro, Airspace recorded a day in London at 1,754× real time including file output. We sent 6,000 orders per minute to 6,000 drones in calm weather, first come, first served.</p>
         <a class="text-link" href="https://github.com/paulbalaji/airspace/issues/37#issuecomment-7956978868">Read the benchmark <svg aria-hidden="true"><use href="#external"/></svg></a>
-      </div>
-      <div class="record">
-        <h3>Replay the same day twice.</h3>
-        <p>Record a run without opening a window. Find a busy minute in the viewer, then use the command line to compare six dispatch rules from that point.</p>
-        <a class="text-link" href="https://github.com/paulbalaji/airspace/blob/main/docs/viewer.md#save-a-run">Record and replay a run <svg aria-hidden="true"><use href="#external"/></svg></a>
         <div class="clock" hidden>
           <button type="button" class="round" aria-label="Play time comparison"><svg aria-hidden="true"><use href="#play"/></svg></button>
           <div>
@@ -170,12 +165,28 @@
             <div class="clock-label"><span>Wall time</span><span id="wall-time">0.00 / 49.27 s</span></div>
           </div>
         </div>
-        <dl>
-          <div><dt>Aircraft</dt><dd>6,000</dd></div>
-          <div><dt>Orders / min</dt><dd>6,000</dd></div>
-          <div><dt>Weather</dt><dd>Calm</dd></div>
-          <div><dt>Dispatch</dt><dd>First come, first served</dd></div>
-        </dl>
+      </div>
+      <div class="record" id="weather">
+        <h3>What if a storm hit at noon?</h3>
+        <p>We replayed the same orders with a two-minute squall and a moving front. Drag the slider to see how deliveries fell behind the calm run.</p>
+        <figure class="forecast">
+          <figcaption class="clock-label">Deliveries vs calm <span id="noon">12:10</span></figcaption>
+          <div class="plot">
+            <div class="scale" aria-hidden="true"><span>0</span><span>−500</span><span>−1,000</span></div>
+            <svg viewBox="0 0 10 1000" preserveAspectRatio="none" aria-hidden="true">
+              <polyline class="front" points="0,0 1,8 2,25 3,26 4,90 5,185 6,274 7,335 8,400 9,552 10,704"/>
+              <polyline class="squall" points="0,0 1,64 2,84 3,86 4,314 5,522 6,748 7,773 8,826 9,798 10,811"/>
+            </svg>
+            <div class="cursor" hidden><i class="front"></i><i class="squall"></i></div>
+            <input type="range" id="minute" min="0" max="10" value="10" aria-label="Delivery shortfall by time" hidden>
+            <div class="clock-label"><span>12:00</span><span>12:05</span><span>12:10</span></div>
+          </div>
+          <dl>
+            <div class="front"><dt>Moving front</dt><dd>−704</dd></div>
+            <div class="squall"><dt>Citywide squall</dt><dd>−811</dd></div>
+          </dl>
+        </figure>
+        <a class="text-link" href="https://github.com/paulbalaji/airspace/blob/main/docs/viewer.md#compare-weather">Reproduce this replay <svg aria-hidden="true"><use href="#external"/></svg></a>
       </div>
     </section>
 
