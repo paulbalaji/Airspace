@@ -8,6 +8,29 @@ const ticks_per_second = @import("timeline.zig").ticks_per_second;
 
 const City = std.meta.DeclEnum(@import("data/sweep_ids.zig"));
 
+const cities = std.enums.values(City);
+
+inline fn scenario(comptime city: City) sim.Kind {
+    return if (city == .london) .metro else @field(sim.Kind, @tagName(city));
+}
+
+// One scratch world per worker, regardless of how many cities it visits.
+const World = blk: {
+    var types: [cities.len]type = undefined;
+    for (cities, 0..) |city, i| types[i] = scenario(city).model();
+    break :blk @Union(.auto, City, @typeInfo(City).@"enum".field_names, &types, &@splat(.{}));
+};
+
+// Keep the temporary returned by each city's constructor out of the caller's stack frame.
+noinline fn initCity(comptime city: City, world: *World) void {
+    world.* = @unionInit(World, @tagName(city), undefined);
+    initModel(&@field(world, @tagName(city)));
+}
+
+noinline fn initModel(model: anytype) void {
+    model.* = @TypeOf(model.*).start();
+}
+
 const Row = struct {
     seed: u64,
     rate: u16,
@@ -22,6 +45,10 @@ const Row = struct {
 
     pub fn start(row: *const Row, s: anytype, initial: *const @TypeOf(s.*)) void {
         s.* = initial.*;
+        row.configure(s);
+    }
+
+    fn configure(row: *const Row, s: anytype) void {
         s.random = std.Random.DefaultPrng.init(row.seed);
         s.policy = row.policy;
         s.rate = @floatFromInt(row.rate);
@@ -81,29 +108,46 @@ pub const Sweep = struct {
         self.offsets = offsets;
     }
 
+    fn simulate(self: *const Sweep, row: *Row, s: anytype, single: bool) void {
+        row.configure(s);
+        if (self.warmup > 0) {
+            advance(s, self.warmup, single);
+            row.observe(s);
+        }
+        advance(s, self.ticks, single);
+        row.finish(s);
+    }
+
     fn Worker(comptime Model: type) type {
         return struct {
-            fn work(self: *Sweep, initial: *const Model, s: *Model, single: bool) void {
+            fn work(self: *Sweep, initial: []const Model, s: *Model, single: bool) void {
                 const width = if (self.offsets.len == 0) 0 else @divExact(self.rows.len, self.offsets.len);
                 while (true) {
                     const ticket = self.next.fetchAdd(1, .monotonic);
                     if (ticket >= self.rows.len) return;
                     const index = if (width == 0) ticket else self.offsets[ticket / width] + ticket % width;
                     const row = &self.rows[index];
-                    row.start(s, initial);
-                    if (self.warmup > 0) {
-                        advance(s, self.warmup, single);
-                        row.observe(s);
-                    }
-                    advance(s, self.ticks, single);
-                    row.finish(s);
+                    // Interleave cities at each demand level. Output stays grouped by city.
+                    s.* = initial[index % initial.len];
+                    if (Model == World) {
+                        switch (s.*) {
+                            inline else => |*model| self.simulate(row, model, single),
+                        }
+                    } else self.simulate(row, s, single);
                 }
             }
         };
     }
 
+    fn cpu(self: *Sweep, io: std.Io, alloc: std.mem.Allocator, initial: anytype, limit: usize, rates: []const u8) !void {
+        const Model = @TypeOf(initial[0]);
+        const models = try alloc.alloc(Model, @min(self.rows.len, limit));
+        if (models.len > 1 and models.len < self.rows.len) try self.orderRates(alloc, rates);
+        try self.run(io, initial, models);
+    }
+
     fn run(self: *Sweep, io: std.Io, initial: anytype, models: anytype) !void {
-        const worker = Worker(@TypeOf(initial.*)).work;
+        const worker = Worker(@TypeOf(models[0])).work;
         var group: std.Io.Group = .init;
         for (models[1..]) |*s| group.async(io, worker, .{ self, initial, s, false });
         worker(self, initial, &models[0], models.len == 1);
@@ -162,7 +206,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var args = init.minimal.args.iterate();
     _ = args.skip();
     const minutes = try std.fmt.parseInt(u16, args.next() orelse {
-        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--city NAME] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
+        std.debug.print("usage: zig build sweep -- minutes seeds rates weather [workers] [--city NAME|all] [--seed-start N] [--warmup minutes] [--policies fcfs,rate]\n", .{});
         return error.MissingDuration;
     }, 10);
     if (minutes == 0 or minutes > replay.max_minutes) return error.InvalidDuration;
@@ -173,6 +217,7 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     var limit = cpus;
     var options: Options = .{};
     var chosen: ?City = null;
+    var all = false;
     var selected: [sim.policies.len]sim.Policy = undefined;
     var arg = args.next();
     const limited = arg != null and !std.mem.startsWith(u8, arg.?, "--");
@@ -184,8 +229,9 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     while (arg) |flag| : (arg = args.next()) {
         const value = args.next() orelse return error.MissingOptionValue;
         if (std.mem.eql(u8, flag, "--city")) {
-            if (chosen != null) return error.DuplicateCity;
-            chosen = std.meta.stringToEnum(City, value) orelse return error.InvalidCity;
+            if (chosen != null or all) return error.DuplicateCity;
+            all = std.mem.eql(u8, value, "all");
+            if (!all) chosen = std.meta.stringToEnum(City, value) orelse return error.InvalidCity;
         } else if (std.mem.eql(u8, flag, "--seed-start")) {
             options.seed_start = try std.fmt.parseInt(u64, value, 10);
         } else if (std.mem.eql(u8, flag, "--warmup")) {
@@ -199,33 +245,40 @@ pub fn cli(init: std.process.Init, comptime accelerator: ?type) !void {
     const rows = try jobs(alloc, seeds, rates, weather, options);
     var sweep = Sweep{ .warmup = @as(usize, options.warmup) * 60 * ticks_per_second, .rows = rows, .ticks = @as(usize, minutes) * 60 * ticks_per_second };
     const city = chosen orelse .london;
-    const identity = switch (city) {
-        inline else => |c| blk: {
-            const kind: sim.Kind = comptime if (c == .london) .metro else @field(sim.Kind, @tagName(c));
-            const Model = kind.model();
-            const initial = try alloc.create(Model);
-            initial.* = Model.start();
-            if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, initial, init.io, alloc, cpus)) {
-                const models = try alloc.alloc(Model, @min(rows.len, cpus, limit));
-                if (models.len > 1 and models.len < rows.len) try sweep.orderRates(alloc, rates);
-                try sweep.run(init.io, initial, models);
+    if (all) {
+        const initial = try alloc.alloc(World, cities.len);
+        sweep.rows = try alloc.alloc(Row, cities.len * rows.len);
+        inline for (cities, 0..) |c, i| initCity(c, &initial[i]);
+        for (rows, 0..) |row, i| @memset(sweep.rows[i * cities.len ..][0..cities.len], row);
+        try sweep.cpu(init.io, alloc, initial, @min(cpus, limit), rates);
+    } else switch (city) {
+        inline else => |c| {
+            const Model = scenario(c).model();
+            const initial = try alloc.alloc(Model, 1);
+            initModel(&initial[0]);
+            if (accelerator == null or limited or !try accelerator.?.accelerate(&sweep, &initial[0], init.io, alloc, cpus)) {
+                try sweep.cpu(init.io, alloc, initial, @min(cpus, limit), rates);
             }
-            break :blk kind.sweepId();
         },
-    };
+    }
 
-    for (rows) |r| if (!r.balanced) return error.UnaccountedRequest;
+    for (sweep.rows) |r| if (!r.balanced) return error.UnaccountedRequest;
     var buffer: [8192]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &buffer);
     const out = &stdout.interface;
     try out.writeAll("minutes,seed,orders_per_min,weather,policy,requested,dropped,queued,airborne,delivered,profit_gbp,mean_wait_s,mean_delivery_s");
     if (options.warmup > 0) try out.writeAll(",warmup_minutes,pending_start,pending_end");
     try out.writeAll(",city,scenario_fingerprint\n");
-    for (rows) |r| {
+    for (0..sweep.rows.len) |i| {
+        const r = sweep.rows[if (all) i % rows.len * cities.len + i / rows.len else i];
+        const location = if (all) cities[i / rows.len] else city;
+        const identity = switch (location) {
+            inline else => |c| scenario(c).sweepId(),
+        };
         const v = r.values;
         try out.print("{d},{d},{d},{s},{s},{d},{d},{d},{d},{d},{d},{d},{d}", .{ minutes, r.seed, r.rate, @tagName(r.weather), @tagName(r.policy), r.requested, r.dropped, v[0], v[1], v[4], v[2], v[7], v[8] });
         if (options.warmup > 0) try out.print(",{d},{d},{d}", .{ options.warmup, r.pending_start, r.pending_end });
-        try out.print(",{s},{x:0>16}\n", .{ @tagName(city), identity });
+        try out.print(",{s},{x:0>16}\n", .{ @tagName(location), identity });
     }
     try out.flush();
 }
@@ -258,8 +311,8 @@ fn checkWorkers(comptime Model: type) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const initial = try alloc.create(Model);
-    initial.* = Model.start();
+    const initial = try alloc.alloc(Model, 1);
+    initial[0] = Model.start();
     const models = try alloc.alloc(Model, 2);
     const rows = try jobs(alloc, 2, "6000", "breeze", .{});
     var one = Sweep{ .rows = rows, .ticks = 60 };
@@ -297,11 +350,11 @@ test "warmup preserves outstanding orders and the original flight trajectory" {
     try std.testing.expectEqual(sim.Policy.rate, rows[0].policy);
     try std.testing.expectEqual(sim.Policy.fcfs, rows[1].policy);
     try std.testing.expectEqual(2, rows.len);
-    const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.start();
+    const initial = try alloc.alloc(sim.Metro, 1);
+    initial[0] = sim.Metro.start();
     const s = try alloc.create(sim.Metro);
     const reference = try alloc.create(sim.Metro);
-    reference.* = initial.*;
+    reference.* = initial[0];
     reference.random = std.Random.DefaultPrng.init(1000);
     reference.weather = .storm;
     reference.rate = 6000;
@@ -343,8 +396,8 @@ test "busy CPU runs start first without moving paired rows or warmup results" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const initial = try alloc.create(sim.Metro);
-    initial.* = sim.Metro.start();
+    const initial = try alloc.alloc(sim.Metro, 1);
+    initial[0] = sim.Metro.start();
     const rates = "100,6000,450";
     const rows = try jobs(alloc, 2, rates, "storm,calm", .{ .policies = &.{ .llv, .fcfs } });
     var serial = Sweep{ .rows = rows, .warmup = 24, .ticks = 40 };

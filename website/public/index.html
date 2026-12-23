@@ -22,6 +22,7 @@
   <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/thames.webp" as="image">
   <link rel="stylesheet" href="style.css">
+  <script defer src="atlas.js"></script>
   <script defer src="dispatch.js"></script>
   <script defer src="site.js"></script>
 </head>
@@ -113,6 +114,28 @@
             </div>
           </figcaption>
         </figure>
+      </div>
+      <div id="city-study" hidden>
+        <div class="study-head">
+          <h3>Dispatch in <span id="study-city"></span></h3>
+          <div class="options" role="group" aria-label="Orders per minute">
+            <span>Orders/min</span>
+            <button value="900" aria-pressed="false">900</button>
+            <button value="2400" aria-pressed="true">2,400</button>
+          </div>
+          <div class="options" role="group" aria-label="City weather">
+            <span>Wind</span>
+            <button value="calm" aria-pressed="true">Calm</button>
+            <button value="storm" aria-pressed="false">Storm</button>
+          </div>
+        </div>
+        <dl aria-live="polite">
+          <div><dt>Selected policy</dt><dd id="study-policy"></dd></div>
+          <div><dt>Profit vs FCFS</dt><dd id="study-profit"></dd></div>
+          <div><dt>Delivered vs FCFS</dt><dd id="study-delivered"></dd></div>
+          <div><dt>Dropped vs FCFS</dt><dd id="study-dropped"></dd></div>
+        </dl>
+        <p class="note">We picked the most profitable policy for each city, load and wind on four seeds. The differences above are ten-minute averages on four fresh seeds after five minutes of warmup. <a href="https://github.com/paulbalaji/airspace/blob/main/docs/paired.md#optimise-every-city">Reproduce the study</a></p>
       </div>
       <p class="note">Only London models restricted airspace. In the other nine cities, drones fly direct from hypothetical depots and must expect at least 10% charge on return. <a href="https://github.com/paulbalaji/airspace/blob/main/src/data/README.md">Map sources</a> · <a href="https://github.com/paulbalaji/airspace/blob/main/docs/viewer.md#disruptions">Try a disruption</a> · <a href="https://github.com/paulbalaji/airspace/blob/main/docs/model.md#metro">Battery model</a></p>
     </section>

@@ -31,6 +31,17 @@ Barcelona, Buenos Aires, Cape Town, Lisbon, London, New York, Singapore, Sydney,
 
 Drag to pan, scroll to zoom and right-drag to rotate or tilt. Click a depot row to pause launches. In Stress or Metro, press **F** to send a [weather front](docs/viewer.md#disruptions) across the city or **S** for a two-minute squall. Rewind to try a different response. Press **H** to recenter, **G** for charts and **Space** to pause. [See all controls](docs/viewer.md#controls).
 
+## Optimise dispatch across all ten cities
+
+[Pick a city, load and wind](https://airspace.pbio.xyz/#cities) to see how the policy chosen on four seeds performed on four fresh ones. Run all ten searches in one CPU worker pool. Each city trains and tests its own choices.
+
+```sh
+zig build sweep -Doptimize=fast -- 10 8 900,2400 calm,storm --city all --seed-start 72001 --warmup 5 > cities.csv
+python3 -B scripts/policy.py --all-cities < cities.csv > choices.csv
+```
+
+[How to read the results](docs/paired.md#optimise-every-city)
+
 ## Record a day and replay it later
 
 Record headlessly with Zig alone. Open the file in the viewer to scrub through the day, map congestion or inspect a flight.

@@ -6,6 +6,10 @@ Cloudflare Workers Static Assets serves [airspace.pbio.xyz](https://airspace.pbi
 
 From the repo root run `python3 -m http.server 8080 --bind 127.0.0.1 --directory website/public` and open [localhost](http://127.0.0.1:8080). See [media sources and regeneration](MEDIA.md) for viewer captures, clips and fonts.
 
+## Refresh the city study
+
+Run the [ten-city sweep](../README.md#optimise-dispatch-across-all-ten-cities) from the repo root. Run `python3 -B website/atlas.py < cities.csv` to regenerate `public/atlas.js`. Check both demand levels and winds when switching cities.
+
 ## Refresh the noon comparison
 
 Run the [London recording and network matrix commands](../README.md#record-a-day-and-replay-it-later) from the repo root. Then run `python3 -B website/replay.py < matrix.csv` to regenerate `public/dispatch.js`. Check **Dispatch** and **After returns** in each wind. Both plots compare SJF and Rate with FCFS. The table also shows Split, HRRN and LLV.
@@ -17,6 +21,7 @@ CI checks the [install commands](../README.md#run-locally), city list, files and
 ```sh
 cd website
 python3 -B check.py
+node --check public/atlas.js
 node --check public/dispatch.js
 node --check public/site.js
 npx --yes cf@1.1.0 deploy public --dry-run

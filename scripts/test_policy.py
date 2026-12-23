@@ -2,7 +2,7 @@ import csv
 import io
 import unittest
 
-from policy import POLICIES, evaluate
+from policy import CITIES, POLICIES, evaluate
 
 
 def samples():
@@ -61,3 +61,26 @@ class PolicyTest(unittest.TestCase):
                     [dict(rows[0], requested=99)] + rows[1:]):
             with self.assertRaises(ValueError):
                 evaluate(bad, io.StringIO())
+
+    def test_each_city_trains_on_its_own_seeds_and_conditions(self):
+        rows = [dict(r, city=city, scenario_fingerprint=f"{i:016x}")
+                for i, city in enumerate(CITIES) for r in samples()]
+        for row in rows:
+            if row["city"] == "lisbon" and row["policy"] == "rate":
+                row["profit_gbp"] = 50
+        output = io.StringIO()
+        evaluate(reversed(rows), output, all_cities=True)
+        results = list(csv.DictReader(io.StringIO(output.getvalue())))
+        self.assertEqual([r["city"] for r in results], [city for city in CITIES for _ in range(4)])
+        self.assertEqual({r["fixed"] for r in results if r["city"] == "lisbon"}, {"rate"})
+        self.assertEqual({r["fixed"] for r in results if r["city"] != "lisbon"}, {"fcfs"})
+        self.assertEqual({r["seed"] for r in results}, {"12", "15"})
+
+        for bad in (list(samples()), rows[:-24], rows[:-1], rows + rows[:1],
+                    [dict(rows[0], scenario_fingerprint="a" * 16)] + rows[1:],
+                    [dict(r, seed=99) if r["city"] == "lisbon" and r["seed"] == 5 else r for r in rows],
+                    [r for r in rows if r["city"] != "lisbon" or r["orders_per_min"] == 200]):
+            output = io.StringIO()
+            with self.assertRaises(ValueError):
+                evaluate(bad, output, all_cities=True)
+            self.assertEqual(output.getvalue(), "")

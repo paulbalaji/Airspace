@@ -173,6 +173,14 @@ dialog img, #screen img { width: 100%; }
 dialog .round { position: absolute; top: .5rem; right: .5rem; background: var(--ink); }
 p.note, .split p.note { font-size: .94rem; color: #acabc3; }
 #cities .note { margin-top: 1.8rem; }
+#city-study { border-block: 1px solid var(--line); padding: 1.5rem 0; margin-top: 1.5rem; }
+#city-study .study-head { flex-wrap: wrap; gap: .8rem 1.6rem; }
+#city-study h3 { margin-right: auto; }
+#city-study .options { margin: 0; }
+#city-study dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
+#city-study dt { color: var(--muted); font-size: .92rem; }
+#city-study dd { margin: .2rem 0 0; font: 500 clamp(1rem, 2vw, 1.6rem) var(--mono); color: var(--mint); }
+#cities #city-study .note { margin-top: 1rem; }
 .note a, footer div a { text-decoration: underline; text-underline-offset: .2em; }
 
 /* Research, performance and setup */
@@ -299,6 +307,8 @@ footer div { color: var(--muted); font-size: .9rem; }
   .block { padding-block: 4rem; }
   .section-head { flex-direction: column; align-items: start; margin-bottom: 1.8rem; }
   .section-head > p { max-width: none; }
+  #city-study dl { grid-template-columns: 1fr 1fr; }
+  #city-study dt { font-size: .8rem; }
   .atlas { display: flex; flex-direction: column; gap: 1.2rem; }
   #city-list { display: flex; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
   #city-list a { flex-shrink: 0; padding: .85rem 1rem; scroll-snap-align: start; }

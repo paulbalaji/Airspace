@@ -9,13 +9,23 @@ python3 scripts/policy.py < study.csv > held-out.csv
 
 Pass measured minutes, seed count (starting at 42), comma-separated integer rates (0 to 7,500 orders/min) and weather (`calm`, `breeze`, `storm`). The optional fifth argument limits concurrent runs. By default each core can take one run. Use `1` for sequential runs with parallel movement on supported Macs.
 
-- `--city` takes a lowercase [city ID](../src/data/README.md) without spaces. The default is `london`. Keep each CSV to one city and [fingerprint](../src/data/README.md#sweep-fingerprints).
+- `--city` takes a lowercase [city ID](../src/data/README.md) without spaces. The default is `london`. Each city has a separate [fingerprint](../src/data/README.md#sweep-fingerprints). Use [`--city all`](#optimise-every-city) to compare every city in one sweep.
 - `--seed-start` changes the first seed. `--policies fcfs,rate` restricts policies in output order.
 - `--warmup` runs each policy independently before measurement. Total duration cannot exceed 1,440 minutes. Queues, batteries and the clock continue across the boundary. Pending orders are queued or outbound.
 
 Each world starts with full batteries and empty queues. Sweeps retain routing and lateral repulsion but skip altitude assignments. Use the [audit](throughput.md#check-flight-separation) for spacing. Output follows demand, weather, seed and policy order once all runs finish. Profit includes revenue and energy during the window. Wait and delivery means include the full history of completed orders. Check drops alongside them.
 
 For the held-out comparison, supply all six policies and at least two seeds. Using the lower half of sorted seeds, rounded down, the script chooses the most profitable policy for each demand and weather combination, and one for the whole study. Ties follow policy order. It compares both choices on each remaining seed. The two-seed example only demonstrates the workflow.
+
+## Optimise every city
+
+The [atlas example](../README.md#optimise-dispatch-across-all-ten-cities) runs 1,920 simulations. All ten cities share one CPU worker limit. Pass the optional worker count before `--city all` to leave cores free. Cities interleave at each load and results come out grouped by city. Use a single city for resumable sweeps and Metal acceleration.
+
+`policy.py --all-cities` checks for matching seed sets, rates, weather and durations across the ten cities, with one fingerprint per city. It chooses a fixed policy and a policy per condition **within** each city. Keep all six policies in the sweep. For a single city, omit `--all-cities`.
+
+In the atlas, seeds 72001 to 72004 choose the policy with the highest total profit in each condition. The site compares that choice against FCFS on seeds 72005 to 72008, averaging the four paired differences per ten-minute run. To check a number, match the `selected` policy from `choices.csv` to its row in `cities.csv` by city, seed, demand and weather, then subtract FCFS for that same run. The `fixed` column is the training winner across conditions and can differ from FCFS.
+
+The five-minute warmup carries forward unfinished deliveries. Counts at the end of the window exclude later returns. Four test seeds describe this sample only.
 
 ## Resume an interrupted sweep
 
