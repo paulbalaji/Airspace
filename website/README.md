@@ -10,6 +10,8 @@ From the repo root run `python3 -m http.server 8080 --bind 127.0.0.1 --directory
 
 Run the [ten-city sweep](../README.md#optimise-dispatch-across-all-ten-cities) from the repo root or [save progress after each seed](../docs/paired.md#resume-an-interrupted-sweep). Run `python3 -B website/atlas.py < cities.csv` to regenerate `public/atlas.js`. Check both demand levels and winds when switching cities.
 
+Use the [CPU comparison](../docs/throughput.md#check-a-cpu-change-across-workloads) to check speed across fresh workloads. Keep the published atlas on its fixed inputs so dispatch results stay comparable.
+
 ## Refresh the noon comparison
 
 Run the [London recording and network matrix commands](../README.md#record-a-day-and-replay-it-later) from the repo root. Then run `python3 -B website/replay.py < matrix.csv` to regenerate `public/dispatch.js`. Check **Dispatch** and **After returns** in each wind. Both plots compare SJF and Rate with FCFS. The table also shows Split, HRRN and LLV.

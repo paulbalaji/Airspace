@@ -103,6 +103,8 @@ On a 15-core M5 Pro, recording the London day above took **49.27 seconds** on av
 
 The separate [five-depot benchmark](docs/throughput.md#repulsion-off-and-on) ran 6,000 drones at **3,779×** real time with horizontal steering off and **1,329×** with it on. Press **P** to restart the active clock with the same seed and toggle steering.
 
+[Compare two CPU builds](docs/throughput.md#check-a-cpu-change-across-workloads) on fresh demand across all ten cities, including one world at a time.
+
 ### Throughput since the first commit
 
 ![London throughput on an M5 Pro. Both workloads start at 1×. At commit 74 the thesis report reaches 9.65× and the 6,000-drone simulation reaches 0.66×. Horizontal repulsion starts at commit 31.](docs/throughput.svg)

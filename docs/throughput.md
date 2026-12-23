@@ -48,6 +48,29 @@ Metal computes repulsion, steering, position and battery use for up to two ticks
 
 The CSV gives four paired trials in alternating order. Each trial starts from the same 600-tick warmup and times 1,200 quarter-second ticks, including thread startup, packing and final waits. Shader compilation, state restoration and checks are outside the timer. The benchmark checks active force bytes for 16 ticks before timing and compares flight state, queues, docks and accounting after each pair.
 
+## Check a CPU change across workloads
+
+On macOS, build a baseline and a candidate from their respective checkouts with the same compiler and flags. Choose the seed after freezing the builds. For example, run the first command before editing the source and the rest after.
+
+```sh
+zig build-exe src/sweep.zig -Ofast -femit-bin=before
+zig build-exe src/sweep.zig -Ofast -femit-bin=after
+seed=$(python3 -c 'import secrets; print(secrets.randbits(32))')
+python3 -B scripts/bench_sweep.py "$seed" ./before ./after > trials.csv
+```
+
+The [comparison](../scripts/bench_sweep.py) runs each case once per executable to warm up and check output. With two builds it then runs four timed pairs, reversing the order twice. Additional candidate paths are supported. Each build occupies every slot twice. Any change in sweep CSV bytes fails the comparison.
+
+| Case | Worlds per command | Demand per minute | Coverage |
+| --- | ---: | --- | --- |
+| [Control](https://github.com/paulbalaji/airspace/issues/275) | 480 | 900 and 2,400 | All cities and policies, calm and storm, seeds 42 and 43 |
+| Light, medium and heavy | 180 each | One rate each from 100 to 600, 1,000 to 3,000 and 4,500 to 7,500 | All cities, policies and winds |
+| One world per city | 1 each | One sampled rate per city | Shuffled demand bands, sampled wind and policy |
+
+Each case includes one simulated minute of warmup followed by two minutes in the worker pool or five in a single world. The clock includes startup, warmup and CSV output. The CSV records the suite seed, exact arguments, binary and output hashes, wall time, CPU time and peak RSS. Build zero is the baseline. Each stderr ratio is the median of baseline time divided by candidate time within each block.
+
+Keep power settings and other work constant. Inspect regressions by case. Reuse the seed to reproduce a result and draw another after changing the implementation. Repeating a timing does not add independent demand samples. These cases cover Metro CPU runs. Use the separate fleet, Metal and viewer checks for other paths.
+
 ## Compare Macs
 
 On a clean checkout run `python3 scripts/scale.py > scale.csv` on each Mac. Compare with `python3 scripts/scale.py --compare pro.csv studio.csv`. Match power and thermal conditions. The script verifies complete trials, identical revisions, Zig versions and output hashes.
