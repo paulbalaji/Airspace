@@ -156,7 +156,7 @@ pub const Drone = struct {
     dispatched: f32 = 0,
     pos: Point,
     target: Point,
-    depot: usize,
+    depot: u8,
     battery: f32 = 1,
     altitude: f32 = 0,
     pulse_start: f32 = -2,
@@ -172,7 +172,7 @@ pub const Drone = struct {
 };
 
 const Order = struct {
-    stop: usize = 0,
+    stop: u16 = 0,
     tvf: economics.Tvf,
     tier: economics.Tier,
     package: economics.Package,
@@ -352,12 +352,15 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
         pub const stops = if (metro) 1024 else 128;
         pub const hubs = names.len;
         const per_hub = if (direct) std.mem.max(usize, &layout.fleet) else (n + hubs - 1) / hubs;
+        comptime {
+            if (hubs > 256 or stops > 65536) @compileError("Scenario exceeds depot or stop index range");
+        }
         const Assignment = if (direct) metros.Assignment else @import("metro.zig").Assignment;
         const Dock = struct {
             busy: usize = 0,
             head: usize = 0,
             count: usize = 0,
-            line: [per_hub]usize = undefined,
+            line: [per_hub]std.math.IntFittingRange(0, n) = undefined,
         };
         assignments: [if (metro) stops else 0]Assignment = undefined,
         next_launch: f32 = 10,
@@ -402,7 +405,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             for (0..per_hub) |round| {
                 for (0..hubs) |depot| {
                     if (round >= fleetAt(depot)) continue;
-                    sim.drones[id] = .{ .pos = depots[depot], .target = depots[depot], .depot = depot, .split_sjf = round % 2 != 0 };
+                    sim.drones[id] = .{ .pos = depots[depot], .target = depots[depot], .depot = @intCast(depot), .split_sjf = round % 2 != 0 };
                     id += 1;
                 }
             }
@@ -494,7 +497,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
             const queue = &self.queues[depot];
             queue.items[queue.len] = .{
                 .destination = destination,
-                .stop = stop,
+                .stop = @intCast(stop),
                 .created = self.elapsed,
                 .duration = if (thesis) nearest / 10 else nearest / self.weatherAt(self.depots[depot].x, self.elapsed).groundSpeed(self.depots[depot], destination, nearest),
                 .payload = shipment.payload,
@@ -907,7 +910,7 @@ fn Network(comptime n: usize, comptime mode: Kind) type {
                                     drone.battery = 1;
                                 } else if (drone.battery < 1) {
                                     drone.state = .waiting;
-                                    dock.line[(dock.head + dock.count) % per_hub] = i;
+                                    dock.line[(dock.head + dock.count) % per_hub] = @intCast(i);
                                     dock.count += 1;
                                 } else drone.state = .idle;
                             }
@@ -1201,7 +1204,7 @@ test "opposing aircraft steer in the model, pulse, and return to their routes" {
     var s = Sim.init(@splat(base), @splat(address));
     s.rate = 0;
     for ([_]f32{ -1, 1 }, 0..) |side, id| {
-        s.drones[id] = .{ .depot = id, .state = .outbound, .pos = p(side * 28, 0), .target = p(-side * 120, 0) };
+        s.drones[id] = .{ .depot = @intCast(id), .state = .outbound, .pos = p(side * 28, 0), .target = p(-side * 120, 0) };
     }
     var straight = s;
     var separated = false;
